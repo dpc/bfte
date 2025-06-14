@@ -438,6 +438,9 @@ dependencies = [
  "bfte-derive-secret",
  "bfte-invite",
  "bfte-module",
+ "bfte-module-accounting",
+ "bfte-module-bitcoin-onchain",
+ "bfte-module-bitcoin-onchain-common",
  "bfte-module-consensus-ctrl",
  "bfte-module-meta",
  "bfte-node",
@@ -583,6 +586,78 @@ dependencies = [
  "redb-bincode",
  "snafu",
  "tokio",
+]
+
+[[package]]
+name = "bfte-module-accounting"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bfte-consensus-core",
+ "bfte-db",
+ "bfte-module",
+ "bfte-module-accounting-effects",
+ "bfte-util-bincode",
+ "bfte-util-db",
+ "bfte-util-error",
+ "bincode",
+ "serde",
+ "snafu",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "bfte-module-accounting-effects"
+version = "0.1.0"
+dependencies = [
+ "bfte-consensus-core",
+ "bfte-module",
+ "bincode",
+ "serde",
+]
+
+[[package]]
+name = "bfte-module-bitcoin-onchain"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bfte-consensus-core",
+ "bfte-db",
+ "bfte-module",
+ "bfte-module-bitcoin-onchain-common",
+ "bfte-module-bitcoin-onchain-effects",
+ "bfte-util-bincode",
+ "bfte-util-db",
+ "bfte-util-error",
+ "bincode",
+ "serde",
+ "snafu",
+ "strum",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "bfte-module-bitcoin-onchain-common"
+version = "0.1.0"
+dependencies = [
+ "bfte-consensus-core",
+ "bfte-module",
+ "bincode",
+ "serde",
+ "strum",
+]
+
+[[package]]
+name = "bfte-module-bitcoin-onchain-effects"
+version = "0.1.0"
+dependencies = [
+ "bfte-consensus-core",
+ "bfte-module",
+ "bfte-module-bitcoin-onchain-common",
+ "bincode",
+ "serde",
 ]
 
 [[package]]

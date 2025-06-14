@@ -11,6 +11,64 @@
 - Don't change anything without a good reason.
 - Always prefer "lower than" or "lower than or equal" operators over "greater than" and "greater than or equal" ones.
 
+## Module Development
+
+### Self-Version Table Requirement
+
+**Every BFTE module MUST implement a `self_version` table** for database versioning and migration support:
+
+1. **Create a `tables.rs` file** with a `self_version` table definition:
+   ```rust
+   use bfte_consensus_core::ver::ConsensusVersion;
+   use bfte_util_db::def_table;
+   
+   def_table! {
+       /// Own current consensus version
+       ///
+       /// This is used to detect version change, for the purpose
+       /// of database migration.
+       self_version: () => ConsensusVersion
+   }
+   ```
+
+2. **Implement `init_db_tx` method** in your module struct:
+   ```rust
+   impl YourModule {
+       pub(crate) fn init_db_tx(
+           dbtx: &ModuleWriteTransactionCtx,
+           new_version: ConsensusVersion,
+       ) -> DbResult<()> {
+           {
+               let mut tbl = dbtx.open_table(&tables::self_version::TABLE)?;
+               
+               if let Some(prev_version) = tbl.get(&())?.map(|v| v.value()) {
+                   if prev_version != new_version {
+                       info!(target: LOG_TARGET, %prev_version, %new_version, "Version upgrade");
+                       // Database migrations go here
+                   }
+               }
+               tbl.insert(&(), &new_version)?;
+           }
+           Ok(())
+       }
+   }
+   ```
+
+3. **Call `init_db_tx` in your `IModuleInit::init`** implementation:
+   ```rust
+   async fn init(&self, args: ModuleInitArgs) -> ModuleInitResult<Arc<dyn IModule + Send + Sync + 'static>> {
+       // Version validation...
+       
+       args.db
+           .write_with_expect(|dbtx| YourModule::init_db_tx(dbtx, args.module_consensus_version))
+           .await;
+           
+       // Module creation...
+   }
+   ```
+
+This pattern ensures consistent version tracking and provides a framework for future database migrations when module versions change.
+
 ## Documentation
 
 - **Every Rust crate must have a README.md file** at its root directory containing:

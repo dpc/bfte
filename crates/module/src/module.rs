@@ -82,7 +82,7 @@ pub trait IModuleInit: Any {
     /// If true, this module kind can be installed only once in the federation
     fn singleton(&self) -> bool;
 
-    fn display_name(&self) -> &'static str;
+    fn display_name(&self) -> &str;
 
     /// All major consensus version supported by the module, with latest
     /// supported minor version for each

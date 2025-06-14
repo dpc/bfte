@@ -1,0 +1,12 @@
+[package]
+name = "bfte-module-bitcoin-onchain-common"
+
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+bfte-consensus-core = { workspace = true }
+bfte-module = { workspace = true }
+bincode = { workspace = true }
+serde = { workspace = true }
+strum = { workspace = true }

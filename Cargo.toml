@@ -8,6 +8,11 @@ members = [
   "crates/derive-secret",
   "crates/invite",
   "crates/module",
+  "crates/modules/accounting",
+  "crates/modules/accounting-effects",
+  "crates/modules/bitcoin-onchain",
+  "crates/modules/bitcoin-onchain-common",
+  "crates/modules/bitcoin-onchain-effects",
   "crates/modules/consensus-ctrl",
   "crates/modules/consensus-ctrl-effects",
   "crates/modules/meta",
@@ -58,6 +63,11 @@ bfte-db = { path = "./crates/db" }
 bfte-derive-secret = { path = "./crates/derive-secret" }
 bfte-invite = { path = "./crates/invite" }
 bfte-module = { path = "./crates/module" }
+bfte-module-accounting = { path = "./crates/modules/accounting" }
+bfte-module-accounting-effects = { path = "./crates/modules/accounting-effects" }
+bfte-module-bitcoin-onchain = { path = "./crates/modules/bitcoin-onchain" }
+bfte-module-bitcoin-onchain-common = { path = "./crates/modules/bitcoin-onchain-common" }
+bfte-module-bitcoin-onchain-effects = { path = "./crates/modules/bitcoin-onchain-effects" }
 bfte-module-consensus-ctrl = { path = "./crates/modules/consensus-ctrl" }
 bfte-module-consensus-ctrl-effects = { path = "./crates/modules/consensus-ctrl-effects" }
 bfte-module-meta = { path = "./crates/modules/meta" }
@@ -109,6 +119,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_bytes = "0.11.17"
 serde_json = "1.0.140"
 snafu = { version = "0.8.5", features = ["rust_1_81"] }
+strum = { version = "*" }
 test-log = { version = "0.2.16", features = ["trace"] }
 time = "0.3.41"
 tokio = { version = "1.0", features = ["full"] }

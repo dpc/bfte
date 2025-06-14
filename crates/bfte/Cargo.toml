@@ -11,6 +11,9 @@ bfte-consensus-core = { workspace = true }
 bfte-derive-secret = { workspace = true }
 bfte-invite = { workspace = true }
 bfte-module = { workspace = true }
+bfte-module-accounting = { workspace = true }
+bfte-module-bitcoin-onchain = { workspace = true }
+bfte-module-bitcoin-onchain-common = { workspace = true }
 bfte-module-consensus-ctrl = { workspace = true }
 bfte-module-meta = { workspace = true }
 bfte-node = { workspace = true }
