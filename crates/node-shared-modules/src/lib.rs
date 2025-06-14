@@ -130,7 +130,9 @@ impl WeakSharedModules {
         let read = arc.read().await;
 
         for (&module_id, module) in read.iter() {
-            let citems_rx = module.propose_citems_rx().await;
+            let Some(citems_rx) = module.propose_citems_rx().await else {
+                continue;
+            };
             {
                 let citems = citems_rx.borrow();
                 if !citems.is_empty() {

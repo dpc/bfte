@@ -898,9 +898,9 @@ impl ConsensusCtrlModule {
 
 #[async_trait]
 impl IModule for ConsensusCtrlModule {
-    async fn propose_citems_rx(&self) -> watch::Receiver<Vec<CItemRaw>> {
+    async fn propose_citems_rx(&self) -> Option<watch::Receiver<Vec<CItemRaw>>> {
         self.refresh_consensus_proposals().await;
-        self.propose_citems_rx.clone()
+        Some(self.propose_citems_rx.clone())
     }
 
     fn process_citem(

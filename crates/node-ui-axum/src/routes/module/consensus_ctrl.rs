@@ -6,14 +6,6 @@ use maud::{Markup, html};
 
 use crate::UiState;
 
-fn get_module_kind_name(kind: ModuleKind) -> Option<&'static str> {
-    match kind {
-        k if k == bfte_module_consensus_ctrl::KIND => Some("Consensus Control"),
-        k if k == bfte_module_meta::KIND => Some("Meta"),
-        _ => None,
-    }
-}
-
 impl UiState {
     pub(crate) async fn render_consensus_module_page(
         &self,
@@ -112,11 +104,7 @@ impl UiState {
                             tr {
                                 td { (format!("{module_id}")) }
                                 td {
-                                    @if let Some(kind_name) = get_module_kind_name(config.kind) {
-                                        (kind_name)
-                                    } @else {
-                                        (format!("{}", config.kind))
-                                    }
+                                    (self.get_module_kind_display_name(&config.kind))
                                 }
                                 td { (format!("{}", config.version)) }
                             }
@@ -132,7 +120,7 @@ impl UiState {
                     ul {
                         @for (voter, (module_kind, consensus_version)) in &add_module_votes {
                             li {
-                                @let module_name = get_module_kind_name(*module_kind).unwrap_or("Unknown");
+                                @let module_name = self.get_module_kind_display_name(module_kind);
                                 (format!("{} → {} (v{})", voter.to_short(), module_name, consensus_version))
                             }
                         }
@@ -164,7 +152,7 @@ impl UiState {
                     return None;
                 }
 
-                let display_name = get_module_kind_name(*kind).unwrap_or("Unknown");
+                let display_name = self.get_module_kind_display_name(kind);
                 let supported_versions = init.supported_versions();
 
                 // Get the latest supported version (highest major, then highest minor)
@@ -204,5 +192,12 @@ impl UiState {
                 }
             }
         }
+    }
+
+    fn get_module_kind_display_name(&self, kind: &ModuleKind) -> &str {
+        self.modules_inits
+            .get(kind)
+            .map(|m| m.display_name())
+            .unwrap_or("Unknown")
     }
 }
