@@ -5832,3 +5832,8 @@ dependencies = [
  "quote",
  "syn 2.0.100",
 ]
+
+[[patch.unused]]
+name = "secp256k1"
+version = "0.31.0"
+source = "git+https://github.com/rust-bitcoin/rust-secp256k1?rev=2d672e20c7ce37640e86063fe8fa0a62481e8986#2d672e20c7ce37640e86063fe8fa0a62481e8986"

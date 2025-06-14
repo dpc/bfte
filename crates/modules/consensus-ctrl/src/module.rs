@@ -15,7 +15,7 @@ use bfte_module::module::db::{
     DbResult, DbTxResult, ModuleDatabase, ModuleReadableTransaction, ModuleWriteTransactionCtx,
 };
 use bfte_module::module::{DynModuleInit, IModule, ModuleSupportedConsensusVersions};
-use bfte_util_db::redb_bincode::{AccessGuard, ReadableTable as _};
+use bfte_util_db::redb_bincode::ReadableTable as _;
 use bfte_util_error::{Whatever, WhateverResult};
 use snafu::{OptionExt as _, ResultExt as _, whatever};
 use tokio::sync::watch;

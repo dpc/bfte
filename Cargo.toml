@@ -104,6 +104,7 @@ num-bigint = "0.4.6"
 nutype = "0.6.1"
 rand = "0.8"
 redb-bincode = "0.4.0"
+secp256k1 = { version = "*" }
 serde = { version = "1.0", features = ["derive"] }
 serde_bytes = "0.11.17"
 serde_json = "1.0.140"
@@ -120,7 +121,6 @@ tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.19", features = ["env-filter"] }
 url = "*"
 urlencoding = "*"
-
 
 [profile]
 
@@ -144,3 +144,4 @@ redb-bincode = { git = "https://github.com/rustshop/redb-bincode", rev = "e8f2d2
 # temporarily unblock bip39 conflict with iroh 0.35
 # We might need to publish it as a fork, if we can't figure out a better way.
 bip39 = { git = "https://github.com/rust-bitcoin/rust-bip39/", rev = "bc2376d110f963e8be64f521016b2fdaf9a8dcee" }
+secp256k1 = { git = "https://github.com/rust-bitcoin/rust-secp256k1", rev = "2d672e20c7ce37640e86063fe8fa0a62481e8986" }
