@@ -3,12 +3,12 @@ pub mod module;
 
 mod tables;
 
-pub use self::init::*;
-pub use self::module::*;
-
 use bfte_consensus_core::module::ModuleKind;
 use bfte_consensus_core::ver::{ConsensusVersionMajor, ConsensusVersionMinor};
 use bfte_module::kinds;
+
+pub use self::init::*;
+pub use self::module::*;
 
 pub const KIND: ModuleKind = kinds::MODULE_KIND_ACCOUNTING;
 const CURRENT_VERSION_MAJOR: ConsensusVersionMajor = ConsensusVersionMajor::new(0);

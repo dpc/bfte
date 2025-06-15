@@ -27,6 +27,8 @@ pub enum UserRequestError {
     ConsensusJoin {
         source: Whatever,
     },
+
+    #[snafu(display("{source}"))]
     Other {
         source: Whatever,
     },

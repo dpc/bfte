@@ -177,7 +177,16 @@ impl UiState {
             }
         } else {
             html! {
-                form method="post" action=(format!("/ui/module/{}/add_module_vote", module_id)) {
+                div role="status" {
+                    p id="error-response-form-add-module" {}
+                }
+                form
+                    method="post"
+                    "x-target"="_none"
+                    "x-target.error"="error-response-form-add-module:error-response"
+                    "x-target.away"="_top"
+                    action=(format!("/ui/module/{}/add_module_vote", module_id))
+                {
                     fieldset role="group" {
                         select name="module_kind" required {
                             option value="" { "Select module to add..." }

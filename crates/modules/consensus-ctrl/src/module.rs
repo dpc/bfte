@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use async_trait::async_trait;
 use bfte_consensus_core::block::BlockRound;
@@ -169,6 +169,30 @@ impl ConsensusCtrlModule {
             .modules_inits
             .get(&module_kind)
             .whatever_context("No module init available for module kind")?;
+
+        // Check if all required dependencies are already initialized
+        let dependencies = module_init.dependencies();
+        if !dependencies.is_empty() {
+            let existing_modules = self.get_modules_configs().await;
+            let existing_kinds: HashSet<_> = existing_modules
+                .values()
+                .map(|config| config.kind)
+                .collect();
+
+            for required_kind in dependencies {
+                if !existing_kinds.contains(&required_kind) {
+                    let display_name = self
+                        .modules_inits
+                        .get(&required_kind)
+                        .map(|init| init.display_name().to_string())
+                        .unwrap_or_else(|| format!("Module Kind {}", required_kind));
+                    whatever!(
+                        "Required dependency: {}, is not yet initialized",
+                        display_name
+                    );
+                }
+            }
+        }
 
         // Check if module already exists (only for singleton modules)
         if module_init.singleton() {
@@ -564,6 +588,26 @@ impl ConsensusCtrlModule {
             .get(&module_kind)
             .whatever_context("No module init available for module kind")
             .context(TxSnafu)?;
+
+        // Check if all required dependencies are already initialized
+        let dependencies = module_init.dependencies();
+        if !dependencies.is_empty() {
+            let existing_modules = Self::get_modules_configs_dbtx(dbtx)?;
+            let existing_kinds: HashSet<_> = existing_modules
+                .values()
+                .map(|config| config.kind)
+                .collect();
+
+            for required_kind in dependencies {
+                if !existing_kinds.contains(&required_kind) {
+                    None.whatever_context(format!(
+                        "Required dependency module {} is not yet initialized",
+                        required_kind
+                    ))
+                    .context(TxSnafu)?;
+                }
+            }
+        }
 
         // Check if module already exists (only for singleton modules)
         if module_init.singleton() {

@@ -8,7 +8,20 @@ use bincode::{Decode, Encode};
 use serde::{Deserialize, Serialize};
 use strum::Display;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Display, Encode, Decode, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Display,
+    Encode,
+    Decode,
+    Serialize,
+    Deserialize,
+)]
 pub enum BitcoinChainId {
     Mainnet,
     Testnet4,

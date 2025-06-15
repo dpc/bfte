@@ -88,6 +88,11 @@ pub trait IModuleInit: Any {
     /// supported minor version for each
     fn supported_versions(&self) -> ModuleSupportedConsensusVersions;
 
+    /// Module kinds that must be initialized before this module can be added
+    fn dependencies(&self) -> Vec<ModuleKind> {
+        vec![]
+    }
+
     fn latest_version(&self) -> ConsensusVersion {
         let (major, minor) = self
             .supported_versions()
