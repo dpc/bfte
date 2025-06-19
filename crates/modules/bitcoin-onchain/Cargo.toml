@@ -15,6 +15,7 @@ bfte-util-bincode = { workspace = true }
 bfte-util-db = { workspace = true }
 bfte-util-error = { workspace = true }
 bincode = { workspace = true }
+secp256k1 = { workspace = true }
 serde = { workspace = true }
 snafu = { workspace = true }
 strum = { workspace = true }

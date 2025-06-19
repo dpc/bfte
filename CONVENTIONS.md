@@ -78,6 +78,7 @@ This pattern ensures consistent version tracking and provides a framework for fu
 - **Include README.md as Rust documentation** by adding `#![doc = include_str!("../README.md")]` at the top of `lib.rs`
 - **Update README.md when making significant changes** to maintain accuracy
 - Keep documentation concise but informative for both users and developers
+- Every type should have at least a short explanation of its purpose.
 
 ## Project structure
 

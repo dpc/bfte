@@ -89,6 +89,7 @@ bfte-util-fmt-opt = { path = "./crates/util-fmt-opt" }
 bincode = { version = "2.0.0", features = ["derive"] }
 bip39 = "2.0.0"
 bit-set = { version = "0.8" }
+bitcoin = "*"
 blake3 = "1.8.2"
 bon = "3.6.1"
 bytes = "1.0"

@@ -1,7 +1,10 @@
 pub mod init;
 pub mod module;
+pub mod secp256k1_pubkey;
 
 mod tables;
+
+pub use self::secp256k1_pubkey::Secp256k1PublicKey;
 
 use bfte_consensus_core::ver::{ConsensusVersionMajor, ConsensusVersionMinor};
 // Re-export from common crate for convenience
