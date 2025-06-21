@@ -10,6 +10,9 @@ members = [
   "crates/module",
   "crates/modules/accounting",
   "crates/modules/accounting-effects",
+  "crates/modules/bitcoin-bitcoind",
+  "crates/modules/bitcoin-common",
+  "crates/modules/bitcoin-multisig",
   "crates/modules/bitcoin-onchain",
   "crates/modules/bitcoin-onchain-common",
   "crates/modules/bitcoin-onchain-effects",
@@ -65,6 +68,9 @@ bfte-invite = { path = "./crates/invite" }
 bfte-module = { path = "./crates/module" }
 bfte-module-accounting = { path = "./crates/modules/accounting" }
 bfte-module-accounting-effects = { path = "./crates/modules/accounting-effects" }
+bfte-module-bitcoin-bitcoind = { path = "./crates/modules/bitcoin-bitcoind" }
+bfte-module-bitcoin-common = { path = "./crates/modules/bitcoin-common" }
+bfte-module-bitcoin-multisig = { path = "./crates/modules/bitcoin-multisig" }
 bfte-module-bitcoin-onchain = { path = "./crates/modules/bitcoin-onchain" }
 bfte-module-bitcoin-onchain-common = { path = "./crates/modules/bitcoin-onchain-common" }
 bfte-module-bitcoin-onchain-effects = { path = "./crates/modules/bitcoin-onchain-effects" }
@@ -120,7 +126,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_bytes = "0.11.17"
 serde_json = "1.0.140"
 snafu = { version = "0.8.5", features = ["rust_1_81"] }
-strum = { version = "*" }
+strum = { version = "*", features = ["derive"] }
 test-log = { version = "0.2.16", features = ["trace"] }
 time = "0.3.41"
 tokio = { version = "1.0", features = ["full"] }

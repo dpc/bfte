@@ -1,0 +1,10 @@
+[package]
+name = "bfte-module-bitcoin-bitcoind"
+
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+bfte-module-bitcoin-common = { workspace = true }
+bfte-util-error = { workspace = true }

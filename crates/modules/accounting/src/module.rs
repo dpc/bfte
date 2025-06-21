@@ -6,8 +6,8 @@ use tracing::info;
 
 use crate::{LOG_TARGET, tables};
 
+#[allow(dead_code)]
 pub struct AccountingModule {
-    #[allow(dead_code)]
     pub(crate) version: ConsensusVersion,
     pub(crate) db: ModuleDatabase,
 }

@@ -71,10 +71,18 @@ impl IModuleInit for BitcoinOnchainModuleInit {
             })
             .await;
 
-        let module = BitcoinOnchainModule {
-            db: args.db,
-            version: args.module_consensus_version,
-        };
+        // TODO: Get bitcoind instance from configuration or inject it
+        let bitcoind = std::sync::Arc::new(bfte_module_bitcoin_bitcoind::StubBitcoind);
+
+        let mut module = BitcoinOnchainModule::new(
+            args.module_consensus_version,
+            args.db,
+            args.peer_pubkey,
+            bitcoind,
+        );
+
+        // Start the blockchain monitoring task
+        module.start_blockchain_monitoring();
 
         Ok(Arc::new(module))
     }

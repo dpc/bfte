@@ -1,9 +1,8 @@
 use bfte_consensus_core::peer::PeerPubkey;
 use bfte_consensus_core::ver::ConsensusVersion;
 use bfte_util_db::def_table;
-use bincode::{Decode, Encode};
 
-use crate::Secp256k1PublicKey;
+use crate::{BitcoinBlockHash, BitcoinHeight};
 
 def_table! {
     /// Own current consensus version
@@ -14,36 +13,20 @@ def_table! {
 }
 
 def_table! {
-    /// secp256k1 of peeers used for bitcoin onchain signing
-    secp_pubkeys: PeerPubkey => Secp256k1PublicKey
+    /// Votes of each peer on the next block (height and hash)
+    blocks_votes: PeerPubkey  => (BitcoinHeight, BitcoinBlockHash)
 }
 
-/// A numeric (sequential) identifier for a group of peers (and their bitcoin
-/// pubkeys) forming a multi-sig wallet where the Federation stores funds.
-#[derive(Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct KeysetId(u64);
+def_table! {
+    /// Tracks pending block proposals that this node wants to submit
+    /// () -> (height, block_hash) we want to propose
+    pending_block_proposals: () => (BitcoinHeight, BitcoinBlockHash)
+}
 
 def_table! {
-    /// Information about keysets
+    /// Consensus on the block hash for each block height
     ///
-    /// When a new keyset is created, information about group of peers that will control
-    /// Bitcoin onchain multisig wallet is written to this table.
-    ///
-    /// The latest (highest `KeysetId`) is said to be the "current" one.
-    keysets: (KeysetId, PeerPubkey) => Secp256k1PublicKey
-}
-
-def_table! {
-    /// Append only table of all utxos deposited into the federation
-    txo_created: (KeysetId, Secp256k1PublicKey /* tweak_id */ ) => ()
-}
-
-def_table! {
-    /// Append only table of all utxo already spent by the federation
-    txo_spent: (KeysetId, Secp256k1PublicKey /* tweak_id */ ) => ()
-}
-
-def_table! {
-    /// Mutable table of current state of all spendable
-    txo_spendable: (KeysetId, Secp256k1PublicKey /* tweak_id */ ) => ()
+    /// After consensus on the first block is established, every new block
+    /// added to this table must be contiguous.
+    consensus_blocks: BitcoinHeight => BitcoinBlockHash
 }

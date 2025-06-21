@@ -1,0 +1,12 @@
+[package]
+name = "bfte-module-bitcoin-common"
+
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+bincode = { workspace = true }
+bitcoin = { workspace = true }
+derive_more = { workspace = true, features = ["from", "into", "deref"] }
+secp256k1 = { workspace = true }
+serde = { workspace = true }
