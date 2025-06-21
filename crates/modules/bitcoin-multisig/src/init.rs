@@ -33,8 +33,9 @@ impl BitcoinMultisigModuleInit {
 #[async_trait]
 impl IModuleInit for BitcoinMultisigModuleInit {
     fn kind(&self) -> ModuleKind {
-        // Use a different module kind for multisig - add offset to distinguish from onchain
-        // We'll use a higher range (1000+) to avoid conflicts with existing module kinds
+        // Use a different module kind for multisig - add offset to distinguish from
+        // onchain We'll use a higher range (1000+) to avoid conflicts with
+        // existing module kinds
         match self.chain_id {
             BitcoinChainId::Mainnet => ModuleKind::new(1017),
             BitcoinChainId::Testnet4 => ModuleKind::new(1019),

@@ -293,12 +293,11 @@ impl Node {
         };
 
         let iroh_endpoint = endpoint.bind().await?;
-        let (iroh_addr, iroh_addr_ipv6) = iroh_endpoint.bound_sockets();
+        let iroh_addrs = iroh_endpoint.bound_sockets();
         info!(
             target: LOG_TARGET,
             endpoint = %iroh_endpoint.node_id(),
-            bound_ipv4 = %iroh_addr,
-            bound_ipv6 = %iroh_addr_ipv6.fmt_option(),
+            bound_ipv4 = ?iroh_addrs,
             "Iroh endpoint initialized"
         );
 

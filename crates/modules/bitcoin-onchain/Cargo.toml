@@ -6,6 +6,7 @@ version.workspace = true
 
 [dependencies]
 async-trait = { workspace = true }
+backon = { workspace = true }
 bfte-consensus-core = { workspace = true }
 bfte-db = { workspace = true }
 bfte-module = { workspace = true }
@@ -13,6 +14,7 @@ bfte-module-bitcoin-bitcoind = { workspace = true }
 bfte-module-bitcoin-common = { workspace = true }
 bfte-module-bitcoin-onchain-common = { workspace = true }
 bfte-module-bitcoin-onchain-effects = { workspace = true }
+bfte-module-consensus-ctrl = { workspace = true }
 bfte-util-bincode = { workspace = true }
 bfte-util-db = { workspace = true }
 bfte-util-error = { workspace = true }

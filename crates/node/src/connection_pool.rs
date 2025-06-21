@@ -18,7 +18,7 @@ const LOG_TARGET: &str = "bfte::node::conn-pool";
 #[derive(Debug, Snafu)]
 pub(crate) enum ConnectError {
     IrohConnect {
-        source: anyhow::Error,
+        source: iroh::endpoint::ConnectError,
     },
     #[snafu(transparent)]
     NodeRef {

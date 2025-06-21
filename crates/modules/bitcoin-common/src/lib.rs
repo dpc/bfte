@@ -127,8 +127,7 @@ impl<'de> Deserialize<'de> for Secp256k1PublicKey {
         D: serde::Deserializer<'de>,
     {
         let bytes: Vec<u8> = Vec::deserialize(deserializer)?;
-        let key = secp256k1::PublicKey::from_slice(&bytes)
-            .map_err(serde::de::Error::custom)?;
+        let key = secp256k1::PublicKey::from_slice(&bytes).map_err(serde::de::Error::custom)?;
         Ok(Self(key))
     }
 }
@@ -175,8 +174,7 @@ impl<'de> Deserialize<'de> for BitcoinBlockHash {
         }
         let mut array = [0u8; 32];
         array.copy_from_slice(&bytes);
-        let hash = bitcoin::BlockHash::from_slice(&array)
-            .map_err(serde::de::Error::custom)?;
+        let hash = bitcoin::BlockHash::from_slice(&array).map_err(serde::de::Error::custom)?;
         Ok(Self(hash))
     }
 }

@@ -24,7 +24,7 @@ pub enum NodeJoinError {
         source: anyhow::Error,
     },
     IrohConnection {
-        source: anyhow::Error,
+        source: iroh::endpoint::ConnectError,
     },
     IrohAddress {
         source: Whatever,
