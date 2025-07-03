@@ -10,9 +10,15 @@ pub struct Secp256k1PublicKey(secp256k1::PublicKey);
 /// Newtype wrapper over bitcoin::absolute::Height that implements bincode
 /// traits
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Deref, From, Into)]
-pub struct BitcoinHeight(bitcoin::absolute::Height);
+pub struct BitcoinHeight(u32);
 
-/// Newtype wrapper over bitcoin::BlockHash that implements bincode traits
+impl BitcoinHeight {
+    pub fn add_raw(self, rhs: u32) -> Self {
+        Self(self.0.checked_add(rhs).expect("Overflow"))
+    }
+}
+
+// Newtype wrapper over bitcoin::BlockHash that implements bincode traits
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Deref, From, Into)]
 pub struct BitcoinBlockHash(bitcoin::BlockHash);
 
@@ -53,7 +59,7 @@ impl Encode for BitcoinHeight {
         &self,
         encoder: &mut E,
     ) -> Result<(), bincode::error::EncodeError> {
-        self.0.to_consensus_u32().encode(encoder)
+        self.0.encode(encoder)
     }
 }
 
@@ -61,10 +67,7 @@ impl<Context> Decode<Context> for BitcoinHeight {
     fn decode<D: bincode::de::Decoder>(
         decoder: &mut D,
     ) -> Result<Self, bincode::error::DecodeError> {
-        let height_u32: u32 = Decode::decode(decoder)?;
-        let height = bitcoin::absolute::Height::from_consensus(height_u32)
-            .map_err(|_| bincode::error::DecodeError::Other("Invalid bitcoin height"))?;
-        Ok(Self(height))
+        Ok(Self(Decode::decode(decoder)?))
     }
 }
 
@@ -72,10 +75,7 @@ impl<'de, Context> bincode::BorrowDecode<'de, Context> for BitcoinHeight {
     fn borrow_decode<D: bincode::de::BorrowDecoder<'de>>(
         decoder: &mut D,
     ) -> Result<Self, bincode::error::DecodeError> {
-        let height_u32: u32 = bincode::BorrowDecode::borrow_decode(decoder)?;
-        let height = bitcoin::absolute::Height::from_consensus(height_u32)
-            .map_err(|_| bincode::error::DecodeError::Other("Invalid bitcoin height"))?;
-        Ok(Self(height))
+        Ok(Self(bincode::BorrowDecode::borrow_decode(decoder)?))
     }
 }
 
@@ -137,7 +137,7 @@ impl Serialize for BitcoinHeight {
     where
         S: serde::Serializer,
     {
-        self.0.to_consensus_u32().serialize(serializer)
+        self.0.serialize(serializer)
     }
 }
 
@@ -146,10 +146,7 @@ impl<'de> Deserialize<'de> for BitcoinHeight {
     where
         D: serde::Deserializer<'de>,
     {
-        let height_u32: u32 = u32::deserialize(deserializer)?;
-        let height = bitcoin::absolute::Height::from_consensus(height_u32)
-            .map_err(serde::de::Error::custom)?;
-        Ok(Self(height))
+        Ok(Self(u32::deserialize(deserializer)?))
     }
 }
 

@@ -572,6 +572,7 @@ dependencies = [
  "bfte-util-error",
  "bincode",
  "derive_more 2.0.1",
+ "iroh-dpc-rpc",
  "redb-bincode",
  "snafu",
  "tokio",

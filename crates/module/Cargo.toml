@@ -12,6 +12,7 @@ bfte-util-bincode = { workspace = true }
 bfte-util-error = { workspace = true }
 bincode = { workspace = true }
 derive_more = { workspace = true, features = ["deref"] }
+iroh-dpc-rpc = { workspace = true }
 redb-bincode = { workspace = true }
 snafu = { workspace = true }
 tokio = { workspace = true }

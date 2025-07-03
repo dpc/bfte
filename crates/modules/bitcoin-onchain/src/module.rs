@@ -35,6 +35,7 @@ const BITCOIND_BACKOFF: FibonacciBuilder = FibonacciBuilder::new()
     .with_max_delay(Duration::from_secs(60));
 
 pub struct BitcoinOnchainModule {
+    #[allow(dead_code)]
     pub(crate) version: ConsensusVersion,
     pub(crate) db: ModuleDatabase,
     pub(crate) peer_pubkey: Option<PeerPubkey>,
@@ -403,7 +404,6 @@ impl IModule for BitcoinOnchainModule {
             // Only process effects from the consensus-ctrl module (peer management)
             if effect.module_kind() == bfte_module_consensus_ctrl::KIND {
                 // Handle peer removal - recheck if existing votes can now reach consensus
-                // This is similar to how the meta module handles peer removals
                 self.recheck_consensus_after_peer_changes(dbtx, peer_set)?;
             }
         }
@@ -422,12 +422,34 @@ impl BitcoinOnchainModule {
         let votes_tbl = dbtx.open_table(&tables::blocks_votes::TABLE)?;
         let consensus_tbl = dbtx.open_table(&tables::consensus_blocks::TABLE)?;
 
+        let consensus_head = consensus_tbl
+            .range(..)?
+            .next_back()
+            .transpose()?
+            .map(|v| (v.0.value(), v.1.value()));
+
+        // Collect all votes into a Vec to avoid multiple table reads, filtering by
+        // consensus head
+        let all_votes: Vec<(PeerPubkey, BitcoinHeight, BitcoinBlockHash)> = votes_tbl
+            .range(..)?
+            .filter_map(|kv| {
+                let (voter, vote_data) = kv.ok()?;
+                let (height, block_hash) = vote_data.value();
+
+                // Once the height is set, votes need to be contiguous
+                if consensus_head.is_none_or(|consensus_head| consensus_head.0.add_raw(1) == height)
+                {
+                    Some(Ok((voter.value(), height, block_hash)))
+                } else {
+                    None
+                }
+            })
+            .collect::<DbTxResult<Vec<_>, Whatever>>()?;
+
         // Collect all unique blocks that have votes
         let mut blocks_with_votes = std::collections::BTreeSet::new();
-        for kv in votes_tbl.range(..)? {
-            let (_, vote_data) = kv?;
-            let (height, block_hash) = vote_data.value();
-            blocks_with_votes.insert((height, block_hash));
+        for (_, height, block_hash) in &all_votes {
+            blocks_with_votes.insert((*height, *block_hash));
         }
 
         // For each block, check if it can now reach consensus
@@ -438,16 +460,12 @@ impl BitcoinOnchainModule {
             }
 
             // Count votes for this specific block from current peer set members
-            let mut vote_count = 0;
-            for kv in votes_tbl.range(..)? {
-                let (voter, vote_data) = kv?;
-                let voter = voter.value();
-                let (vote_height, vote_hash) = vote_data.value();
-
-                if vote_height == height && vote_hash == block_hash && peer_set.contains(&voter) {
-                    vote_count += 1;
-                }
-            }
+            let vote_count = all_votes
+                .iter()
+                .filter(|(voter, vote_height, vote_hash)| {
+                    *vote_height == height && *vote_hash == block_hash && peer_set.contains(voter)
+                })
+                .count();
 
             // Check if this block has reached threshold
             let threshold = peer_set.to_num_peers().threshold();
@@ -467,7 +485,10 @@ impl BitcoinOnchainModule {
                     !peer_set.contains(voter) || *vote_height != height || *vote_hash != block_hash
                 })?;
 
-                info!(target: LOG_TARGET, "Consensus reached for block at height {:?} with hash {:?} after peer set change", height, block_hash);
+                info!(
+                    target: LOG_TARGET,
+                    "Consensus reached for block at height {:?} with hash {:?} after peer set change", height, block_hash
+                );
 
                 // Only one block can reach consensus per height
                 break;

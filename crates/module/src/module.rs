@@ -18,6 +18,8 @@ use bfte_util_error::Whatever;
 use config::ModuleConfig;
 use db::{ModuleDatabase, ModuleWriteTransactionCtx};
 use derive_more::Deref;
+pub use iroh_dpc_rpc;
+use iroh_dpc_rpc::{RpcRead, RpcWrite};
 use snafu::{OptionExt as _, ResultExt as _, Snafu};
 use tokio::sync::watch;
 
@@ -117,6 +119,9 @@ pub type DynModule = Arc<dyn IModule + Send + Sync>;
 
 #[async_trait]
 pub trait IModule: Any {
+    /// Handle network rpc call
+    async fn handle_rpc(&self, _send: RpcWrite, _recv: RpcRead) {}
+
     /// Get receiver of consensus item proposals
     ///
     /// Module should set this watch channel to the current consensus
