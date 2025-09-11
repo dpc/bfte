@@ -196,7 +196,7 @@ impl WeakSharedModules {
 
         read.keys().copied().collect()
     }
-    pub async fn get_modules_kinds(&self) -> BTreeMap<ModuleId, ModuleKind> {
+    pub async fn get_modules_ids_with_kinds(&self) -> BTreeMap<ModuleId, ModuleKind> {
         let arc = self.upgrade_or_hang().await;
 
         let read = arc.read().await;

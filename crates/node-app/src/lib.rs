@@ -126,6 +126,9 @@ impl NodeApp {
            "Started node app"
         );
 
+        self.reload_modules_and_configs(&mut modules_configs, &mut peer_set)
+            .await?;
+
         loop {
             debug!(
                 target: LOG_TARGET,
@@ -140,9 +143,6 @@ impl NodeApp {
             for (idx, citem) in citems.iter().enumerate() {
                 let idx = BlockCItemIdx::from(u32::try_from(idx).expect("Can't fail"));
                 if cur_round_idx.1 <= idx {
-                    self.reload_invalidated_copies(&mut modules_configs, &mut peer_set)
-                        .await?;
-
                     self.process_citem(
                         cur_round_idx,
                         &block_header,
@@ -152,6 +152,9 @@ impl NodeApp {
                         citem,
                     )
                     .await;
+
+                    self.reload_modules_and_configs(&mut modules_configs, &mut peer_set)
+                        .await?;
                 }
                 cur_round_idx.1 = idx;
             }
@@ -168,7 +171,12 @@ impl NodeApp {
         }
     }
 
-    async fn reload_invalidated_copies(
+    /// Reload modules and their configs
+    ///
+    /// At the start or after processing citem has failed the in-memory
+    /// copy of the peer_set and module configs is invalid (`None`) and
+    /// gets reloaded from the database.
+    async fn reload_modules_and_configs(
         &self,
         modules_configs: &mut Option<BTreeMap<ModuleId, ModuleConfig>>,
         peer_set: &mut Option<PeerSet>,
@@ -345,11 +353,13 @@ impl NodeApp {
                 );
             }
         }
+
         assert!(
             existing_modules.is_empty(),
             "Some existing modules are without config in the new round: {:?}",
             existing_modules.keys()
         );
+
         Ok(changed)
     }
 }

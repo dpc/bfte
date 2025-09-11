@@ -112,8 +112,10 @@ impl UiState {
                                 "Modules"
                             }
                             ul {
-                                @for (module_id, kind) in self.modules.get_modules_kinds().await {
-                                    @let name = self.modules_inits.get(&kind).expect("Missing module init for the module?!").display_name();
+                                @for (module_id, kind) in self.modules.get_modules_ids_with_kinds().await {
+                                    @let name = self.modules_inits.get(&kind)
+                                        .expect("Missing module init for the module?!")
+                                        .display_name();
                                     li {
                                         a ."secondary"
                                         data-discover="true"
