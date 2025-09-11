@@ -1,10 +1,21 @@
+use std::any::Any;
 use std::collections::BTreeMap;
 
+use axum::Form;
+use axum::extract::{Path, State};
+use axum::response::{IntoResponse, Redirect};
 use bfte_consensus_core::module::{ModuleId, ModuleKind};
 use bfte_module::module::config::ModuleConfig;
+use bfte_module_consensus_ctrl::ConsensusCtrlModule;
+use bfte_node_ui::INodeUiApiExt as _;
+use bfte_util_error::fmt::FmtCompact as _;
 use maud::{Markup, html};
+use snafu::ResultExt as _;
+use tracing::warn;
 
-use crate::UiState;
+use super::{AddModuleVoteForm, AddPeerVoteForm, RemovePeerVoteForm};
+use crate::error::{OtherSnafu, RequestResult};
+use crate::{ArcUiState, LOG_TARGET, UiState};
 
 impl UiState {
     pub(crate) async fn render_consensus_module_page(
@@ -212,4 +223,92 @@ impl UiState {
             .map(|m| m.display_name())
             .unwrap_or("Unknown")
     }
+}
+
+#[axum::debug_handler]
+pub async fn post_add_peer_vote(
+    Path(module_id): Path<ModuleId>,
+    state: State<ArcUiState>,
+    Form(form): Form<AddPeerVoteForm>,
+) -> RequestResult<impl IntoResponse> {
+    let Some(module) = state.modules.get_module(module_id).await else {
+        return Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response());
+    };
+
+    if module.config.kind == bfte_module_consensus_ctrl::KIND {
+        let Some(consensus_module_ref) =
+            (module.inner.as_ref() as &dyn Any).downcast_ref::<ConsensusCtrlModule>()
+        else {
+            return Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response());
+        };
+
+        consensus_module_ref
+            .set_pending_add_peer_vote(form.peer_pubkey)
+            .await.inspect_err(|err| {
+                warn!(target: LOG_TARGET, err = %err.fmt_compact(), "Could not submit add peer vote");
+            }).context(OtherSnafu)?;
+
+        state.node_api.wait_for_app_ack_stabilized().await;
+    }
+    Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response())
+}
+
+#[axum::debug_handler]
+pub async fn post_remove_peer_vote(
+    Path(module_id): Path<ModuleId>,
+    state: State<ArcUiState>,
+    Form(form): Form<RemovePeerVoteForm>,
+) -> RequestResult<impl IntoResponse> {
+    let Some(module) = state.modules.get_module(module_id).await else {
+        return Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response());
+    };
+
+    if module.config.kind == bfte_module_consensus_ctrl::KIND {
+        let Some(consensus_module_ref) =
+            (module.inner.as_ref() as &dyn Any).downcast_ref::<ConsensusCtrlModule>()
+        else {
+            return Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response());
+        };
+
+        consensus_module_ref
+            .set_pending_remove_peer_vote(form.peer_pubkey)
+            .await.inspect_err(|err| {
+                warn!(target: LOG_TARGET, err = %err.fmt_compact(), "Could not submit remove peer vote");
+            }).context(OtherSnafu)?;
+
+        state.node_api.wait_for_app_ack_stabilized().await;
+    }
+
+    Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response())
+}
+
+#[axum::debug_handler]
+pub async fn post_add_module_vote(
+    Path(module_id): Path<ModuleId>,
+    state: State<ArcUiState>,
+    Form(form): Form<AddModuleVoteForm>,
+) -> RequestResult<impl IntoResponse> {
+    let Some(module) = state.modules.get_module(module_id).await else {
+        return Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response());
+    };
+
+    if module.config.kind == bfte_module_consensus_ctrl::KIND {
+        let Some(consensus_module_ref) =
+            (module.inner.as_ref() as &dyn Any).downcast_ref::<ConsensusCtrlModule>()
+        else {
+            return Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response());
+        };
+
+        consensus_module_ref
+            .set_pending_add_module_vote(form.module_kind.kind, form.module_kind.version)
+            .await
+            .inspect_err(|err| {
+                warn!(target: LOG_TARGET, err = %err.fmt_compact(), "Could not submit add module vote");
+            })
+            .context(OtherSnafu)?;
+
+        state.node_api.wait_for_app_ack_stabilized().await;
+    }
+
+    Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response())
 }
