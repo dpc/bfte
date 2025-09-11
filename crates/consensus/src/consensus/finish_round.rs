@@ -53,8 +53,7 @@ impl Consensus {
             let threshold = consensus_param.num_peers().threshold();
 
             // If we're here, we have no notarized vote higher or equal
-            // so we check if the current proposal reached the treashold
-
+            // so we check if the current proposal reached the threshold
             if let Some(proposal) = ctx.get_proposal(cur_round)? {
                 // If we have a block we always want to have a timeout on
                 needs_a_timeout |= true;

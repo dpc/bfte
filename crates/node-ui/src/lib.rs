@@ -11,6 +11,7 @@ use bfte_consensus_core::peer::PeerPubkey;
 use bfte_invite::Invite;
 use bfte_node_shared_modules::WeakSharedModules;
 use bfte_util_error::WhateverResult;
+use tokio::select;
 use tokio::sync::watch;
 use tokio::time::timeout;
 
@@ -82,6 +83,9 @@ where
         let Ok(mut app_ack_rx) = self.get_node_app_ack_rx() else {
             return;
         };
+        let Ok(mut round_rx) = self.get_round_and_timeout_rx() else {
+            return;
+        };
 
         let start_ack_round = *app_ack_rx.borrow();
 
@@ -93,16 +97,20 @@ where
                 return;
             }
 
-            let timeout = timeout(Duration::from_millis(100), async {
+            let timeout = timeout(Duration::from_millis(400), async {
                 app_ack_rx.mark_unchanged();
-                app_ack_rx.changed().await
+                round_rx.mark_unchanged();
+                select! {
+                     res = app_ack_rx.changed() => { res.is_ok() }
+                     res = round_rx.changed() => { res.is_ok() }
+                }
             })
             .await;
 
             match timeout {
                 // Round changed, we keep waiting
-                Ok(Ok(())) => {}
-                Err(_) | Ok(Err(_)) => return,
+                Ok(true) => {}
+                Err(_) | Ok(false) => return,
             }
         }
     }

@@ -330,7 +330,7 @@ impl Node {
                         debug!(
                             target: LOG_TARGET,
                             duration_millis = duration.as_millis(),
-                            "Starting round timeout"
+                            "Waiting for round timeout"
                         );
                         tokio::time::sleep(duration).await;
                         RoundEvent::VoteSelfTimeout {
@@ -456,6 +456,10 @@ impl Node {
                     }
                 }
                 RoundEvent::VoteSelfTimeout { resp, peer_idx } => {
+                    debug!(
+                        target: LOG_TARGET,
+                        "Voting round timeout"
+                    );
                     if let Err(err) = consensus.process_vote_response(peer_idx, resp).await {
                         warn!(
                             target: LOG_TARGET,
