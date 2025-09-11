@@ -72,6 +72,7 @@ where
 {
     type Error = E;
 
+    #[track_caller]
     fn try_from(value: DbTxError<E>) -> Result<Self, Self::Error> {
         match value {
             DbTxError::DbError {
@@ -122,6 +123,7 @@ impl<E> From<redb::TableError> for DbTxError<E>
 where
     E: snafu::Error,
 {
+    #[track_caller]
     fn from(value: redb::TableError) -> Self {
         DbError::from(value).into()
     }
@@ -131,6 +133,7 @@ impl<E> From<redb::StorageError> for DbTxError<E>
 where
     E: snafu::Error,
 {
+    #[track_caller]
     fn from(value: redb::StorageError) -> Self {
         DbError::from(value).into()
     }
@@ -143,6 +146,7 @@ impl<E> DbTxError<E>
 where
     E: snafu::Error,
 {
+    #[track_caller]
     pub fn tx_into<E2>(self) -> DbTxError<E2>
     where
         E2: From<E> + snafu::Error,

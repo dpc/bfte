@@ -255,14 +255,14 @@ impl MetaModule {
         approved_peer: PeerPubkey,
     ) -> DbTxResult<Vec<CItemEffect>, Whatever> {
         // Look up the value that the approved peer voted for
-        match dbtx
+        let approved_value = dbtx
             .open_table(&tables::key_value_votes::TABLE)?
             .get(&(key, approved_peer))?
-        {
+            .map(|guard| guard.value());
+        match approved_value {
             Some(approved_value) => {
                 // Cast our vote for the same value as the approved peer
-                let value = approved_value.value();
-                self.process_citem_vote_key_value(dbtx, voter_pubkey, peer_set, key, value)
+                self.process_citem_vote_key_value(dbtx, voter_pubkey, peer_set, key, approved_value)
             }
             None => {
                 // The approved peer hasn't voted for this key, which is invalid
