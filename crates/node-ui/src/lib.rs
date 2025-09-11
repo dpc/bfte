@@ -3,6 +3,7 @@
 use std::convert::Infallible;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use bfte_consensus_core::block::{BlockHeader, BlockRound};
@@ -11,6 +12,7 @@ use bfte_invite::Invite;
 use bfte_node_shared_modules::WeakSharedModules;
 use bfte_util_error::WhateverResult;
 use tokio::sync::watch;
+use tokio::time::timeout;
 
 pub type RunUiFn = Box<
     dyn Fn(
@@ -59,4 +61,49 @@ pub trait INodeUiApi {
         &self,
         limit: usize,
     ) -> WhateverResult<Vec<ConsensusHistoryEntry>>;
+}
+
+#[async_trait]
+pub trait INodeUiApiExt {
+    /// Wait for the app round processing to stabilize
+    ///
+    /// This is a loossy-goosy helper so that UI waits a little bit
+    /// for consensus processing so it can display up to date results
+    /// of user actions immediately.
+    async fn wait_for_app_ack_stabilized(&self);
+}
+
+#[async_trait]
+impl<T> INodeUiApiExt for T
+where
+    T: INodeUiApi + Sync + ?Sized,
+{
+    async fn wait_for_app_ack_stabilized(&self) {
+        let Ok(mut app_ack_rx) = self.get_node_app_ack_rx() else {
+            return;
+        };
+
+        let start_ack_round = *app_ack_rx.borrow();
+
+        loop {
+            let cur_ack_round = *app_ack_rx.borrow();
+            // If enough rounds was processed, we're most probably OK, and the thresholds
+            // here are a bit loosey-goosy for the UI purposes anyway
+            if start_ack_round.checked_add(50).expect("Can't fail") < cur_ack_round {
+                return;
+            }
+
+            let timeout = timeout(Duration::from_millis(100), async {
+                app_ack_rx.mark_unchanged();
+                app_ack_rx.changed().await
+            })
+            .await;
+
+            match timeout {
+                // Round changed, we keep waiting
+                Ok(Ok(())) => {}
+                Err(_) | Ok(Err(_)) => return,
+            }
+        }
+    }
 }

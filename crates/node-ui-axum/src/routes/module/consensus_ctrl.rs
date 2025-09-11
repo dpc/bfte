@@ -51,6 +51,7 @@ impl UiState {
                     x-target="_none"
                     "x-target.error"="error-response-form-add:error-response"
                     "x-target.away"="_top"
+                    "x-target.back"="_top"
                     action=(format!("/ui/module/{}/add_peer_vote", module_id))
                 {
                     fieldset role="group" {
@@ -78,6 +79,7 @@ impl UiState {
                     x-target="_none"
                     "x-target.error"="error-response-form-remove:error-response"
                     "x-target.away"="_top"
+                    "x-target.back"="_top"
                     action=(format!("/ui/module/{}/remove_peer_vote", module_id))
                 {
                     fieldset role="group" {
@@ -185,6 +187,7 @@ impl UiState {
                     "x-target"="_none"
                     "x-target.error"="error-response-form-add-module:error-response"
                     "x-target.away"="_top"
+                    "x-target.back"="_top"
                     action=(format!("/ui/module/{}/add_module_vote", module_id))
                 {
                     fieldset role="group" {

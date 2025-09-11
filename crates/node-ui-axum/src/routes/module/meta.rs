@@ -147,7 +147,10 @@ impl UiState {
 
             section {
                 h2 { "Submit Your Vote" }
-                form method="post" action=(format!("/ui/module/{}/meta_key/{}/vote", module_id, key)) {
+                form
+                    method="post"
+                    action=(format!("/ui/module/{}/meta_key/{}/vote", module_id, key))
+                {
                     fieldset {
                         label for="value" { "Value to vote for:" }
                         input type="text" name="value" id="value" placeholder="Enter value (text or hex with 0x prefix)" required;

@@ -12,6 +12,7 @@ use bfte_consensus_core::peer::PeerPubkey;
 use bfte_consensus_core::ver::{ConsensusVersion, ConsensusVersionMajor, ConsensusVersionMinor};
 use bfte_module_consensus_ctrl::ConsensusCtrlModule;
 use bfte_module_meta::MetaModule;
+use bfte_node_ui::INodeUiApiExt;
 use bfte_util_error::fmt::FmtCompact as _;
 use maud::{Markup, html};
 use serde::Deserialize;
@@ -162,6 +163,8 @@ pub async fn post_add_peer_vote(
             .await.inspect_err(|err| {
                 warn!(target: LOG_TARGET, err = %err.fmt_compact(), "Could not submit add peer vote");
             }).context(OtherSnafu)?;
+
+        state.node_api.wait_for_app_ack_stabilized().await;
     }
     Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response())
 }
@@ -184,10 +187,12 @@ pub async fn post_remove_peer_vote(
         };
 
         consensus_module_ref
-                .set_pending_remove_peer_vote(form.peer_pubkey)
-                .await.inspect_err(|err| {
-                    warn!(target: LOG_TARGET, err = %err.fmt_compact(), "Could not submit remove peer vote");
-                }).context(OtherSnafu)?;
+            .set_pending_remove_peer_vote(form.peer_pubkey)
+            .await.inspect_err(|err| {
+                warn!(target: LOG_TARGET, err = %err.fmt_compact(), "Could not submit remove peer vote");
+            }).context(OtherSnafu)?;
+
+        state.node_api.wait_for_app_ack_stabilized().await;
     }
 
     Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response())
@@ -217,6 +222,8 @@ pub async fn post_add_module_vote(
                 warn!(target: LOG_TARGET, err = %err.fmt_compact(), "Could not submit add module vote");
             })
             .context(OtherSnafu)?;
+
+        state.node_api.wait_for_app_ack_stabilized().await;
     }
 
     Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response())
@@ -282,6 +289,8 @@ pub async fn post_meta_vote(
                 warn!(target: LOG_TARGET, err = %err.fmt_compact(), "Could not submit meta vote");
             })
             .context(OtherSnafu)?;
+
+        state.node_api.wait_for_app_ack_stabilized().await;
     }
 
     Ok(Redirect::to(&format!("/ui/module/{module_id}/meta_key/{key}")).into_response())
