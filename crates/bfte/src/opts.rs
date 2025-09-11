@@ -7,11 +7,11 @@ use clap::{Parser, Subcommand};
 
 #[derive(Parser, Debug)]
 pub(crate) struct Opts {
-    /// Persist data in an on-disk database, inside a dir
+    /// Persist data in an on-disk database, inside this directory
     #[arg(long, env = "BFTE_DATA_DIR", global = true)]
     pub data_dir: Option<PathBuf>,
 
-    /// Force UI password (will be persisted)
+    /// Force UI password (will be persisted as the new UI password)
     #[arg(long, env = "BFTE_FORCE_UI_PASSWORD", global = true)]
     pub force_ui_password: Option<String>,
 
@@ -34,20 +34,30 @@ pub(crate) struct Opts {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Commands {
+    /// Generate peer secret key (identity)
     GenSecret,
+    /// Initialize new consensus
     Init {
+        /// Immediately run the consensus after initializing it
         #[arg(long)]
         run: bool,
 
         #[arg(long = "extra-peer")]
+        /// Addition peers to initialize the consensus in participation with
+        ///
+        /// Other peers here will need to `join` the consensus, but will
+        /// voting peers from the beginning.
         extra_peers: Vec<PeerPubkey>,
     },
+    /// Join existing consensus
     Join {
+        /// Immediately run the consensus
         #[arg(long)]
         run: bool,
 
         #[arg(long)]
         invite: Invite,
     },
+    /// Run as a peer in an already initialized consensus
     Run,
 }

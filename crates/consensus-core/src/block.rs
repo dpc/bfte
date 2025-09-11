@@ -107,6 +107,7 @@ pub struct BlockHeader {
     /// Should be `0`, and not expected to need to change, but reserved just in
     /// case.
     pub header_version: u8, // 1B
+
     /// Just to align things, could be used for non-consensus flags
     /// in the future (e.g. round leader signaling certain networking
     /// conditions, etc.)

@@ -95,7 +95,8 @@ pub trait IModuleInit: Any {
         vec![]
     }
 
-    fn latest_version(&self) -> ConsensusVersion {
+    /// Max supported module consensus consesus version
+    fn max_supported_version(&self) -> ConsensusVersion {
         let (major, minor) = self
             .supported_versions()
             .into_iter()

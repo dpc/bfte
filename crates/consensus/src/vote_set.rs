@@ -5,7 +5,8 @@ use convi::CastInto as _;
 use derive_more::{Deref, DerefMut};
 
 array_type_define! {
-#[derive( Copy, Clone, Deref, DerefMut, Debug,  Encode, Decode)]
+    /// Compact representation of a bit set for up to 256 peers of the consensus
+    #[derive( Copy, Clone, Deref, DerefMut, Debug,  Encode, Decode)]
     pub struct VoteSet[32];
 }
 array_type_impl_zero_default!(VoteSet);

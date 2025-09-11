@@ -41,7 +41,7 @@ pub trait INodeAppApi {
     /// Wait for the first finalized block at `round` or higher
     ///
     /// It also acknowledges that that application logic processed
-    /// all blocks before `rounds` (since it asks for next ones)
+    /// all blocks before `round` (since it asks for next ones)
     async fn ack_and_wait_next_block<'f>(
         &self,
         round: BlockRound,

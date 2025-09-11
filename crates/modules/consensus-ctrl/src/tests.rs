@@ -44,7 +44,7 @@ impl TestSetup {
                 module_init.bootstrap_consensus(
                     module_dbtx,
                     module_id,
-                    ConsensusCtrlModuleInit.latest_version(),
+                    ConsensusCtrlModuleInit.max_supported_version(),
                     peer_set,
                 )
             })
@@ -91,7 +91,7 @@ impl MultiPeerTestSetup {
                 module_init.bootstrap_consensus(
                     module_dbtx,
                     module_id,
-                    ConsensusCtrlModuleInit.latest_version(),
+                    ConsensusCtrlModuleInit.max_supported_version(),
                     peer_set,
                 )
             })

@@ -18,6 +18,7 @@ pub use self::init::*;
 
 const LOG_TARGET: &str = "bfte::consensus";
 
+/// Handle of the core consensus processing
 pub struct Consensus {
     /// Database the consensus stores its state
     db: Arc<Database>,
@@ -25,7 +26,10 @@ pub struct Consensus {
     /// Own [`PeerPubkey`], `None` if the peer does not and can not participate
     /// in the consensu and is just a non-voting replica.
     our_peer_pubkey: Option<PeerPubkey>,
+
+    /// Channel end used to send notifications about new rounds
     current_round_with_timeout_tx: watch::Sender<(BlockRound, bool)>,
+    /// Channel end used to receive notifications about new rounds
     current_round_with_timeout_rx: watch::Receiver<(BlockRound, bool)>,
 
     /// The consensus on the finality height

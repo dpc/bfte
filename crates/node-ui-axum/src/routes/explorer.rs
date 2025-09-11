@@ -32,7 +32,7 @@ fn render_explorer_page(history: &[ConsensusHistoryEntry]) -> maud::PreEscaped<S
     html! {
         div {
             h2 { "Consensus Explorer" }
-            p { "Showing the last " (history.len()) " consensus rounds" }
+            p { "Showing last " (history.len()) " consensus rounds" }
 
             section {
                 h3 { "Consensus History" }

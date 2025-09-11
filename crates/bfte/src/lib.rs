@@ -2,6 +2,7 @@ mod logging;
 mod opts;
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::str::FromStr as _;
 use std::sync::Arc;
 
@@ -31,6 +32,8 @@ impl Bfte {
             Arc<dyn IModuleInit + Send + Sync>,
         >,
     ) -> WhateverResult<()> {
+        logging::init_logging()?;
+
         let _ = modules_inits
             .insert(
                 bfte_module_consensus_ctrl::KIND,
@@ -40,23 +43,14 @@ impl Bfte {
                 panic!("Bfte has a redundant ConsensusCtrlModuleInit already inserted")
             });
 
-        logging::init_logging()?;
-
         let opts = Opts::parse();
 
-        let secret = if let Some(secret_path) = opts.secret_path {
-            Some(
-                DeriveableSecret::from_str(
-                    tokio::fs::read_to_string(secret_path)
-                        .await
-                        .whatever_context("Failed to read secret file")?
-                        .trim(),
-                )
-                .whatever_context("Failed to parse secret")?,
-            )
+        let secret = if let Some(path) = opts.secret_path.as_ref() {
+            Some(Self::read_secret_from_file(path).await?)
         } else {
             None
         };
+
         let peer_pubkey = secret.map(|root_secret| {
             root_secret
                 .get_peer_seckey()
@@ -76,7 +70,8 @@ impl Bfte {
         let consensus_ctrl_module_init_consensus_version = modules_inits
             .get(&bfte_module_consensus_ctrl::KIND)
             .expect("Must have ConsensusCtrlModuleInit")
-            .latest_version();
+            .max_supported_version();
+
         let db = match opts.command {
             Commands::GenSecret => {
                 let root_seckey = DeriveableSecret::generate();
@@ -191,6 +186,16 @@ impl Bfte {
             .whatever_context("Failed to run node")?;
 
         Ok(())
+    }
+
+    async fn read_secret_from_file(path: &Path) -> WhateverResult<DeriveableSecret> {
+        DeriveableSecret::from_str(
+            tokio::fs::read_to_string(path)
+                .await
+                .whatever_context("Failed to read secret file")?
+                .trim(),
+        )
+        .whatever_context("Failed to parse secret")
     }
 }
 
