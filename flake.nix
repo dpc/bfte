@@ -4,7 +4,7 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.05";
     flake-utils.url = "github:numtide/flake-utils";
-    flakebox.url = "github:rustshop/flakebox?rev=f96cbeafded56bc6f5c27fbd96e4fcc78b8a8861";
+    flakebox.url = "github:rustshop/flakebox?rev=2f15f65d60c198fe49d849d68c2a2c95dc771ae5";
     flakebox.inputs.nixpkgs.follows = "nixpkgs";
   };
 
