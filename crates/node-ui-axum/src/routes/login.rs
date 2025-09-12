@@ -16,7 +16,7 @@ use crate::{ArcUiState, ROUTE_LOGIN, ROUTE_UI, UiState};
 
 #[derive(Deserialize)]
 pub struct GetInput {
-    redirect: Option<String>,
+    pub redirect: Option<String>,
 }
 pub async fn get(
     state: State<ArcUiState>,
@@ -27,9 +27,9 @@ pub async fn get(
 
 #[derive(Deserialize)]
 pub struct Input {
-    temp_password: Option<String>,
-    password: String,
-    redirect: Option<String>,
+    pub temp_password: Option<String>,
+    pub password: String,
+    pub redirect: Option<String>,
 }
 
 pub async fn post(
@@ -38,7 +38,7 @@ pub async fn post(
     Form(form): Form<Input>,
 ) -> RequestResult<Response> {
     let cur_pass_is_temporary = state
-        .node_api
+        .base_api
         .is_ui_password_temporary()
         .context(ShuttingDownSnafu)?;
 
@@ -48,7 +48,7 @@ pub async fn post(
             .whatever_context("temporary password missing")
             .context(OtherSnafu)?;
         if blake3::hash(temp_pass.trim().as_bytes())
-            != state.node_api.get_ui_password_hash().context(OtherSnafu)?
+            != state.base_api.get_ui_password_hash().context(OtherSnafu)?
         {
             return (LoginRequiredSnafu {
                 path: form.redirect,
@@ -57,13 +57,13 @@ pub async fn post(
         }
 
         state
-            .node_api
+            .base_api
             .change_ui_password(&form.password)
             .await
             .context(OtherSnafu)?;
     } else {
         if blake3::hash(form.password.trim().as_bytes())
-            != state.node_api.get_ui_password_hash().context(OtherSnafu)?
+            != state.base_api.get_ui_password_hash().context(OtherSnafu)?
         {
             return WrongPasswordSnafu.fail()?;
         }
@@ -85,7 +85,7 @@ impl UiState {
         redirect: Option<String>,
     ) -> RequestResult<Markup> {
         let pass_is_temporary = self
-            .node_api
+            .base_api
             .is_ui_password_temporary()
             .context(OtherSnafu)?;
 
@@ -105,6 +105,15 @@ impl UiState {
                     method="post"
                     action=(ROUTE_LOGIN)
                 {
+                    // Hidden username field to help browsers distinguish UI credentials
+                    // from other password types (like secret mnemonics)
+                    input
+                        type="text"
+                        name="username"
+                        value="ui-admin"
+                        autocomplete="username"
+                        style="display:none";
+                    
                     @if let Some(ref redirect_url) = redirect {
                         input
                             type="hidden"
@@ -112,12 +121,16 @@ impl UiState {
                             value=(redirect_url);
                     }
                     @if pass_is_temporary {
+                        p {
+                            "To protect remote access, a temporary UI password was generated and printed in the service logs. You must provide it and set your new permanent password."
+                        }
                         (
                             labeled_input()
                                 .name("temp_password")
-                                .label("Temporary Password")
+                                .label("Temporary UI Password")
                                 .r#type("password")
                                 .placeholder("Enter temporary password (check logs)")
+                                .autocomplete("current-password")
                                 .required(true)
                                 .call()
                         )
@@ -125,9 +138,10 @@ impl UiState {
                     (
                         labeled_input()
                             .name("password")
-                            .label(if pass_is_temporary { "Set Password" } else { "Password" })
+                            .label(if pass_is_temporary { "New UI Password" } else { "UI Password" })
                             .r#type("password")
-                            .placeholder(if pass_is_temporary { "Enter new password" } else { "Enter your password" })
+                            .placeholder(if pass_is_temporary { "Set new password" } else { "Enter your password" })
+                            .autocomplete(if pass_is_temporary { "new-password" } else { "current-password" })
                             .required(true)
                             .call()
                     )

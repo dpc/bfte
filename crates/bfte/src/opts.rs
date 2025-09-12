@@ -28,6 +28,9 @@ pub(crate) struct Opts {
     #[arg(long, env = "BFTE_SECRET_PATH", global = true)]
     pub secret_path: Option<PathBuf>,
 
+    #[arg(long, env = "BFTE_SECRET_UI_UNLOCK", global = true)]
+    pub secret_ui_unlock: bool,
+
     #[command(subcommand)]
     pub command: Commands,
 }

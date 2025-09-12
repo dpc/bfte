@@ -9,6 +9,7 @@ pub(crate) fn labeled_input(
     placeholder: Option<&str>,
     bind: Option<&str>,
     required: Option<bool>,
+    autocomplete: Option<&str>,
 ) -> Markup {
     let id = id.unwrap_or(name);
     let required = required.unwrap_or_default();
@@ -17,6 +18,7 @@ pub(crate) fn labeled_input(
         label for=(name) { (label) }
         input
             type=(r#type) id=(id) name=(name) placeholder=[placeholder] required[required]
+            autocomplete=[autocomplete]
             data-bind=[bind];
     }
 }

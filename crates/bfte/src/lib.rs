@@ -43,7 +43,7 @@ impl Bfte {
                 panic!("Bfte has a redundant ConsensusCtrlModuleInit already inserted")
             });
 
-        let opts = Opts::parse();
+        let mut opts = Opts::parse();
 
         let secret = if let Some(path) = opts.secret_path.as_ref() {
             Some(Self::read_secret_from_file(path).await?)
@@ -135,6 +135,24 @@ impl Bfte {
             ),
         };
 
+        let secret = if let Some(secret) = secret {
+            Some(secret)
+        } else if opts.secret_ui_unlock {
+            let (ui_pass_hash, is_temporary) = bfte_node::Node::get_or_generate_ui_pass_hash(
+                &db,
+                opts.force_ui_password.as_deref(),
+            )
+            .await;
+            let (secret, new_password) = bfte_node_ui_axum::run_secret_unlock(opts.bind_ui, ui_pass_hash, is_temporary).await?;
+            
+            if let Some(new_pass) = new_password {
+                opts.force_ui_password = Some(new_pass);
+            }
+            Some(secret)
+        } else {
+            None
+        };
+
         bfte_node::Node::builder()
             .maybe_root_secret(secret)
             .maybe_force_ui_password(opts.force_ui_password)
@@ -144,12 +162,13 @@ impl Bfte {
             )
             .ui(Box::new({
                 let modules_inits = modules_inits.clone();
-                move |api, weak_shared_modules| {
+                move |base_api, node_api, weak_shared_modules| {
                     Box::pin({
                         let modules_inits = modules_inits.clone();
                         async move {
                             bfte_node_ui_axum::run(
-                                api,
+                                base_api,
+                                node_api,
                                 opts.bind_ui,
                                 weak_shared_modules,
                                 modules_inits,

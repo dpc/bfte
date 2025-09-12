@@ -7,7 +7,9 @@ use bfte_consensus_core::block::BlockRound;
 use bfte_consensus_core::peer::PeerPubkey;
 use bfte_invite::Invite;
 use bfte_node_shared_modules::WeakSharedModules;
-use bfte_node_ui::{ConsensusHistoryEntry, INodeUiApi, RunUiFn};
+use bfte_node_ui::{
+    BaseUiApi, ConsensusHistoryEntry, IBaseUiApi, INodeUiApi, NodeUiApi as NodeUiApiType, RunUiFn,
+};
 use bfte_util_error::WhateverResult;
 use n0_future::task::AbortOnDropHandle;
 use snafu::{OptionExt as _, ResultExt as _};
@@ -29,7 +31,7 @@ impl NodeUiApi {
 }
 
 #[async_trait]
-impl INodeUiApi for NodeUiApi {
+impl IBaseUiApi for NodeUiApi {
     fn get_ui_password_hash(&self) -> WhateverResult<blake3::Hash> {
         Ok(*self
             .node_ref()?
@@ -43,15 +45,26 @@ impl INodeUiApi for NodeUiApi {
         Ok(())
     }
 
-    fn has_root_secret(&self) -> WhateverResult<bool> {
-        Ok(self.node_ref()?.root_secret().is_some())
-    }
-
     fn is_ui_password_temporary(&self) -> WhateverResult<bool> {
         Ok(self
             .node_ref()?
             .ui_pass_is_temporary()
             .load(Ordering::Relaxed))
+    }
+
+    async fn submit_secret(
+        &self,
+        _secret: bfte_derive_secret::DeriveableSecret,
+    ) -> WhateverResult<()> {
+        Err("Secret submission not supported in normal mode")
+            .whatever_context("Not in secret unlock mode")
+    }
+}
+
+#[async_trait]
+impl INodeUiApi for NodeUiApi {
+    fn has_root_secret(&self) -> WhateverResult<bool> {
+        Ok(self.node_ref()?.root_secret().is_some())
     }
 
     fn is_consensus_initialized(&self) -> WhateverResult<bool> {
@@ -150,9 +163,10 @@ impl Node {
         ui: RunUiFn,
         shared_modules: WeakSharedModules,
     ) -> AbortOnDropHandle<WhateverResult<Infallible>> {
-        AbortOnDropHandle::new(tokio::spawn(ui(
-            Arc::new(NodeUiApi { handle }),
-            shared_modules,
-        )))
+        let api = Arc::new(NodeUiApi { handle });
+        let base_api: BaseUiApi = api.clone();
+        let node_api: NodeUiApiType = api;
+
+        AbortOnDropHandle::new(tokio::spawn(ui(base_api, node_api, shared_modules)))
     }
 }

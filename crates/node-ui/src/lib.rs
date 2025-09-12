@@ -17,6 +17,7 @@ use tokio::time::timeout;
 
 pub type RunUiFn = Box<
     dyn Fn(
+            BaseUiApi,
             NodeUiApi,
             WeakSharedModules,
         ) -> Pin<Box<dyn Future<Output = WhateverResult<Infallible>> + Send>>
@@ -25,6 +26,7 @@ pub type RunUiFn = Box<
         + 'static,
 >;
 
+pub type BaseUiApi = Arc<dyn IBaseUiApi + Send + Sync + 'static>;
 pub type NodeUiApi = Arc<dyn INodeUiApi + Send + Sync + 'static>;
 
 #[derive(Debug, Clone)]
@@ -35,15 +37,21 @@ pub struct ConsensusHistoryEntry {
     pub signatory_peers: Vec<PeerPubkey>,
 }
 
-/// The API `bfte-node` exposes to `bfte-node-ui`
-///
-/// UI implementation can use this API to get stuff from the node.
+/// Base UI API for authentication and basic UI functionality
 #[async_trait]
-pub trait INodeUiApi {
+pub trait IBaseUiApi {
     fn get_ui_password_hash(&self) -> WhateverResult<blake3::Hash>;
     async fn change_ui_password(&self, pass: &str) -> WhateverResult<()>;
     fn is_ui_password_temporary(&self) -> WhateverResult<bool>;
+    async fn submit_secret(
+        &self,
+        secret: bfte_derive_secret::DeriveableSecret,
+    ) -> WhateverResult<()>;
+}
 
+/// Full node UI API for node operations and consensus
+#[async_trait]
+pub trait INodeUiApi {
     fn has_root_secret(&self) -> WhateverResult<bool>;
     fn is_consensus_initialized(&self) -> WhateverResult<bool>;
     async fn consensus_init(&self, extra_peers: Vec<PeerPubkey>) -> WhateverResult<()>;

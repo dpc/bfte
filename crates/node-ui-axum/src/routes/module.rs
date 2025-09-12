@@ -19,7 +19,6 @@ use crate::misc::Maud;
 use crate::page::NavbarSelector;
 use crate::{ArcUiState, UiState};
 
-#[axum::debug_handler]
 pub async fn get(
     Path(module_id): Path<ModuleId>,
     state: State<ArcUiState>,

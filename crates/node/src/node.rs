@@ -31,8 +31,6 @@ use derive_secret_ext::DeriveSecretExt as _;
 use handle::NodeHandle;
 use iroh::protocol::Router;
 use n0_future::task::AbortOnDropHandle;
-use rand::Rng as _;
-use rand::distributions::Alphanumeric;
 use snafu::{ResultExt as _, Snafu};
 use tokio::sync::{Mutex, Notify, watch};
 use tokio::task::JoinSet;
@@ -165,8 +163,8 @@ impl Node {
         .await
         .context(IrohEndpointSnafu)?;
 
-        if let Some(force_ui_pass) = force_ui_password {
-            Self::change_ui_pass_db_static(&db, &force_ui_pass).await;
+        if let Some(ref force_ui_pass) = force_ui_password {
+            Self::change_ui_pass_db_static(&db, force_ui_pass).await;
         }
 
         #[allow(clippy::manual_ok_err)] // might change signature soon
@@ -175,15 +173,8 @@ impl Node {
             Err(OpenError::NotInitialized) => None,
         };
 
-        let (ui_pass_hash, ui_pass_is_temporary) = Self::load_ui_pass_hash(&db)
-            .await
-            .map(|h| (h, false))
-            .unwrap_or_else(|| {
-                let pass = gen_random_pass();
-                warn!(target: LOG_TARGET, %pass, "Temporary UI password");
-
-                (blake3::hash(pass.as_bytes()), true)
-            });
+        let (ui_pass_hash, ui_pass_is_temporary) =
+            Self::get_or_generate_ui_pass_hash(&db, force_ui_password.as_deref()).await;
 
         let slf = Arc::new_cyclic(|weak| {
             let shared_modules = SharedModules::default();
@@ -404,12 +395,4 @@ impl Node {
             .expect("At least one task is there")
             .whatever_context("Task failed")
     }
-}
-
-fn gen_random_pass() -> String {
-    rand::thread_rng()
-        .sample_iter(&Alphanumeric)
-        .take(10)
-        .map(char::from)
-        .collect()
 }

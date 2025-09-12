@@ -860,6 +860,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "bfte-consensus-core",
+ "bfte-derive-secret",
  "bfte-invite",
  "bfte-module",
  "bfte-node-shared-modules",
@@ -873,9 +874,11 @@ name = "bfte-node-ui-axum"
 version = "0.1.0"
 dependencies = [
  "async-stream",
+ "async-trait",
  "axum",
  "axum-extra",
  "bfte-consensus-core",
+ "bfte-derive-secret",
  "bfte-invite",
  "bfte-module",
  "bfte-module-consensus-ctrl",
