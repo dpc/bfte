@@ -28,6 +28,8 @@
           };
         };
 
+        pkgs = nixpkgs.legacyPackages.${system};
+
         buildPaths = [
           "Cargo.toml"
           "Cargo.lock"
@@ -63,7 +65,15 @@
 
         legacyPackages = multiBuild;
 
-        devShells = flakeboxLib.mkShells { };
+        devShells = flakeboxLib.mkShells {
+          packages = [
+            (pkgs.callPackage ./nix/pkgs/wild.nix { })
+          ];
+
+          shellHook = ''
+            export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=--ld-path=wild"
+          '';
+        };
       }
     );
 }
