@@ -321,6 +321,12 @@ impl INodeUiApi for SecretUnlockStubNodeApi {
         Err("Node operations not available during secret unlock")
             .whatever_context("Secret unlock mode")
     }
+
+    async fn verify_peer_ok_to_add(&self, _peer_pubkey: &PeerPubkey) -> WhateverResult<()> {
+        use snafu::prelude::*;
+        Err("Node operations not available during secret unlock")
+            .whatever_context("Secret unlock mode")
+    }
 }
 
 pub async fn get_listener(bind_ui: SocketAddr, reuseport: bool) -> WhateverResult<TcpListener> {

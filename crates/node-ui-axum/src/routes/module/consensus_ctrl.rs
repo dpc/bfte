@@ -5,6 +5,7 @@ use axum::Form;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Redirect};
 use bfte_consensus_core::module::{ModuleId, ModuleKind};
+use bfte_consensus_core::peer::PeerPubkey;
 use bfte_module::module::config::ModuleConfig;
 use bfte_module_consensus_ctrl::ConsensusCtrlModule;
 use bfte_node_ui::INodeUiApiExt as _;
@@ -15,7 +16,16 @@ use tracing::warn;
 
 use super::{AddModuleVoteForm, AddPeerVoteForm, RemovePeerVoteForm};
 use crate::error::{OtherSnafu, RequestResult};
+use crate::misc::Maud;
 use crate::{ArcUiState, LOG_TARGET, UiState};
+
+pub enum AddPeerFormStage {
+    Start,
+    Confirm {
+        peer_pubkey: PeerPubkey,
+        error_message: String,
+    },
+}
 
 impl UiState {
     pub(crate) async fn render_consensus_module_page(
@@ -54,22 +64,7 @@ impl UiState {
                         }
                     }
                 }
-                div role="status" {
-                    p id="error-response-form-add";
-                }
-                form
-                    method="post"
-                    x-target="_none"
-                    "x-target.error"="error-response-form-add:error-response"
-                    "x-target.away"="_top"
-                    "x-target.back"="_top"
-                    action=(format!("/ui/module/{}/add_peer_vote", module_id))
-                {
-                    fieldset role="group" {
-                        input type="text" name="peer_pubkey" placeholder="Peer's public key" required;
-                        input type="submit" value="Add";
-                    }
-                }
+                (self.render_add_peer_form(module_id, AddPeerFormStage::Start))
             }
 
             section {
@@ -223,6 +218,49 @@ impl UiState {
             .map(|m| m.display_name())
             .unwrap_or("Unknown")
     }
+
+    pub fn render_add_peer_form(&self, module_id: ModuleId, stage: AddPeerFormStage) -> Markup {
+        let (peer_pubkey, error_message) = if let AddPeerFormStage::Confirm {
+            peer_pubkey,
+            error_message,
+        } = stage
+        {
+            (Some(peer_pubkey), Some(error_message))
+        } else {
+            (None, None)
+        };
+
+        html! {
+            div role="status" {
+                p id="error-response-form-add" {
+                    @if let Some(error_message) = error_message.clone() {
+                        (error_message)
+                    }
+                };
+            }
+            form
+                id="add-peer-form"
+                method="post"
+                x-target="add-peer-form error-response-form-add"
+                "x-target.error"="error-response-form-add:error-response"
+                "x-target.away"="_top"
+                "x-target.back"="_top"
+                action=(format!("/ui/module/{}/add_peer_vote", module_id))
+            {
+                fieldset role="group" {
+                    input type="text" name="peer_pubkey" value=[peer_pubkey];
+
+                    input type="submit" value="Add";
+                }
+                @if error_message.is_some() {
+                    label {
+                        input type="checkbox" name="force_add" value="true";
+                        "Force adding without verification"
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[axum::debug_handler]
@@ -241,6 +279,34 @@ pub async fn post_add_peer_vote(
         else {
             return Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response());
         };
+
+        // Check if verification is needed (when force_add is false)
+        if !form.force_add {
+            match state
+                .node_api
+                .verify_peer_ok_to_add(&form.peer_pubkey)
+                .await
+            {
+                Err(verification_error) => {
+                    // Return the form with error message and force checkbox
+                    let error_message = format!("Verification failed: {}", verification_error);
+                    let verification_form_html = state.render_add_peer_form(
+                        module_id,
+                        AddPeerFormStage::Confirm {
+                            peer_pubkey: form.peer_pubkey,
+                            error_message,
+                        },
+                    );
+                    return Ok(
+                        ([("X-Target", "closest form")], Maud(verification_form_html))
+                            .into_response(),
+                    );
+                }
+                Ok(_) => {
+                    // Verification succeeded, proceed normally
+                }
+            }
+        }
 
         consensus_module_ref
             .set_pending_add_peer_vote(form.peer_pubkey)

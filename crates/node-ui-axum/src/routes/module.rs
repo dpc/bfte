@@ -34,6 +34,8 @@ pub async fn get(
 #[derive(Deserialize)]
 pub struct AddPeerVoteForm {
     peer_pubkey: PeerPubkey,
+    #[serde(default)]
+    force_add: bool,
 }
 
 #[derive(Deserialize)]

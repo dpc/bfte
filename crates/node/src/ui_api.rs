@@ -155,6 +155,11 @@ impl INodeUiApi for NodeUiApi {
 
         Ok(history)
     }
+
+    async fn verify_peer_ok_to_add(&self, _peer_pubkey: &PeerPubkey) -> WhateverResult<()> {
+        Err("Peer verification failed: This is a placeholder error for testing")
+            .whatever_context("Peer verification not yet implemented")
+    }
 }
 
 impl Node {

@@ -70,6 +70,8 @@ pub trait INodeUiApi {
         &self,
         limit: usize,
     ) -> WhateverResult<Vec<ConsensusHistoryEntry>>;
+
+    async fn verify_peer_ok_to_add(&self, peer_pubkey: &PeerPubkey) -> WhateverResult<()>;
 }
 
 #[async_trait]
