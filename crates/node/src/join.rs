@@ -76,7 +76,8 @@ impl Node {
 
         // Use the embedded init_params, to get initial consensus params for the
         // federation
-        if let Some((consensus_params_hash, consensus_params_len)) = invite.init_params {
+        if let Some((federation_id, consensus_params_len)) = invite.init_params {
+            let consensus_params_hash = federation_id.consensus_params_hash();
             let consensus_params = rpc::get_consensus_params(
                 conn,
                 0.into(),

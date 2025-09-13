@@ -5,7 +5,8 @@ use std::convert::Infallible;
 use std::str::FromStr;
 
 use bfte_consensus_core::block::{BlockHash, BlockRound};
-use bfte_consensus_core::consensus_params::{ConsensusParamsHash, ConsensusParamsLen};
+use bfte_consensus_core::consensus_params::ConsensusParamsLen;
+use bfte_consensus_core::federation_id::FederationId;
 use bfte_node_core::address::PeerAddress;
 use serde::{Deserialize, Serialize};
 use snafu::{ResultExt as _, Snafu};
@@ -15,10 +16,10 @@ pub struct Invite {
     /// Recent block "pin" to ensure the invitee joins the right federation
     #[serde(rename = "p")]
     pub pin: Option<(BlockRound, BlockHash)>,
-    /// Hash and lan of initial consensus params to allow quickly joining
+    /// Federation ID and length of initial consensus params to allow quickly joining
     /// consensus, especially if no blocks were created yet.
     #[serde(rename = "i")]
-    pub init_params: Option<(ConsensusParamsHash, ConsensusParamsLen)>,
+    pub init_params: Option<(FederationId, ConsensusParamsLen)>,
 
     /// Address of the peer to bootstrap from
     #[serde(rename = "a")]

@@ -16,11 +16,11 @@ impl Node {
         } else {
             None
         };
-        let init_params = consensus.get_init_params().await;
+        let (federation_id, len) = consensus.get_init_params_hash_and_len().await;
         let iroh_addr: IrohAddress = self.iroh_endpoint().node_id().into();
 
         Ok(Invite {
-            init_params: Some(init_params.hash_and_len()),
+            init_params: Some((federation_id, len)),
             pin: block.map(|b| (b.round, b.hash())),
             address: PeerAddress::Iroh(iroh_addr),
         })

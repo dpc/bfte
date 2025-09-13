@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use bfte_consensus_core::block::{BlockHeader, BlockPayloadHash, BlockPayloadRaw, BlockRound};
-use bfte_consensus_core::consensus_params::ConsensusParams;
+use bfte_consensus_core::consensus_params::{ConsensusParams, ConsensusParamsLen};
+use bfte_consensus_core::federation_id::FederationId;
 use bfte_consensus_core::msg::{
     WaitNotarizedBlockRequest, WaitNotarizedBlockResponse, WaitVoteResponse,
 };
@@ -185,6 +186,13 @@ impl Consensus {
                 Ok(consensus_params)
             })
             .await
+    }
+
+    /// Get the federation ID (init params hash) and length for the initial consensus params
+    pub async fn get_init_params_hash_and_len(&self) -> (FederationId, ConsensusParamsLen) {
+        let init_params = self.get_init_params().await;
+        let hash_and_len = init_params.hash_and_len();
+        (FederationId::from(hash_and_len.0), hash_and_len.1)
     }
 
     pub async fn get_peers_with_dummy_votes(&self, round: BlockRound) -> VoteSet {

@@ -71,20 +71,19 @@ impl RpcServer {
 
         let node_ref = &self.handle.node_ref().into_whatever()?;
 
-        // Get our init params hash
+        // Get our federation ID
         let status = if let Some(consensus) = node_ref.consensus() {
-            let our_init_params = consensus.get_init_params().await;
-            let our_hash = our_init_params.hash();
+            let (our_federation_id, _) = consensus.get_init_params_hash_and_len().await;
 
-            // Compare hashes: 0 = match, 1 = no match
-            if our_hash == req.init_params_hash {
-                0
+            // Compare federation IDs
+            if our_federation_id == req.federation_id {
+                HelloResponse::STATUS_MATCH
             } else {
-                1
+                HelloResponse::STATUS_NO_MATCH
             }
         } else {
             // No consensus initialized, treat as no match
-            1
+            HelloResponse::STATUS_NO_MATCH
         };
 
         let response = HelloResponse { status };

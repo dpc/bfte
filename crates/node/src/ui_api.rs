@@ -160,13 +160,12 @@ impl INodeUiApi for NodeUiApi {
     async fn verify_peer_ok_to_add(&self, peer_pubkey: &PeerPubkey) -> WhateverResult<()> {
         let node_ref = self.node_ref()?;
 
-        // Get our init params hash to send to the peer
+        // Get our federation ID to send to the peer
         let consensus = node_ref.consensus();
         let consensus = consensus
             .as_ref()
             .whatever_context("Consensus not initialized")?;
-        let our_init_params = consensus.get_init_params().await;
-        let our_hash = our_init_params.hash();
+        let (our_federation_id, _) = consensus.get_init_params_hash_and_len().await;
 
         // Try to connect to the peer and make a hello RPC call
         let mut conn = node_ref
@@ -175,9 +174,9 @@ impl INodeUiApi for NodeUiApi {
             .await
             .whatever_context("Failed to connect to peer")?;
 
-        // Send a hello RPC with our init params hash
+        // Send a hello RPC with our federation ID
         let request = crate::rpc::HelloRequest {
-            init_params_hash: our_hash,
+            federation_id: our_federation_id,
         };
         let response: crate::rpc::HelloResponse = conn
             .make_request_response_bincode(crate::rpc::RPC_ID_HELLO, request)
@@ -186,9 +185,11 @@ impl INodeUiApi for NodeUiApi {
 
         // Check if the peer's consensus params match ours
         match response.status {
-            0 => Ok(()), // Hashes match
-            1 => Err("Consensus parameters do not match - peer may be on a different federation")
-                .whatever_context("Consensus parameter mismatch"),
+            crate::rpc::HelloResponse::STATUS_MATCH => Ok(()),
+            crate::rpc::HelloResponse::STATUS_NO_MATCH => {
+                Err("Consensus parameters do not match - peer may be on a different federation")
+                    .whatever_context("Consensus parameter mismatch")
+            }
             status => Err(format!("Unknown status code from peer: {}", status))
                 .whatever_context("Invalid hello response"),
         }

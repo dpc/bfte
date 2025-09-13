@@ -2,6 +2,7 @@ use bfte_consensus_core::block::{BlockHash, BlockHeader, BlockRound};
 use bfte_consensus_core::consensus_params::{
     ConsensusParamsHash, ConsensusParamsLen, ConsensusParamsRaw,
 };
+use bfte_consensus_core::federation_id::FederationId;
 use bfte_consensus_core::msg::{WaitFinalityVoteRequest, WaitFinalityVoteResponse};
 use bfte_consensus_core::peer::PeerPubkey;
 use bfte_consensus_core::signed::{Notarized, Signed};
@@ -18,13 +19,17 @@ pub const RPC_ID_HELLO: u16 = 0x00;
 
 #[derive(Decode, Encode, Clone, Copy, PartialEq, Eq)]
 pub struct HelloRequest {
-    pub init_params_hash: ConsensusParamsHash,
+    pub federation_id: FederationId,
 }
 
 #[derive(Decode, Encode, Clone, Copy, PartialEq, Eq)]
 pub struct HelloResponse {
-    /// 0 = matches our init params hash, 1 = does not match
     pub status: u8,
+}
+
+impl HelloResponse {
+    pub const STATUS_MATCH: u8 = 0;
+    pub const STATUS_NO_MATCH: u8 = 1;
 }
 
 // Consensus

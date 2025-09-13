@@ -1,26 +1,29 @@
-use bfte_util_array_type::{
-    array_type_define, array_type_impl_base32_str, array_type_impl_debug_as_display,
-    array_type_impl_serde, array_type_impl_zero_default,
-};
 use bincode::{Decode, Encode};
+use serde::{Deserialize, Serialize};
 
-array_type_define! {
-    #[derive(Encode, Decode, Copy, Clone)]
-    pub struct FederationId[32];
-}
-array_type_impl_zero_default!(FederationId);
-array_type_impl_base32_str!(FederationId);
-array_type_impl_serde!(FederationId);
-array_type_impl_debug_as_display!(FederationId);
+use crate::consensus_params::ConsensusParamsHash;
 
-impl From<blake3::Hash> for FederationId {
-    fn from(value: blake3::Hash) -> Self {
-        Self(*value.as_bytes())
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode, Serialize, Deserialize)]
+pub struct FederationId(pub ConsensusParamsHash);
+
+impl FederationId {
+    pub fn new(consensus_params_hash: ConsensusParamsHash) -> Self {
+        Self(consensus_params_hash)
+    }
+
+    pub fn consensus_params_hash(&self) -> ConsensusParamsHash {
+        self.0
     }
 }
 
-impl From<FederationId> for blake3::Hash {
-    fn from(value: FederationId) -> Self {
-        blake3::Hash::from_bytes(value.0)
+impl From<ConsensusParamsHash> for FederationId {
+    fn from(hash: ConsensusParamsHash) -> Self {
+        Self(hash)
+    }
+}
+
+impl From<FederationId> for ConsensusParamsHash {
+    fn from(federation_id: FederationId) -> Self {
+        federation_id.0
     }
 }
