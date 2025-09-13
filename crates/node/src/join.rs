@@ -13,7 +13,8 @@ use snafu::{ResultExt as _, Snafu, whatever};
 use tracing::warn;
 
 use crate::connection_pool::ALPN_BFTE_V0;
-use crate::{LOG_TARGET, Node, rpc};
+use crate::rpc::ClientRpcExt as _;
+use crate::{LOG_TARGET, Node};
 
 #[derive(Debug, Snafu)]
 pub enum NodeJoinError {
@@ -78,19 +79,15 @@ impl Node {
         // federation
         if let Some((federation_id, consensus_params_len)) = invite.init_params {
             let consensus_params_hash = federation_id.consensus_params_hash();
-            let consensus_params = rpc::get_consensus_params(
-                conn,
-                0.into(),
-                consensus_params_hash,
-                consensus_params_len,
-            )
-            .await?;
+            let consensus_params = conn
+                .rpc_get_consensus_params(0.into(), consensus_params_hash, consensus_params_len)
+                .await?;
 
             let consensus_params = ConsensusParams::from_raw(&consensus_params)
                 .whatever_context("Failed to parse init consensus params")?;
 
             for peer_pubkey in consensus_params.peers.as_slice() {
-                match rpc::get_peer_address(conn, *peer_pubkey).await? {
+                match conn.rpc_get_peer_address(*peer_pubkey).await? {
                     Some(update) => Self::handle_address_update(&db, update).await?,
                     None => {
                         warn!(target: LOG_TARGET, %peer_pubkey, "Missing other peer address");
@@ -103,21 +100,21 @@ impl Node {
 
         // Use the embedded pin (some recent block)
         if let Some((pin_round, pin_block_hash)) = invite.pin {
-            let pin_block = rpc::get_block_hashed(conn, pin_round, pin_block_hash).await?;
+            let pin_block = conn.rpc_get_block_hashed(pin_round, pin_block_hash).await?;
 
-            let pin_params = rpc::get_consensus_params(
-                conn,
-                pin_round,
-                pin_block.consensus_params_hash,
-                pin_block.consensus_params_len,
-            )
-            .await?;
+            let pin_params = conn
+                .rpc_get_consensus_params(
+                    pin_round,
+                    pin_block.consensus_params_hash,
+                    pin_block.consensus_params_len,
+                )
+                .await?;
 
             let pin_params = ConsensusParams::from_raw(&pin_params)
                 .whatever_context("Failed to parse consensus params")?;
 
             for peer_pubkey in pin_params.peers {
-                match rpc::get_peer_address(conn, peer_pubkey).await? {
+                match conn.rpc_get_peer_address(peer_pubkey).await? {
                     Some(update) => Self::handle_address_update(&db, update).await?,
                     None => {
                         warn!(target: LOG_TARGET, %peer_pubkey, "Missing other peer address");

@@ -11,13 +11,13 @@ use bfte_node_ui::{
     BaseUiApi, ConsensusHistoryEntry, IBaseUiApi, INodeUiApi, NodeUiApi as NodeUiApiType, RunUiFn,
 };
 use bfte_util_error::WhateverResult;
-use iroh_dpc_rpc::bincode::RpcExtBincode as _;
 use n0_future::task::AbortOnDropHandle;
 use snafu::{OptionExt as _, ResultExt as _};
 use tokio::sync::watch;
 
 use crate::Node;
 use crate::handle::{NodeHandle, NodeRef};
+use crate::rpc::ClientRpcExt as _;
 
 struct NodeUiApi {
     handle: NodeHandle,
@@ -175,13 +175,7 @@ impl INodeUiApi for NodeUiApi {
             .whatever_context("Failed to connect to peer")?;
 
         // Send a hello RPC with our federation ID
-        let request = crate::rpc::HelloRequest {
-            federation_id: our_federation_id,
-        };
-        let response: crate::rpc::HelloResponse = conn
-            .make_request_response_bincode(crate::rpc::RPC_ID_HELLO, request)
-            .await
-            .whatever_context("Failed to send hello RPC to peer")?;
+        let response = conn.rpc_hello(our_federation_id).await?;
 
         // Check if the peer's consensus params match ours
         match response.status {

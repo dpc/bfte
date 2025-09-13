@@ -8,9 +8,7 @@ use bfte_consensus::vote_set::VoteSet;
 use bfte_consensus_core::block::{BlockHeader, BlockPayloadRaw, BlockRound};
 use bfte_consensus_core::citem::CItem;
 use bfte_consensus_core::consensus_params::ConsensusParams;
-use bfte_consensus_core::msg::{
-    WaitNotarizedBlockRequest, WaitNotarizedBlockResponse, WaitVoteRequest, WaitVoteResponse,
-};
+use bfte_consensus_core::msg::{WaitNotarizedBlockResponse, WaitVoteResponse};
 use bfte_consensus_core::peer::{PeerIdx, PeerPubkey};
 use bfte_consensus_core::signed::Signed;
 use bfte_consensus_core::timestamp::Timestamp;
@@ -18,7 +16,6 @@ use bfte_util_core::is_env_var_set;
 use bfte_util_error::WhateverResult;
 use bfte_util_error::fmt::FmtCompact as _;
 use bfte_util_fmt_opt::AsFmtOption as _;
-use iroh_dpc_rpc::bincode::RpcExtBincode as _;
 use snafu::{ResultExt as _, Whatever};
 use tokio::select;
 use tokio::task::JoinSet;
@@ -27,7 +24,7 @@ use tracing::{debug, info, instrument, trace, warn};
 
 use crate::connection_pool::ConnectionPool;
 use crate::envs::BFTE_TEST_ROUND_DELAY;
-use crate::rpc::{RPC_ID_WAIT_NOTARIZED_BLOCK, RPC_ID_WAIT_VOTE};
+use crate::rpc::ClientRpcExt as _;
 use crate::{LOG_TARGET, Node, RPC_BACKOFF};
 
 impl Node {
@@ -664,11 +661,7 @@ impl Node {
                     .await
                     .whatever_context("Failed to connect to peer")?;
                 trace!(target: LOG_TARGET, %peer_idx, %peer_pubkey, %only_dummy, "Making RPC for vote from peer");
-                let resp = conn
-                    .make_request_response_bincode(
-                        RPC_ID_WAIT_VOTE,
-                        WaitVoteRequest { round, only_dummy },
-                    )
+                let resp = conn.rpc_wait_vote(round, only_dummy)
                     .await
                     .whatever_context("Failed wait vote request")?;
                 trace!(target: LOG_TARGET, %peer_idx, %peer_pubkey, %only_dummy, "Got vote from peer");
@@ -713,16 +706,11 @@ impl Node {
                     .connect(peer_pubkey)
                     .await
                     .whatever_context("Failed to connect to peer")?;
+                let min_notarized_round = prev_notarized_block
+                    .map(|b| b.round.next().expect("Can't fail"))
+                    .unwrap_or_default();
                 let resp = conn
-                    .make_request_response_bincode(
-                        RPC_ID_WAIT_NOTARIZED_BLOCK,
-                        WaitNotarizedBlockRequest {
-                            cur_round: round,
-                            min_notarized_round: prev_notarized_block
-                                .map(|b| b.round.next().expect("Can't fail"))
-                                .unwrap_or_default(),
-                        },
-                    )
+                    .rpc_wait_notarized_block(round, min_notarized_round)
                     .await
                     .whatever_context("Notarized block rpc failed")?;
                 Ok(RoundEvent::Notarized { peer_idx, resp })

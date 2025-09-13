@@ -21,7 +21,7 @@ use snafu::{ResultExt as _, Whatever};
 use tracing::{debug, instrument, trace, warn};
 
 use crate::Node;
-use crate::rpc::{self, RPC_ID_PUSH_PEER_ADDR_UPDATE};
+use crate::rpc::{ClientRpcExt as _, RPC_ID_PUSH_PEER_ADDR_UPDATE};
 
 const LOG_TARGET: &str = "bfte::node::peer-addr";
 
@@ -168,7 +168,7 @@ impl Node {
             .await
             .whatever_context("Failed to connect")?;
 
-        match rpc::get_peer_address(&mut conn, peer_pubkey_to_check).await? {
+        match conn.rpc_get_peer_address(peer_pubkey_to_check).await? {
             Some(update) => Self::handle_address_update(self.db(), update).await?,
             None => {
                 warn!(target: LOG_TARGET,

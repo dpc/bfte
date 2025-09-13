@@ -16,8 +16,8 @@ pub struct Invite {
     /// Recent block "pin" to ensure the invitee joins the right federation
     #[serde(rename = "p")]
     pub pin: Option<(BlockRound, BlockHash)>,
-    /// Federation ID and length of initial consensus params to allow quickly joining
-    /// consensus, especially if no blocks were created yet.
+    /// Federation ID and length of initial consensus params to allow quickly
+    /// joining consensus, especially if no blocks were created yet.
     #[serde(rename = "i")]
     pub init_params: Option<(FederationId, ConsensusParamsLen)>,
 

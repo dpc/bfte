@@ -188,7 +188,8 @@ impl Consensus {
             .await
     }
 
-    /// Get the federation ID (init params hash) and length for the initial consensus params
+    /// Get the federation ID (init params hash) and length for the initial
+    /// consensus params
     pub async fn get_init_params_hash_and_len(&self) -> (FederationId, ConsensusParamsLen) {
         let init_params = self.get_init_params().await;
         let hash_and_len = init_params.hash_and_len();

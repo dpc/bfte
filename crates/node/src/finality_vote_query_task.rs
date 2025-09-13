@@ -9,7 +9,8 @@ use n0_future::task::AbortOnDropHandle;
 use snafu::ResultExt as _;
 use tracing::{debug, instrument};
 
-use crate::{LOG_TARGET, Node, RPC_BACKOFF, rpc};
+use crate::rpc::ClientRpcExt as _;
+use crate::{LOG_TARGET, Node, RPC_BACKOFF};
 
 impl Node {
     pub(crate) async fn spawn_finality_vote_query_task(self: &Arc<Self>, peer_pubkey: PeerPubkey) {
@@ -73,7 +74,7 @@ impl Node {
             .await
             .whatever_context("Failed to connect to peer")?;
 
-        let resp = rpc::wait_finality_vote(&mut conn, peer_pubkey, prev_vote).await?;
+        let resp = conn.rpc_wait_finality_vote(peer_pubkey, prev_vote).await?;
 
         debug!(
             target: LOG_TARGET,
