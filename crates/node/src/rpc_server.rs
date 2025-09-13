@@ -14,9 +14,10 @@ use crate::handle::{NodeHandle, NodeRefResultExt as _};
 use crate::peer_address::AddressUpdate;
 use crate::rpc::{
     GetBlockRequest, GetBlockResponse, GetConsensusVersionRequest, GetPeerAddressRequest,
-    GetPeerAddressResponse, RPC_ID_GET_BLOCK, RPC_ID_GET_CONSENSUS_PARAMS,
-    RPC_ID_GET_PEER_ADDR_UPDATE, RPC_ID_HELLO, RPC_ID_PUSH_PEER_ADDR_UPDATE,
-    RPC_ID_WAIT_FINALITY_VOTE, RPC_ID_WAIT_NOTARIZED_BLOCK, RPC_ID_WAIT_VOTE,
+    GetPeerAddressResponse, HelloRequest, HelloResponse, RPC_ID_GET_BLOCK,
+    RPC_ID_GET_CONSENSUS_PARAMS, RPC_ID_GET_PEER_ADDR_UPDATE, RPC_ID_HELLO,
+    RPC_ID_PUSH_PEER_ADDR_UPDATE, RPC_ID_WAIT_FINALITY_VOTE, RPC_ID_WAIT_NOTARIZED_BLOCK,
+    RPC_ID_WAIT_VOTE,
 };
 
 const LOG_TARGET: &str = "bfte::node::rpc::server";
@@ -63,11 +64,31 @@ impl RpcServer {
     }
 
     async fn handle_hello_try(self, mut send: RpcWrite, mut recv: RpcRead) -> WhateverResult<()> {
-        let msg = recv
-            .read_message_raw()
+        let req: HelloRequest = recv
+            .read_message_bincode()
             .await
             .whatever_context("Failed to read request")?;
-        send.write_message_raw(&msg)
+
+        let node_ref = &self.handle.node_ref().into_whatever()?;
+
+        // Get our init params hash
+        let status = if let Some(consensus) = node_ref.consensus() {
+            let our_init_params = consensus.get_init_params().await;
+            let our_hash = our_init_params.hash();
+
+            // Compare hashes: 0 = match, 1 = no match
+            if our_hash == req.init_params_hash {
+                0
+            } else {
+                1
+            }
+        } else {
+            // No consensus initialized, treat as no match
+            1
+        };
+
+        let response = HelloResponse { status };
+        send.write_message_bincode(&response)
             .await
             .whatever_context("Failed to write response")?;
         Ok(())

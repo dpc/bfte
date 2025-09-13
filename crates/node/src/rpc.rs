@@ -16,6 +16,17 @@ use crate::peer_address::AddressUpdate;
 
 pub const RPC_ID_HELLO: u16 = 0x00;
 
+#[derive(Decode, Encode, Clone, Copy, PartialEq, Eq)]
+pub struct HelloRequest {
+    pub init_params_hash: ConsensusParamsHash,
+}
+
+#[derive(Decode, Encode, Clone, Copy, PartialEq, Eq)]
+pub struct HelloResponse {
+    /// 0 = matches our init params hash, 1 = does not match
+    pub status: u8,
+}
+
 // Consensus
 pub const RPC_ID_WAIT_VOTE: u16 = 0x11;
 pub const RPC_ID_WAIT_NOTARIZED_BLOCK: u16 = 0x12;

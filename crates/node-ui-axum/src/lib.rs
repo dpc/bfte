@@ -187,10 +187,10 @@ pub async fn run_secret_unlock(
         }
         result = secret_rx => {
             let (secret, new_password) = result.whatever_context("Secret channel closed unexpectedly")?;
-            
+
             // Signal graceful shutdown - this allows in-flight requests to complete
             let _ = shutdown_tx.send(());
-            
+
             Ok((secret, new_password))
         }
     }

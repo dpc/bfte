@@ -113,7 +113,7 @@ impl UiState {
                         value="ui-admin"
                         autocomplete="username"
                         style="display:none";
-                    
+
                     @if let Some(ref redirect_url) = redirect {
                         input
                             type="hidden"

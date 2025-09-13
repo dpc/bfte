@@ -287,6 +287,9 @@ pub async fn post_add_peer_vote(
                 .verify_peer_ok_to_add(&form.peer_pubkey)
                 .await
             {
+                Ok(_) => {
+                    // Verification succeeded, proceed normally
+                }
                 Err(verification_error) => {
                     // Return the form with error message and force checkbox
                     let error_message = format!("Verification failed: {}", verification_error);
@@ -301,9 +304,6 @@ pub async fn post_add_peer_vote(
                         ([("X-Target", "closest form")], Maud(verification_form_html))
                             .into_response(),
                     );
-                }
-                Ok(_) => {
-                    // Verification succeeded, proceed normally
                 }
             }
         }

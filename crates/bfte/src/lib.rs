@@ -143,8 +143,10 @@ impl Bfte {
                 opts.force_ui_password.as_deref(),
             )
             .await;
-            let (secret, new_password) = bfte_node_ui_axum::run_secret_unlock(opts.bind_ui, ui_pass_hash, is_temporary).await?;
-            
+            let (secret, new_password) =
+                bfte_node_ui_axum::run_secret_unlock(opts.bind_ui, ui_pass_hash, is_temporary)
+                    .await?;
+
             if let Some(new_pass) = new_password {
                 opts.force_ui_password = Some(new_pass);
             }
