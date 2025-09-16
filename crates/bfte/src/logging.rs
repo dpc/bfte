@@ -1,7 +1,6 @@
 use std::io;
 
 use bfte_util_error::{Whatever, WhateverResult};
-use snafu::FromString as _;
 use tracing_subscriber::EnvFilter;
 
 pub fn init_logging() -> WhateverResult<()> {
@@ -13,7 +12,7 @@ pub fn init_logging() -> WhateverResult<()> {
                 .from_env_lossy(),
         )
         .try_init()
-        .map_err(|_| Whatever::without_source("Failed to initialize logging".to_string()))?;
+        .map_err(|_| Whatever::without_source("Failed to initialize logging"))?;
 
     Ok(())
 }

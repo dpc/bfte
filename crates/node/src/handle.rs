@@ -3,7 +3,7 @@ use std::ops;
 use std::sync::{Arc, Weak};
 
 use bfte_db::Database;
-use bfte_util_error::WhateverResult;
+use bfte_util_error::{BoxedErrorResult, Whatever, WhateverResult};
 use snafu::{Location, OptionExt as _, ResultExt as _, Snafu};
 
 use crate::Node;
@@ -17,12 +17,17 @@ pub struct NodeRefError {
 pub type NodeRefResult<T> = Result<T, NodeRefError>;
 
 pub trait NodeRefResultExt<T> {
+    #[allow(dead_code)]
     fn into_whatever(self) -> WhateverResult<T>;
+    fn into_boxed(self) -> BoxedErrorResult<T>;
 }
 
 impl<T> NodeRefResultExt<T> for NodeRefResult<T> {
     fn into_whatever(self) -> WhateverResult<T> {
         self.whatever_context("Client gone")
+    }
+    fn into_boxed(self) -> BoxedErrorResult<T> {
+        self.whatever_context::<_, Whatever>("Client gone").boxed()
     }
 }
 

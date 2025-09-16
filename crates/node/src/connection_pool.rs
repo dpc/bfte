@@ -10,6 +10,7 @@ use tracing::trace;
 
 use crate::Node;
 use crate::handle::{NodeHandle, NodeRefError};
+use crate::rpc::ClientRpcExt as _;
 
 pub const ALPN_BFTE_V0: &[u8] = b"bfte-p2p-v0";
 
@@ -25,6 +26,10 @@ pub(crate) enum ConnectError {
         source: NodeRefError,
     },
     AddressResolve {
+        source: Whatever,
+    },
+    #[snafu(display("Hello handshake failed"))]
+    Handshake {
         source: Whatever,
     },
     #[snafu(display("Unknown peer: {peer_pubkey}"))]
@@ -86,6 +91,10 @@ impl ConnectionPool {
                 return Err(err);
             }
         };
+
+        conn.rpc_hello(federation_id)
+            .await
+            .context(HandshakeSnafu)?;
 
         trace!(target: LOG_TARGET, %peer_pubkey, "Adding new connection to the pool");
         self.iroh_connections

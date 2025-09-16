@@ -222,7 +222,6 @@ pub struct HelloResponse {
 
 impl HelloResponse {
     pub const STATUS_MATCH: u8 = 0;
-    pub const STATUS_NO_MATCH: u8 = 1;
 }
 
 // Consensus

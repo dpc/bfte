@@ -351,7 +351,7 @@ impl Node {
         db: &Database,
         peer_pubkey: PeerPubkey,
     ) -> WhateverResult<Option<iroh::NodeId>> {
-        let Some(addr) = Self::get_peer_addr(db, peer_pubkey).await? else {
+        let Some(addr) = Self::get_peer_addr(db, peer_pubkey).await else {
             return Ok(None);
         };
 
@@ -363,24 +363,23 @@ impl Node {
     pub(crate) async fn get_peer_addr(
         db: &Database,
         peer_pubkey: PeerPubkey,
-    ) -> WhateverResult<Option<Signed<AddressUpdate>>> {
-        Ok(db
-            .write_with_expect(|ctx| {
-                let tbl_updates = ctx.open_table(&peer_addresses::TABLE)?;
+    ) -> Option<Signed<AddressUpdate>> {
+        db.write_with_expect(|ctx| {
+            let tbl_updates = ctx.open_table(&peer_addresses::TABLE)?;
 
-                if let Some(existing) = tbl_updates.get(&peer_pubkey)?.map(|g| g.value()) {
-                    return Ok(Some(existing));
-                }
+            if let Some(existing) = tbl_updates.get(&peer_pubkey)?.map(|g| g.value()) {
+                return Ok(Some(existing));
+            }
 
-                let mut tbl_tracking = ctx.open_table(&peer_addresses_we_track::TABLE)?;
+            let mut tbl_tracking = ctx.open_table(&peer_addresses_we_track::TABLE)?;
 
-                if (tbl_updates.get(&peer_pubkey)?).is_none() {
-                    tbl_tracking.insert(&peer_pubkey, &())?;
-                }
+            if (tbl_updates.get(&peer_pubkey)?).is_none() {
+                tbl_tracking.insert(&peer_pubkey, &())?;
+            }
 
-                Ok(None)
-            })
-            .await)
+            Ok(None)
+        })
+        .await
     }
 
     pub(crate) async fn mark_peer_addr_as_needed(

@@ -3,11 +3,10 @@ use bfte_consensus_core::msg::{
     WaitNotarizedBlockRequest, WaitNotarizedBlockResponse, WaitVoteRequest, WaitVoteResponse,
 };
 use bfte_consensus_core::signed::Signed;
-use bfte_util_error::WhateverResult;
-use bfte_util_error::fmt::FmtCompact as _;
-use iroh_dpc_rpc::{DpcRpc, RpcRead, RpcWrite};
-use snafu::{ResultExt as _, whatever};
-use tracing::{Level, debug, instrument, trace};
+use bfte_util_error::{ResultExt as _, Whatever, whatever2};
+use iroh_dpc_rpc::{DpcRpc, HelloOutcome, RpcRead, RpcResult, RpcWrite};
+use snafu::ResultExt as _;
+use tracing::{Level, instrument, trace};
 
 use crate::Node;
 use crate::handle::{NodeHandle, NodeRefResultExt as _};
@@ -34,6 +33,7 @@ impl RpcServer {
 
     pub fn into_iroh_protocol_handler(self) -> impl iroh::protocol::ProtocolHandler {
         DpcRpc::builder(self)
+            .handler_hello(RPC_ID_HELLO, Self::handle_hello_outcome)
             .handler(RPC_ID_HELLO, Self::handle_hello)
             .handler(RPC_ID_WAIT_VOTE, Self::handle_wait_vote)
             .handler(RPC_ID_WAIT_FINALITY_VOTE, Self::handle_wait_finality_vote)
@@ -57,40 +57,38 @@ impl RpcServer {
             .build()
     }
 
-    async fn handle_hello(self, send: RpcWrite, recv: RpcRead) {
-        if let Err(err) = self.handle_hello_try(send, recv).await {
-            debug!(target: LOG_TARGET, err = %err.fmt_compact(), "Failed handling request hello");
-        }
+    async fn handle_hello(self, send: RpcWrite, recv: RpcRead) -> RpcResult<()> {
+        self.handle_hello_outcome(send, recv).await?;
+        Ok(())
     }
+    async fn handle_hello_outcome(
+        self,
+        mut send: RpcWrite,
+        mut recv: RpcRead,
+    ) -> RpcResult<HelloOutcome> {
+        let req: HelloRequest = recv.read_message_bincode().await?;
 
-    async fn handle_hello_try(self, mut send: RpcWrite, mut recv: RpcRead) -> WhateverResult<()> {
-        let req: HelloRequest = recv
-            .read_message_bincode()
-            .await
-            .whatever_context("Failed to read request")?;
-
-        let node_ref = &self.handle.node_ref().into_whatever()?;
+        let node_ref = &self.handle.node_ref().into_boxed()?;
 
         // Get our federation ID
-        let status = if let Some(consensus) = node_ref.consensus() {
-            let (our_federation_id, _) = consensus.get_init_params_hash_and_len().await;
-
-            // Compare federation IDs
-            if our_federation_id == req.federation_id {
-                HelloResponse::STATUS_MATCH
-            } else {
-                HelloResponse::STATUS_NO_MATCH
-            }
-        } else {
+        let Some(consensus) = node_ref.consensus() else {
             // No consensus initialized, treat as no match
-            HelloResponse::STATUS_NO_MATCH
+            return whatever2!("Consensus not initialized")
+                .boxed()
+                .map_err(Into::into);
         };
+        let (our_federation_id, _) = consensus.get_init_params_hash_and_len().await;
 
-        let response = HelloResponse { status };
-        send.write_message_bincode(&response)
-            .await
-            .whatever_context("Failed to write response")?;
-        Ok(())
+        // Compare federation IDs
+        if our_federation_id != req.federation_id {
+            whatever2!("Federation id does not match").boxed()?;
+        }
+
+        let response = HelloResponse {
+            status: HelloResponse::STATUS_MATCH,
+        };
+        send.write_message_bincode(&response).await?;
+        Ok(HelloOutcome::Promote)
     }
 
     #[instrument(
@@ -98,29 +96,16 @@ impl RpcServer {
         skip_all,
         ret(level = Level::TRACE)
     )]
-    async fn handle_wait_vote(self, send: RpcWrite, recv: RpcRead) {
-        trace!(target: LOG_TARGET, "Start handling wait_vote request");
-        if let Err(err) = self.handle_wait_vote_try(send, recv).await {
-            debug!(target: LOG_TARGET, err = %err.fmt_compact(), "Failed handling request wait_vote");
-        }
-        trace!(target: LOG_TARGET, "End handling wait_vote request");
-    }
-
-    async fn handle_wait_vote_try(
-        self,
-        mut send: RpcWrite,
-        mut recv: RpcRead,
-    ) -> WhateverResult<()> {
-        let req = recv
-            .read_message_bincode::<WaitVoteRequest>()
-            .await
-            .whatever_context("Failed to read request")?;
+    async fn handle_wait_vote(self, mut send: RpcWrite, mut recv: RpcRead) -> RpcResult<()> {
+        let req = recv.read_message_bincode::<WaitVoteRequest>().await?;
 
         let req_round = req.round;
-        let node_ref = &self.handle.node_ref().into_whatever()?;
+        let node_ref = &self.handle.node_ref().into_boxed()?;
 
         let Some(peer_pubkey) = node_ref.peer_pubkey else {
-            whatever!("We have no peer pubkey")
+            return whatever2!("Unknown peer pubkey")
+                .boxed()
+                .map_err(Into::into);
         };
 
         let mut cur_round_rx = node_ref
@@ -132,7 +117,7 @@ impl RpcServer {
         cur_round_rx
             .wait_for(|(cur_round, _)| req_round <= *cur_round)
             .await
-            .whatever_context("Shutting down")?;
+            .whatever_boxed_context("Shutting down")?;
 
         let req_round_params = node_ref
             .consensus_wait()
@@ -141,7 +126,9 @@ impl RpcServer {
             .await;
 
         let Some(peer_idx) = req_round_params.find_peer_idx(peer_pubkey) else {
-            whatever!("Not participating in this round");
+            return whatever2!("Not participating in this round")
+                .boxed()
+                .map_err(Into::into);
         };
 
         let mut new_votes_rx = node_ref.consensus_wait().await.new_votes_rx();
@@ -169,20 +156,20 @@ impl RpcServer {
                 //
                 // TODO: make a propoper response case? There's probably no reason
                 // to send anything back anyway?
-                whatever!("Not available");
+                whatever2!("Not available").boxed()?;
             }
 
             trace!(target: LOG_TARGET, "Waiting for more votes");
             new_votes_rx
                 .changed()
                 .await
-                .whatever_context("Shutting down")?;
+                .whatever_context::<_, Whatever>("Shutting down")
+                .boxed()?;
             trace!(target: LOG_TARGET, "Got more votes");
         };
 
         send.write_message_bincode::<WaitVoteResponse>(&resp)
-            .await
-            .whatever_context("Write error")?;
+            .await?;
         Ok(())
     }
 
@@ -191,30 +178,23 @@ impl RpcServer {
         skip_all,
         ret(level = Level::TRACE)
     )]
-    async fn handle_wait_finality_vote(self, send: RpcWrite, recv: RpcRead) {
-        trace!(target: LOG_TARGET, "Start handling wait_finality_vote request");
-        if let Err(err) = self.handle_wait_finality_vote_try(send, recv).await {
-            debug!(target: LOG_TARGET, err = %err.fmt_compact(), "Failed handling request wait_finality_vote");
-        }
-        trace!(target: LOG_TARGET, "End handling wait_finality_vote request");
-    }
-
-    async fn handle_wait_finality_vote_try(
+    async fn handle_wait_finality_vote(
         self,
         mut send: RpcWrite,
         mut recv: RpcRead,
-    ) -> WhateverResult<()> {
+    ) -> RpcResult<()> {
         let req = recv
             .read_message_bincode::<WaitFinalityVoteRequest>()
-            .await
-            .whatever_context("Failed to read request")?;
+            .await?;
 
         let req_round = req.round;
 
-        let node_ref = &self.handle.node_ref().into_whatever()?;
+        let node_ref = &self.handle.node_ref().into_boxed()?;
 
         let Some(_peer_pubkey) = node_ref.peer_pubkey else {
-            whatever!("We have no peer pubkey")
+            return whatever2!("We have no peer pubkey")
+                .boxed()
+                .map_err(Into::into);
         };
 
         let seckey = node_ref.get_peer_secret_expect();
@@ -224,13 +204,13 @@ impl RpcServer {
         let finality_self_vote = *finality_self_vote_rx
             .wait_for(|finality_self_vote| req_round < *finality_self_vote)
             .await
-            .whatever_context("Shutting down")?;
+            .whatever_context::<_, Whatever>("Shutting down")
+            .boxed()?;
 
         send.write_message_bincode::<WaitFinalityVoteResponse>(&WaitFinalityVoteResponse {
             update: Signed::new_sign(FinalityVoteUpdate(finality_self_vote), seckey),
         })
-        .await
-        .whatever_context("Write error")?;
+        .await?;
         Ok(())
     }
 
@@ -239,25 +219,17 @@ impl RpcServer {
         skip_all,
         ret(level = Level::TRACE)
     )]
-    async fn handle_wait_notarized_block(self, send: RpcWrite, recv: RpcRead) {
-        trace!(target: LOG_TARGET, "Start handling wait_notarized_block request");
-        if let Err(err) = self.handle_wait_notarized_block_try(send, recv).await {
-            debug!(target: LOG_TARGET, err = %err.fmt_compact(), "Failed handling request wait_notarized_block");
-        }
-        trace!(target: LOG_TARGET, "End handling wait_notarized_block request");
-    }
 
-    async fn handle_wait_notarized_block_try(
+    async fn handle_wait_notarized_block(
         self,
         mut send: RpcWrite,
         mut recv: RpcRead,
-    ) -> WhateverResult<()> {
+    ) -> RpcResult<()> {
         let req = recv
             .read_message_bincode::<WaitNotarizedBlockRequest>()
-            .await
-            .whatever_context("Failed to read request")?;
+            .await?;
 
-        let node_ref = &self.handle.node_ref().into_whatever()?;
+        let node_ref = &self.handle.node_ref().into_boxed()?;
 
         let min_notarized_round = req.min_notarized_round;
 
@@ -270,7 +242,7 @@ impl RpcServer {
         cur_round_rx
             .wait_for(|(cur_round, _)| min_notarized_round <= *cur_round)
             .await
-            .whatever_context("Shutting down")?;
+            .whatever_boxed_context("Shutting down")?;
 
         let resp = loop {
             if let Some(resp) = node_ref
@@ -286,13 +258,12 @@ impl RpcServer {
             cur_round_rx
                 .changed()
                 .await
-                .whatever_context("Shutting down")?;
+                .whatever_boxed_context("Shutting down")?;
             trace!(target: LOG_TARGET, "Got more rounds");
         };
 
         send.write_message_bincode::<WaitNotarizedBlockResponse>(&resp)
-            .await
-            .whatever_context("Write error")?;
+            .await?;
         Ok(())
     }
 
@@ -301,72 +272,56 @@ impl RpcServer {
         skip_all,
         ret(level = Level::TRACE)
     )]
-    async fn handle_push_peer_addr_update(self, send: RpcWrite, recv: RpcRead) {
-        if let Err(err) = self.handle_push_peer_addr_update_try(send, recv).await {
-            debug!(target: LOG_TARGET, err = %err.fmt_compact(), "Failed handling request push_peer_addr_update");
-        }
-    }
-
-    async fn handle_push_peer_addr_update_try(
+    async fn handle_push_peer_addr_update(
         self,
         _send: RpcWrite,
         mut recv: RpcRead,
-    ) -> WhateverResult<()> {
-        let update: Signed<AddressUpdate> = recv
-            .read_message_bincode()
+    ) -> RpcResult<()> {
+        let update: Signed<AddressUpdate> = recv.read_message_bincode().await?;
+
+        let node_ref = &self.handle.node_ref().into_boxed()?;
+
+        Node::handle_address_update(node_ref.db(), update)
             .await
-            .whatever_context("Failed to read request")?;
-
-        let node_ref = &self.handle.node_ref().into_whatever()?;
-
-        Node::handle_address_update(node_ref.db(), update).await?;
+            .boxed()?;
         Ok(())
     }
 
-    async fn handle_get_peer_addr_update(self, send: RpcWrite, recv: RpcRead) {
-        if let Err(err) = self.handle_get_peer_addr_update_try(send, recv).await {
-            debug!(target: LOG_TARGET, err = %err.fmt_compact(), "Failed handling request get_peer_addr_update");
-        }
-    }
-
-    async fn handle_get_peer_addr_update_try(
+    #[instrument(
+        target = LOG_TARGET,
+        skip_all,
+        ret(level = Level::TRACE)
+    )]
+    async fn handle_get_peer_addr_update(
         self,
         mut send: RpcWrite,
         mut recv: RpcRead,
-    ) -> WhateverResult<()> {
-        let req: GetPeerAddressRequest = recv
-            .read_message_bincode()
-            .await
-            .whatever_context("Failed to read request")?;
+    ) -> RpcResult<()> {
+        let req: GetPeerAddressRequest = recv.read_message_bincode().await?;
 
-        let node_ref = &self.handle.node_ref().into_whatever()?;
+        let node_ref = &self.handle.node_ref().into_boxed()?;
 
-        let update = Node::get_peer_addr(node_ref.db(), req.peer_pubkey).await?;
+        let update = Node::get_peer_addr(node_ref.db(), req.peer_pubkey).await;
 
         send.write_message_bincode(&GetPeerAddressResponse { update })
-            .await
-            .whatever_context("Failed to write response")?;
+            .await?;
 
         Ok(())
     }
 
-    async fn handle_get_consensus_params(self, send: RpcWrite, recv: RpcRead) {
-        if let Err(err) = self.handle_get_consensus_params_try(send, recv).await {
-            debug!(target: LOG_TARGET, err = %err.fmt_compact(), "Failed handling request get_consensus_params");
-        }
-    }
-
-    async fn handle_get_consensus_params_try(
+    #[instrument(
+        target = LOG_TARGET,
+        skip_all,
+        ret(level = Level::TRACE)
+    )]
+    async fn handle_get_consensus_params(
         self,
         mut send: RpcWrite,
         mut recv: RpcRead,
-    ) -> WhateverResult<()> {
-        let req: GetConsensusVersionRequest = recv
-            .read_message_bincode()
-            .await
-            .whatever_context("Failed to read request")?;
+    ) -> RpcResult<()> {
+        let req: GetConsensusVersionRequest = recv.read_message_bincode().await?;
 
-        let node_ref = &self.handle.node_ref().into_whatever()?;
+        let node_ref = &self.handle.node_ref().into_boxed()?;
 
         let consensus_params = node_ref
             .consensus_wait()
@@ -375,35 +330,22 @@ impl RpcServer {
             .await;
 
         let raw = consensus_params.to_raw();
-        let out_hash = send
-            .write_message_bao(&raw.as_inner_slice())
-            .await
-            .whatever_context("Failed to write response")?;
+        let out_hash = send.write_message_bao(&raw.as_inner_slice()).await?;
 
         assert_eq!(out_hash.as_bytes(), &raw.hash().to_bytes());
 
         Ok(())
     }
 
-    async fn handle_get_block(self, send: RpcWrite, recv: RpcRead) {
-        trace!(target: LOG_TARGET, "Start handling get_block request");
-        if let Err(err) = self.handle_get_block_try(send, recv).await {
-            debug!(target: LOG_TARGET, err = %err.fmt_compact(), "Failed handling request get_block");
-        }
-        trace!(target: LOG_TARGET, "End handling get_block request");
-    }
+    #[instrument(
+        target = LOG_TARGET,
+        skip_all,
+        ret(level = Level::TRACE)
+    )]
+    async fn handle_get_block(self, mut send: RpcWrite, mut recv: RpcRead) -> RpcResult<()> {
+        let req = recv.read_message_bincode::<GetBlockRequest>().await?;
 
-    async fn handle_get_block_try(
-        self,
-        mut send: RpcWrite,
-        mut recv: RpcRead,
-    ) -> WhateverResult<()> {
-        let req = recv
-            .read_message_bincode::<GetBlockRequest>()
-            .await
-            .whatever_context("Failed to read request")?;
-
-        let node_ref = &self.handle.node_ref().into_whatever()?;
+        let node_ref = &self.handle.node_ref().into_boxed()?;
 
         if let Some(block) = node_ref
             .consensus_wait()
@@ -412,8 +354,7 @@ impl RpcServer {
             .await
         {
             send.write_message_bincode::<GetBlockResponse>(&GetBlockResponse { block })
-                .await
-                .whatever_context("Write error")?;
+                .await?;
         }
 
         Ok(())

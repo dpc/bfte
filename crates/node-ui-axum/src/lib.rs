@@ -201,6 +201,7 @@ pub async fn run_secret_unlock(
 struct SecretUnlockBaseApi {
     ui_password_hash: blake3::Hash,
     ui_password_is_temporary: bool,
+    #[allow(clippy::type_complexity)]
     secret_tx: Arc<tokio::sync::Mutex<Option<oneshot::Sender<(DeriveableSecret, Option<String>)>>>>,
     new_ui_password: Arc<tokio::sync::Mutex<Option<String>>>,
 }
