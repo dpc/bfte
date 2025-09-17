@@ -25,6 +25,7 @@ async fn get_peer_set(
     state: &ArcUiState,
 ) -> WhateverResult<bfte_consensus_core::peer_set::PeerSet> {
     let module = state
+        .node_expect()
         .modules
         .get_module(ModuleId::new(0))
         .await
@@ -37,7 +38,7 @@ async fn get_peer_set(
 }
 
 async fn get_peer_pubkey(state: &ArcUiState) -> WhateverResult<String> {
-    let peer_pubkey = state.node_api.get_peer_pubkey()?;
+    let peer_pubkey = state.node_expect().node_api.get_peer_pubkey()?;
     Ok(match peer_pubkey {
         Some(pubkey) => format!("{}", pubkey),
         None => "Not available".to_string(),
@@ -45,7 +46,7 @@ async fn get_peer_pubkey(state: &ArcUiState) -> WhateverResult<String> {
 }
 
 async fn get_database_status(state: &ArcUiState) -> WhateverResult<(String, bool)> {
-    let is_ephemeral = state.node_api.is_database_ephemeral()?;
+    let is_ephemeral = state.node_expect().node_api.is_database_ephemeral()?;
     let status = if is_ephemeral {
         "In-memory (ephemeral)".to_string()
     } else {
@@ -130,19 +131,11 @@ pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
 }
 
 pub async fn updates(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
-    let mut round_and_timeout_rx = state
-        .node_api
-        .get_round_and_timeout_rx()
-        .context(OtherSnafu)?;
-    let mut finality_consensus_rx = state
-        .node_api
-        .get_finality_consensus_rx()
-        .context(OtherSnafu)?;
-    let mut finality_self_rx = state
-        .node_api
-        .get_finality_self_vote_rx()
-        .context(OtherSnafu)?;
-    let mut node_app_ack_rx = state.node_api.get_node_app_ack_rx().context(OtherSnafu)?;
+    let node_api = &state.node_expect().node_api;
+    let mut round_and_timeout_rx = node_api.get_round_and_timeout_rx().context(OtherSnafu)?;
+    let mut finality_consensus_rx = node_api.get_finality_consensus_rx().context(OtherSnafu)?;
+    let mut finality_self_rx = node_api.get_finality_self_vote_rx().context(OtherSnafu)?;
+    let mut node_app_ack_rx = node_api.get_node_app_ack_rx().context(OtherSnafu)?;
 
     Ok(Sse(stream! {
         loop {

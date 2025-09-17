@@ -1,0 +1,48 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use bfte_consensus_core::module::ModuleKind;
+use bfte_db::Database;
+use bfte_db::ctx::WriteTransactionCtx;
+use bfte_db::error::DbResult;
+use bfte_module::module::DynModuleInit;
+use bfte_node_shared_modules::WeakSharedModules;
+use bfte_node_ui::{BaseUiApi, NodeUiApi};
+
+use crate::pass::PassHash;
+use crate::tables;
+
+mod getters;
+
+pub(crate) struct UiStateNode {
+    pub(crate) node_api: NodeUiApi,
+    pub(crate) modules: WeakSharedModules,
+}
+
+#[derive(Clone)]
+pub(crate) struct UiState {
+    pub(crate) modules_inits: BTreeMap<ModuleKind, DynModuleInit>,
+    pub(crate) base_api: BaseUiApi,
+    pub(crate) node: Arc<tokio::sync::OnceCell<UiStateNode>>,
+    pub(crate) db: Arc<Database>,
+    pub(crate) ui_pass_hash: Arc<std::sync::RwLock<PassHash>>,
+    pub(crate) ui_pass_is_temporary: Arc<AtomicBool>,
+}
+
+pub(crate) type ArcUiState = Arc<UiState>;
+
+impl UiState {
+    pub(crate) async fn init_static(db: &Database) {
+        db.write_with_expect(|ctx| {
+            Self::init_tables_tx(ctx)?;
+            Ok(())
+        })
+        .await;
+    }
+
+    fn init_tables_tx(tx: &WriteTransactionCtx) -> DbResult<()> {
+        tx.open_table(&tables::ui_pass_hash::TABLE)?;
+        Ok(())
+    }
+}

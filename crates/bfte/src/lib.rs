@@ -6,11 +6,19 @@ use std::path::Path;
 use std::str::FromStr as _;
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use bfte_consensus_core::module::ModuleKind;
+use bfte_consensus_core::peer::PeerPubkey;
+use bfte_consensus_core::ver::ConsensusVersion;
+use bfte_db::Database;
 use bfte_derive_secret::DeriveableSecret;
+use bfte_invite::Invite;
 use bfte_module::module::{DynModuleInit, IModuleInit};
 use bfte_node::Node;
+use bfte_node::bfte_consensus::consensus::{Consensus, OpenError};
+use bfte_node::connection_pool::ConnectionPool;
 use bfte_node::derive_secret_ext::DeriveSecretExt as _;
+use bfte_node_ui::{IBaseUiApi, NodeUiApi};
 use bfte_util_error::WhateverResult;
 use clap::Parser as _;
 use opts::{Commands, Opts};
@@ -23,6 +31,106 @@ pub struct Bfte {
     _something: u32,
 }
 
+pub struct BfteBaseUiApi {
+    db: Arc<Database>,
+    external_root_secret: Option<DeriveableSecret>,
+    consensus_ctrl_module_init_consensus_version: ConsensusVersion,
+    modules_inits: BTreeMap<ModuleKind, DynModuleInit>,
+}
+
+#[async_trait]
+impl IBaseUiApi for BfteBaseUiApi {
+    async fn open(&self) -> WhateverResult<Option<bfte_node_ui::NodeUiApi>> {
+        let consensus = match Consensus::open(self.db.clone()).await {
+            Ok(c) => c,
+            Err(OpenError::NotInitialized) => return Ok(None),
+        };
+
+        Ok(Some(self.run(consensus, self.external_root_secret).await?))
+    }
+
+    async fn join(&self, invite: Invite) -> WhateverResult<bfte_node_ui::NodeUiApi> {
+        let iroh_endpoint = ConnectionPool::make_iroh_endpoint(None)
+            .await
+            .whatever_context("Failed to create iroh endpoint")?;
+        let consensus =
+            bfte_node::Node::consensus_join_static(self.db.clone(), &invite, iroh_endpoint)
+                .await
+                .whatever_context("Failed to join consensus")?;
+
+        self.run(consensus, self.external_root_secret).await
+    }
+
+    async fn init(
+        &self,
+        root_secret: Option<DeriveableSecret>,
+        extra_peers: Vec<PeerPubkey>,
+    ) -> WhateverResult<NodeUiApi> {
+        let root_secret = self
+            .external_root_secret
+            .or(root_secret)
+            .whatever_context("Secret must be provided to create a new federation")?;
+        let consensus = bfte_node::Node::consensus_init_static(
+            self.db.clone(),
+            root_secret,
+            extra_peers,
+            self.consensus_ctrl_module_init_consensus_version,
+        )
+        .await
+        .whatever_context("Failed to create consensus")?;
+
+        self.run(consensus, Some(root_secret)).await
+    }
+
+    fn is_database_ephemeral(&self) -> bool {
+        self.db.is_ephemeral()
+    }
+
+    fn has_root_secret(&self) -> bool {
+        self.external_root_secret.is_some()
+    }
+}
+
+impl BfteBaseUiApi {
+    pub async fn run(
+        &self,
+        consensus: Consensus,
+        root_secret: Option<DeriveableSecret>,
+    ) -> WhateverResult<bfte_node_ui::NodeUiApi> {
+        let modules_inits = self.modules_inits.clone();
+        let node = bfte_node::Node::open()
+            .consensus(consensus)
+            .maybe_root_secret(root_secret)
+            .app_fn(Box::new(
+                move |db, peer_pubkey, api, shared_modules, pending_transactions_tx| {
+                    Box::pin({
+                        async move {
+                            bfte_node_app::NodeApp::new(
+                                db,
+                                api,
+                                peer_pubkey,
+                                modules_inits,
+                                shared_modules,
+                                pending_transactions_tx,
+                            )
+                            .await
+                            .run()
+                            .await
+                        }
+                    })
+                },
+            ))
+            .call()
+            .await
+            .whatever_context("Failed to build node")?;
+
+        let node_ui_api = node.node_ui_api();
+
+        tokio::spawn(async move { node.run().await.expect("Failed to run node") });
+
+        Ok(node_ui_api)
+    }
+}
 #[bon::bon]
 impl Bfte {
     #[builder(finish_fn = run, start_fn = builder)]
@@ -43,25 +151,19 @@ impl Bfte {
                 panic!("Bfte has a redundant ConsensusCtrlModuleInit already inserted")
             });
 
-        let mut opts = Opts::parse();
+        let opts = Opts::parse();
 
-        let secret = if let Some(path) = opts.secret_path.as_ref() {
+        let root_secret = if let Some(path) = opts.secret_path.as_ref() {
             Some(Self::read_secret_from_file(path).await?)
         } else {
             None
         };
 
-        let peer_pubkey = secret.map(|root_secret| {
-            root_secret
-                .get_peer_seckey()
-                .expect("Just created, must be root")
-                .pubkey()
-        });
-
         let db_path = if let Some(data_dir) = opts.data_dir {
             tokio::fs::create_dir_all(&data_dir)
                 .await
                 .whatever_context("Failed to create/open data dir")?;
+
             Some(data_dir.join("bfte.redb"))
         } else {
             None
@@ -88,12 +190,16 @@ impl Bfte {
 
             Commands::Join { invite, run } => {
                 let db = Arc::new(
-                    Node::open_db(db_path)
+                    Node::open_db(db_path.as_deref())
                         .await
                         .whatever_context("Failed to open database")?,
                 );
 
-                bfte_node::Node::consensus_join_static(db.clone(), &invite, peer_pubkey)
+                let iroh_endpoint = ConnectionPool::make_iroh_endpoint(None)
+                    .await
+                    .whatever_context("Failed to create iroh endpoint")?;
+
+                bfte_node::Node::consensus_join_static(db.clone(), &invite, iroh_endpoint)
                     .await
                     .whatever_context("Failed to join consensus")?;
 
@@ -106,14 +212,14 @@ impl Bfte {
 
             Commands::Init { extra_peers, run } => {
                 let db = Arc::new(
-                    Node::open_db(db_path)
+                    Node::open_db(db_path.as_deref())
                         .await
                         .whatever_context("Failed to open database")?,
                 );
 
                 bfte_node::Node::consensus_init_static(
                     db.clone(),
-                    secret
+                    root_secret
                         .whatever_context("Secret must be provided to create a new federation")?,
                     extra_peers,
                     consensus_ctrl_module_init_consensus_version,
@@ -129,82 +235,27 @@ impl Bfte {
             }
 
             Commands::Run => Arc::new(
-                Node::open_db(db_path)
+                Node::open_db(db_path.as_deref())
                     .await
                     .whatever_context("Failed to open database")?,
             ),
         };
 
-        let secret = if let Some(secret) = secret {
-            Some(secret)
-        } else if opts.secret_ui_unlock {
-            let (ui_pass_hash, is_temporary) = bfte_node::Node::get_or_generate_ui_pass_hash(
-                &db,
-                opts.force_ui_password.as_deref(),
-            )
-            .await;
-            let (secret, new_password) =
-                bfte_node_ui_axum::run_secret_unlock(opts.bind_ui, ui_pass_hash, is_temporary)
-                    .await?;
+        let base_ui_api = Arc::new(BfteBaseUiApi {
+            modules_inits: modules_inits.clone(),
+            db: db.clone(),
+            external_root_secret: root_secret,
+            consensus_ctrl_module_init_consensus_version,
+        });
 
-            if let Some(new_pass) = new_password {
-                opts.force_ui_password = Some(new_pass);
-            }
-            Some(secret)
-        } else {
-            None
-        };
-
-        bfte_node::Node::builder()
-            .maybe_root_secret(secret)
-            .maybe_force_ui_password(opts.force_ui_password)
-            .db(db)
-            .consensus_ctrl_module_init_consensus_version(
-                consensus_ctrl_module_init_consensus_version,
-            )
-            .ui(Box::new({
-                let modules_inits = modules_inits.clone();
-                move |base_api, node_api, weak_shared_modules| {
-                    Box::pin({
-                        let modules_inits = modules_inits.clone();
-                        async move {
-                            bfte_node_ui_axum::run(
-                                base_api,
-                                node_api,
-                                opts.bind_ui,
-                                weak_shared_modules,
-                                modules_inits,
-                            )
-                            .await
-                        }
-                    })
-                }
-            }))
-            .app(Box::new(
-                move |db, api, shared_modules, pending_transactions_tx| {
-                    Box::pin({
-                        let modules_inits = modules_inits.clone();
-                        async move {
-                            bfte_node_app::NodeApp::new(
-                                db,
-                                api,
-                                modules_inits,
-                                shared_modules,
-                                pending_transactions_tx,
-                            )
-                            .await
-                            .run()
-                            .await
-                        }
-                    })
-                },
-            ))
-            .build()
-            .await
-            .whatever_context("Failed to build node")?
-            .run()
-            .await
-            .whatever_context("Failed to run node")?;
+        bfte_node_ui_axum::run(
+            db,
+            modules_inits,
+            base_ui_api,
+            opts.bind_ui,
+            opts.force_ui_password.as_deref(),
+        )
+        .await?;
 
         Ok(())
     }

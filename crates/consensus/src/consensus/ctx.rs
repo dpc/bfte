@@ -349,7 +349,6 @@ impl ConsensusWriteDbOps for WriteTransactionCtx {
         let hash = params.hash();
 
         if let Some(existing) = tbl_schedule.insert(&round, &hash)?.map(|v| v.value()) {
-            debug_assert_eq!(existing, hash);
             return Ok(InsertOutcome::AlreadyPresent(existing));
         }
         tbl.insert(&hash, params)?;

@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use bfte_consensus_core::block::{BlockHeader, BlockPayloadHash, BlockPayloadRaw, BlockRound};
@@ -10,6 +11,7 @@ use bfte_consensus_core::peer::{PeerIdx, PeerPubkey};
 use bfte_consensus_core::peer_set::PeerSet;
 use bfte_consensus_core::signed::{Notarized, Signed};
 use bfte_consensus_core::timestamp::Timestamp;
+use bfte_db::Database;
 use bfte_db::ctx::WriteTransactionCtx;
 use bfte_db::error::DbResult;
 use tokio::sync::watch;
@@ -23,6 +25,10 @@ use crate::tables::{cons_blocks_notarized, cons_blocks_payloads};
 use crate::vote_set::VoteSet;
 
 impl Consensus {
+    pub fn db(&self) -> &Arc<Database> {
+        &self.db
+    }
+
     pub fn current_round_with_timeout_rx(&self) -> watch::Receiver<(BlockRound, bool)> {
         self.current_round_with_timeout_rx.clone()
     }

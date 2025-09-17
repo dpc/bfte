@@ -139,7 +139,7 @@ pub struct MetaKeyRedirectForm {
 
 impl UiState {
     async fn render_module_page(&self, module_id: ModuleId) -> Markup {
-        let Some(module) = self.modules.get_module(module_id).await else {
+        let Some(module) = self.node_expect().modules.get_module(module_id).await else {
             return html! { "Module instance does not exist" };
         };
 

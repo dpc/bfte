@@ -8,6 +8,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use bfte_consensus_core::block::{BlockHeader, BlockRound};
 use bfte_consensus_core::peer::PeerPubkey;
+use bfte_derive_secret::DeriveableSecret;
 use bfte_invite::Invite;
 use bfte_node_shared_modules::WeakSharedModules;
 use bfte_util_error::WhateverResult;
@@ -40,22 +41,38 @@ pub struct ConsensusHistoryEntry {
 /// Base UI API for authentication and basic UI functionality
 #[async_trait]
 pub trait IBaseUiApi {
-    fn get_ui_password_hash(&self) -> WhateverResult<blake3::Hash>;
-    async fn change_ui_password(&self, pass: &str) -> WhateverResult<()>;
-    fn is_ui_password_temporary(&self) -> WhateverResult<bool>;
-    async fn submit_secret(
+    /// Open existing consensus
+    ///
+    /// ### Returns:
+    ///
+    /// None if not initialized.
+    async fn open(&self) -> WhateverResult<Option<NodeUiApi>>;
+
+    /// Join consensus using invite code
+    async fn join(&self, invite: Invite) -> WhateverResult<NodeUiApi>;
+
+    /// Initialize new consensus
+    async fn init(
         &self,
-        secret: bfte_derive_secret::DeriveableSecret,
-    ) -> WhateverResult<()>;
+        root_secret: Option<DeriveableSecret>,
+        extra_peers: Vec<PeerPubkey>,
+    ) -> WhateverResult<NodeUiApi>;
+
+    fn is_database_ephemeral(&self) -> bool;
+    fn has_root_secret(&self) -> bool;
 }
 
 /// Full node UI API for node operations and consensus
 #[async_trait]
 pub trait INodeUiApi {
+    fn get_modules(&self) -> WhateverResult<WeakSharedModules>;
+
     fn has_root_secret(&self) -> WhateverResult<bool>;
-    fn is_consensus_initialized(&self) -> WhateverResult<bool>;
-    async fn consensus_init(&self, extra_peers: Vec<PeerPubkey>) -> WhateverResult<()>;
-    async fn consensus_join(&self, invite: &Invite) -> WhateverResult<()>;
+    async fn submit_secret(
+        &self,
+        secret: bfte_derive_secret::DeriveableSecret,
+    ) -> WhateverResult<()>;
+    fn is_database_ephemeral(&self) -> WhateverResult<bool>;
 
     fn get_round_and_timeout_rx(&self) -> WhateverResult<watch::Receiver<(BlockRound, bool)>>;
     fn get_finality_consensus_rx(&self) -> WhateverResult<watch::Receiver<BlockRound>>;
@@ -63,7 +80,6 @@ pub trait INodeUiApi {
     fn get_node_app_ack_rx(&self) -> WhateverResult<watch::Receiver<BlockRound>>;
 
     fn get_peer_pubkey(&self) -> WhateverResult<Option<PeerPubkey>>;
-    fn is_database_ephemeral(&self) -> WhateverResult<bool>;
     async fn generate_invite_code(&self) -> WhateverResult<Invite>;
 
     async fn get_consensus_history(

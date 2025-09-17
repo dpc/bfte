@@ -37,6 +37,7 @@ iroh = { workspace = true }
 iroh-base = { workspace = true }
 iroh-dpc-rpc = { workspace = true }
 n0-future = { workspace = true }
+once_cell = { workspace = true }
 rand = { workspace = true }
 snafu = { workspace = true }
 tokio = { workspace = true, features = ["time"] }

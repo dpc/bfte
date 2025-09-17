@@ -32,7 +32,7 @@ pub struct ConsensusCtrlModule {
     #[allow(dead_code)]
     pub(crate) version: ConsensusVersion,
     pub(crate) db: ModuleDatabase,
-    pub(crate) peer_pubkey: Option<PeerPubkey>,
+    pub(crate) peer_pubkey: PeerPubkey,
     pub(crate) propose_citems_rx: watch::Receiver<Vec<CItemRaw>>,
     pub(crate) propose_citems_tx: watch::Sender<Vec<CItemRaw>>,
     pub(crate) modules_inits: BTreeMap<ModuleKind, DynModuleInit>,
@@ -90,10 +90,6 @@ impl ConsensusCtrlModule {
     }
 
     pub async fn set_pending_add_peer_vote(&self, peer_to_add: PeerPubkey) -> WhateverResult<()> {
-        if self.peer_pubkey.is_none() {
-            whatever!("Cannot cast votes: note a voting peer")
-        }
-
         let peer_already_exists = self
             .db
             .read_with_expect(|dbtx| {
@@ -123,9 +119,6 @@ impl ConsensusCtrlModule {
         &self,
         peer_to_remove: PeerPubkey,
     ) -> WhateverResult<()> {
-        if self.peer_pubkey.is_none() {
-            whatever!("Cannot cast votes: not a voting peer")
-        }
         let peer_exists = self
             .db
             .read_with_expect(|dbtx| {
@@ -160,10 +153,6 @@ impl ConsensusCtrlModule {
         module_kind: ModuleKind,
         consensus_version: ConsensusVersion,
     ) -> WhateverResult<()> {
-        if self.peer_pubkey.is_none() {
-            whatever!("Cannot cast votes: not a voting peer")
-        }
-
         // Check if we have a module init for this kind
         let module_init = self
             .modules_inits
@@ -288,10 +277,6 @@ impl ConsensusCtrlModule {
     ) -> DbResult<Vec<CItemRaw>> {
         let mut proposals = Vec::new();
 
-        let Some(peer_pubkey) = self.peer_pubkey else {
-            return Ok(proposals);
-        };
-
         let peer_set = self.get_peer_set_tx(dbtx)?;
 
         let pending_add_vote = {
@@ -303,7 +288,7 @@ impl ConsensusCtrlModule {
             if !peer_set.contains(&pending_peer) {
                 let current_vote = {
                     let tbl = dbtx.open_table(&tables::add_peer_votes::TABLE)?;
-                    tbl.get(&peer_pubkey)?.map(|v| v.value())
+                    tbl.get(&self.peer_pubkey)?.map(|v| v.value())
                 };
 
                 if current_vote != Some(pending_peer) {
@@ -322,7 +307,7 @@ impl ConsensusCtrlModule {
             if peer_set.contains(&pending_peer) {
                 let current_vote = {
                     let tbl = dbtx.open_table(&tables::remove_peer_votes::TABLE)?;
-                    tbl.get(&peer_pubkey)?.map(|v| v.value())
+                    tbl.get(&self.peer_pubkey)?.map(|v| v.value())
                 };
 
                 if current_vote != Some(pending_peer) {
@@ -365,7 +350,7 @@ impl ConsensusCtrlModule {
             if !module_already_exists {
                 let current_vote = {
                     let tbl = dbtx.open_table(&tables::add_module_votes::TABLE)?;
-                    tbl.get(&peer_pubkey)?.map(|v| v.value())
+                    tbl.get(&self.peer_pubkey)?.map(|v| v.value())
                 };
 
                 // Check if we need to propose: either no current vote, or current vote has
@@ -400,7 +385,7 @@ impl ConsensusCtrlModule {
                 let pending_minor_version = pending_minor_version.value();
 
                 let current_vote = current_votes_tbl
-                    .get(&(peer_pubkey, module_id))?
+                    .get(&(self.peer_pubkey, module_id))?
                     .map(|v| v.value().minor());
 
                 if current_vote != Some(pending_minor_version) {
@@ -527,7 +512,7 @@ impl ConsensusCtrlModule {
 
         // If this vote is from ourselves, clear the pending vote to stop proposing the
         // same citem
-        if Some(voter_pubkey) == self.peer_pubkey {
+        if voter_pubkey == self.peer_pubkey {
             dbtx.open_table(&tables::pending_add_peer_vote::TABLE)?
                 .remove(&())?;
         }
@@ -638,7 +623,7 @@ impl ConsensusCtrlModule {
 
         // If this vote is from ourselves, clear the pending vote to stop proposing the
         // same citem
-        if Some(voter_pubkey) == self.peer_pubkey {
+        if voter_pubkey == self.peer_pubkey {
             dbtx.open_table(&tables::pending_add_module_vote::TABLE)?
                 .remove(&())?;
         }
@@ -754,7 +739,7 @@ impl ConsensusCtrlModule {
 
         // If this vote is from ourselves, clear the pending vote to stop proposing the
         // same citem
-        if Some(voter_pubkey) == self.peer_pubkey {
+        if voter_pubkey == self.peer_pubkey {
             dbtx.open_table(&tables::pending_remove_peer_vote::TABLE)?
                 .remove(&())?;
         }
@@ -854,7 +839,7 @@ impl ConsensusCtrlModule {
         versions_votes_tbl.insert(&(voter_pubkey, module_id), &new_version)?;
 
         // If this vote is from ourselves, clear the pending vote
-        if Some(voter_pubkey) == self.peer_pubkey {
+        if voter_pubkey == self.peer_pubkey {
             dbtx.open_table(&tables::pending_modules_versions_votes::TABLE)?
                 .remove(&module_id)?;
         }

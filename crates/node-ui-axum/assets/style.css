@@ -74,7 +74,8 @@ main .main-content {
 }
 
 main:has(.login-form),
-main:has(.init-consensus-form) {
+main:has(.init-consensus-form),
+main:has(.secret-unlock-form) {
   align-items: center;
 }
 

@@ -1,11 +1,12 @@
 use axum::Router;
 use axum::routing::{get, post};
 
+use crate::state::ArcUiState;
 use crate::{
-    ArcUiState, ROUTE_DS_CURRENT_ROUND, ROUTE_EXPLORER, ROUTE_INIT_CONSENSUS, ROUTE_INVITE,
-    ROUTE_LOGIN, ROUTE_MODULE, ROUTE_MODULE_ADD_MODULE_VOTE, ROUTE_MODULE_ADD_PEER_VOTE,
-    ROUTE_MODULE_META_KEY, ROUTE_MODULE_META_KEY_REDIRECT, ROUTE_MODULE_META_VOTE,
-    ROUTE_MODULE_REMOVE_PEER_VOTE, ROUTE_SECRET_UNLOCK, ROUTE_UI,
+    ROUTE_DS_CURRENT_ROUND, ROUTE_EXPLORER, ROUTE_INIT_CONSENSUS, ROUTE_INVITE, ROUTE_LOGIN,
+    ROUTE_MODULE, ROUTE_MODULE_ADD_MODULE_VOTE, ROUTE_MODULE_ADD_PEER_VOTE, ROUTE_MODULE_META_KEY,
+    ROUTE_MODULE_META_KEY_REDIRECT, ROUTE_MODULE_META_VOTE, ROUTE_MODULE_REMOVE_PEER_VOTE,
+    ROUTE_SECRET_UNLOCK, ROUTE_UI,
 };
 
 pub(crate) mod consensus_status;
@@ -44,15 +45,6 @@ pub(crate) fn make_router() -> Router<ArcUiState> {
         .route(ROUTE_INIT_CONSENSUS, get(init::get).post(init::post))
         .route(ROUTE_INVITE, get(invite::get))
         .route(ROUTE_DS_CURRENT_ROUND, get(consensus_status::updates))
-}
-
-pub(crate) fn make_secret_unlock_router() -> Router<ArcUiState> {
-    Router::new()
-        .route(
-            "/",
-            get(|| async { axum::response::Redirect::to(ROUTE_SECRET_UNLOCK) }),
-        )
-        .route(ROUTE_LOGIN, get(login::get).post(login::post))
         .route(
             ROUTE_SECRET_UNLOCK,
             get(secret_unlock::get).post(secret_unlock::post),

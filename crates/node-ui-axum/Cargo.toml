@@ -13,6 +13,7 @@ async-trait = { workspace = true }
 axum = { workspace = true, features = ["macros", "multipart"] }
 axum-extra = { workspace = true, features = ["typed-header"] }
 bfte-consensus-core = { workspace = true }
+bfte-db = { workspace = true }
 bfte-derive-secret = { workspace = true }
 bfte-invite = { workspace = true }
 bfte-module = { workspace = true }
@@ -21,13 +22,17 @@ bfte-module-meta = { workspace = true }
 bfte-node-shared-modules = { workspace = true }
 bfte-node-ui = { workspace = true }
 bfte-util-axum = { workspace = true }
+bfte-util-bincode = { workspace = true }
+bfte-util-db = { workspace = true }
 bfte-util-error = { workspace = true }
+bincode = { workspace = true }
 blake3 = { workspace = true }
 bon = { workspace = true }
 datastar = { workspace = true, features = ["axum"] }
 hex = { workspace = true }
 listenfd = { workspace = true }
 maud = { workspace = true }
+rand = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 snafu = { workspace = true }

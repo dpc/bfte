@@ -269,7 +269,7 @@ pub async fn post_add_peer_vote(
     state: State<ArcUiState>,
     Form(form): Form<AddPeerVoteForm>,
 ) -> RequestResult<impl IntoResponse> {
-    let Some(module) = state.modules.get_module(module_id).await else {
+    let Some(module) = state.node_expect().modules.get_module(module_id).await else {
         return Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response());
     };
 
@@ -283,6 +283,7 @@ pub async fn post_add_peer_vote(
         // Check if verification is needed (when force_add is false)
         if !form.force_add {
             match state
+                .node_expect()
                 .node_api
                 .verify_peer_ok_to_add(&form.peer_pubkey)
                 .await
@@ -314,7 +315,11 @@ pub async fn post_add_peer_vote(
                 warn!(target: LOG_TARGET, err = %err.fmt_compact(), "Could not submit add peer vote");
             }).context(OtherSnafu)?;
 
-        state.node_api.wait_for_app_ack_stabilized().await;
+        state
+            .node_expect()
+            .node_api
+            .wait_for_app_ack_stabilized()
+            .await;
     }
     Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response())
 }
@@ -325,7 +330,7 @@ pub async fn post_remove_peer_vote(
     state: State<ArcUiState>,
     Form(form): Form<RemovePeerVoteForm>,
 ) -> RequestResult<impl IntoResponse> {
-    let Some(module) = state.modules.get_module(module_id).await else {
+    let Some(module) = state.node_expect().modules.get_module(module_id).await else {
         return Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response());
     };
 
@@ -342,7 +347,11 @@ pub async fn post_remove_peer_vote(
                 warn!(target: LOG_TARGET, err = %err.fmt_compact(), "Could not submit remove peer vote");
             }).context(OtherSnafu)?;
 
-        state.node_api.wait_for_app_ack_stabilized().await;
+        state
+            .node_expect()
+            .node_api
+            .wait_for_app_ack_stabilized()
+            .await;
     }
 
     Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response())
@@ -354,7 +363,7 @@ pub async fn post_add_module_vote(
     state: State<ArcUiState>,
     Form(form): Form<AddModuleVoteForm>,
 ) -> RequestResult<impl IntoResponse> {
-    let Some(module) = state.modules.get_module(module_id).await else {
+    let Some(module) = state.node_expect().modules.get_module(module_id).await else {
         return Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response());
     };
 
@@ -373,7 +382,11 @@ pub async fn post_add_module_vote(
             })
             .context(OtherSnafu)?;
 
-        state.node_api.wait_for_app_ack_stabilized().await;
+        state
+            .node_expect()
+            .node_api
+            .wait_for_app_ack_stabilized()
+            .await;
     }
 
     Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response())

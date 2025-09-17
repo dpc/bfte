@@ -11,8 +11,9 @@
 //! state.
 //!
 //! See [`run_consensus`] for the core consensus round loop logic.
+
 mod app_api;
-mod connection_pool;
+pub mod connection_pool;
 pub mod derive_secret_ext;
 mod envs;
 mod finality_vote_query_task;
@@ -20,7 +21,6 @@ mod handle;
 mod invite;
 mod join;
 mod node;
-mod pass;
 mod peer_address;
 pub(crate) mod rpc;
 mod rpc_server;
@@ -32,6 +32,7 @@ use std::time::Duration;
 
 use backon::FibonacciBuilder;
 pub use node::Node;
+pub use {bfte_consensus, iroh};
 
 const LOG_TARGET: &str = "bfte::node";
 const RPC_BACKOFF: FibonacciBuilder = FibonacciBuilder::new()

@@ -71,7 +71,11 @@ pub(crate) async fn temp_consensus(
     our_peer_pubkey: Option<PeerPubkey>,
 ) -> BoxedErrorResult<Consensus> {
     let db = Database::new_in_memory().await?;
-    let consensus = Consensus::init(params, db.into(), our_peer_pubkey, None).await?;
+    let consensus = Consensus::init(params, db.into(), None).await?;
+
+    if let Some(our_peer_pubkey) = our_peer_pubkey {
+        consensus.set_peer_pubkey(our_peer_pubkey).await?;
+    }
 
     Ok(consensus)
 }

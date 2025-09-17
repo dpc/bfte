@@ -71,12 +71,7 @@ impl RpcServer {
         let node_ref = &self.handle.node_ref().into_boxed()?;
 
         // Get our federation ID
-        let Some(consensus) = node_ref.consensus() else {
-            // No consensus initialized, treat as no match
-            return whatever2!("Consensus not initialized")
-                .boxed()
-                .map_err(Into::into);
-        };
+        let consensus = node_ref.consensus();
         let (our_federation_id, _) = consensus.get_init_params_hash_and_len().await;
 
         // Compare federation IDs
@@ -102,16 +97,14 @@ impl RpcServer {
         let req_round = req.round;
         let node_ref = &self.handle.node_ref().into_boxed()?;
 
-        let Some(peer_pubkey) = node_ref.peer_pubkey else {
-            return whatever2!("Unknown peer pubkey")
+        let Some(peer_pubkey) = node_ref.peer_pubkey() else {
+            return whatever2!("Peer pubkey not set yet")
                 .boxed()
                 .map_err(Into::into);
         };
 
-        let mut cur_round_rx = node_ref
-            .consensus_wait()
-            .await
-            .current_round_with_timeout_rx();
+        let consensus = node_ref.consensus();
+        let mut cur_round_rx = consensus.current_round_with_timeout_rx();
 
         // We can't respond with a vote until we reached or passed a given round
         cur_round_rx
@@ -119,11 +112,7 @@ impl RpcServer {
             .await
             .whatever_boxed_context("Shutting down")?;
 
-        let req_round_params = node_ref
-            .consensus_wait()
-            .await
-            .get_round_params(req_round)
-            .await;
+        let req_round_params = consensus.get_round_params(req_round).await;
 
         let Some(peer_idx) = req_round_params.find_peer_idx(peer_pubkey) else {
             return whatever2!("Not participating in this round")
@@ -131,12 +120,10 @@ impl RpcServer {
                 .map_err(Into::into);
         };
 
-        let mut new_votes_rx = node_ref.consensus_wait().await.new_votes_rx();
+        let mut new_votes_rx = consensus.new_votes_rx();
 
         let resp = loop {
-            if let Some(resp) = node_ref
-                .consensus_wait()
-                .await
+            if let Some(resp) = consensus
                 .get_vote(req_round, &req_round_params, peer_idx)
                 .await
             {
@@ -191,7 +178,7 @@ impl RpcServer {
 
         let node_ref = &self.handle.node_ref().into_boxed()?;
 
-        let Some(_peer_pubkey) = node_ref.peer_pubkey else {
+        let Some(_peer_pubkey) = node_ref.peer_pubkey() else {
             return whatever2!("We have no peer pubkey")
                 .boxed()
                 .map_err(Into::into);
@@ -199,7 +186,8 @@ impl RpcServer {
 
         let seckey = node_ref.get_peer_secret_expect();
 
-        let mut finality_self_vote_rx = node_ref.consensus_wait().await.finality_self_vote_rx();
+        let consensus = node_ref.consensus();
+        let mut finality_self_vote_rx = consensus.finality_self_vote_rx();
 
         let finality_self_vote = *finality_self_vote_rx
             .wait_for(|finality_self_vote| req_round < *finality_self_vote)
@@ -233,10 +221,8 @@ impl RpcServer {
 
         let min_notarized_round = req.min_notarized_round;
 
-        let mut cur_round_rx = node_ref
-            .consensus_wait()
-            .await
-            .current_round_with_timeout_rx();
+        let consensus = node_ref.consensus();
+        let mut cur_round_rx = consensus.current_round_with_timeout_rx();
 
         // We can't respond with a vote until we reached or passed a given round
         cur_round_rx
@@ -245,12 +231,7 @@ impl RpcServer {
             .whatever_boxed_context("Shutting down")?;
 
         let resp = loop {
-            if let Some(resp) = node_ref
-                .consensus_wait()
-                .await
-                .get_notarized_block_resp(req)
-                .await
-            {
+            if let Some(resp) = consensus.get_notarized_block_resp(req).await {
                 break resp;
             }
 
@@ -323,11 +304,8 @@ impl RpcServer {
 
         let node_ref = &self.handle.node_ref().into_boxed()?;
 
-        let consensus_params = node_ref
-            .consensus_wait()
-            .await
-            .get_consensus_params(req.round)
-            .await;
+        let consensus = node_ref.consensus();
+        let consensus_params = consensus.get_consensus_params(req.round).await;
 
         let raw = consensus_params.to_raw();
         let out_hash = send.write_message_bao(&raw.as_inner_slice()).await?;
@@ -347,12 +325,8 @@ impl RpcServer {
 
         let node_ref = &self.handle.node_ref().into_boxed()?;
 
-        if let Some(block) = node_ref
-            .consensus_wait()
-            .await
-            .get_finalized_block(req.round)
-            .await
-        {
+        let consensus = node_ref.consensus();
+        if let Some(block) = consensus.get_finalized_block(req.round).await {
             send.write_message_bincode::<GetBlockResponse>(&GetBlockResponse { block })
                 .await?;
         }

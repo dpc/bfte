@@ -2,15 +2,14 @@ use std::sync::Arc;
 
 use bfte_consensus::consensus::Consensus;
 use bfte_consensus_core::consensus_params::ConsensusParams;
-use bfte_consensus_core::peer::PeerPubkey;
 use bfte_db::Database;
 use bfte_db::error::DbError;
 use bfte_invite::Invite;
 use bfte_node_core::address::PeerAddress;
 use bfte_util_error::{Whatever, WhateverResult};
 use iroh::endpoint::Connection;
-use snafu::{ResultExt as _, Snafu, whatever};
-use tracing::warn;
+use snafu::{ResultExt as _, Snafu};
+use tracing::{debug, warn};
 
 use crate::connection_pool::ALPN_BFTE_V0;
 use crate::rpc::ClientRpcExt as _;
@@ -45,12 +44,8 @@ impl Node {
     pub async fn consensus_join_static(
         db: Arc<Database>,
         invite: &Invite,
-        our_peer_pubkey: Option<PeerPubkey>,
+        iroh_endpoint: iroh::Endpoint,
     ) -> NodeJoinResult<Consensus> {
-        let iroh_endpoint = Self::make_iroh_endpoint(None)
-            .await
-            .context(IrohEndpointSnafu)?;
-
         let PeerAddress::Iroh(peer_iroh_addr) = invite.address;
 
         let mut conn = iroh_endpoint
@@ -60,7 +55,12 @@ impl Node {
             )
             .await
             .context(IrohConnectionSnafu)?;
-        let consensus = Self::consensus_join_static_inner(&mut conn, db, invite, our_peer_pubkey)
+
+        conn.rpc_hello(invite.federation_id())
+            .await
+            .context(PeerRequestSnafu)?;
+
+        let consensus = Self::consensus_join_static_inner(&mut conn, db, invite)
             .await
             .context(PeerRequestSnafu)?;
 
@@ -71,31 +71,31 @@ impl Node {
         conn: &mut Connection,
         db: Arc<Database>,
         invite: &Invite,
-        our_peer_pubkey: Option<PeerPubkey>,
     ) -> WhateverResult<Consensus> {
-        let mut init_params = None;
-
         // Use the embedded init_params, to get initial consensus params for the
         // federation
-        if let Some((federation_id, consensus_params_len)) = invite.init_params {
-            let consensus_params_hash = federation_id.consensus_params_hash();
-            let consensus_params = conn
-                .rpc_get_consensus_params(0.into(), consensus_params_hash, consensus_params_len)
-                .await?;
+        let (federation_id, consensus_params_len) = invite.init_params;
+        conn.rpc_hello(federation_id).await?;
 
-            let consensus_params = ConsensusParams::from_raw(&consensus_params)
-                .whatever_context("Failed to parse init consensus params")?;
+        let init_consensus_params_hash = federation_id.consensus_params_hash();
+        let init_consensus_params_raw = conn
+            .rpc_get_consensus_params(0.into(), init_consensus_params_hash, consensus_params_len)
+            .await?;
 
-            for peer_pubkey in consensus_params.peers.as_slice() {
-                match conn.rpc_get_peer_address(*peer_pubkey).await? {
-                    Some(update) => Self::handle_address_update(&db, update).await?,
-                    None => {
-                        warn!(target: LOG_TARGET, %peer_pubkey, "Missing other peer address");
-                    }
+        let init_consensus_params = ConsensusParams::from_raw(&init_consensus_params_raw)
+            .whatever_context("Failed to parse init consensus params")?;
+
+        // Get addresses for all other initial peers
+        for peer_pubkey in init_consensus_params.peers.as_slice() {
+            match conn.rpc_get_peer_address(*peer_pubkey).await? {
+                Some(update) => {
+                    debug!(target: LOG_TARGET, %peer_pubkey, "Saving initial peer address");
+                    Self::handle_address_update(&db, update).await?
+                }
+                None => {
+                    warn!(target: LOG_TARGET, %peer_pubkey, "Missing other peer address");
                 }
             }
-
-            init_params = Some(consensus_params);
         }
 
         // Use the embedded pin (some recent block)
@@ -113,6 +113,7 @@ impl Node {
             let pin_params = ConsensusParams::from_raw(&pin_params)
                 .whatever_context("Failed to parse consensus params")?;
 
+            // Get addresses of consensus peers at the time of the pinned block
             for peer_pubkey in pin_params.peers {
                 match conn.rpc_get_peer_address(peer_pubkey).await? {
                     Some(update) => Self::handle_address_update(&db, update).await?,
@@ -121,16 +122,9 @@ impl Node {
                     }
                 }
             }
-
-            // TODO: figure out `init_params` using chain of consensus_params,
-            // if they were not present in the invite
         };
 
-        let Some(init_params) = init_params else {
-            whatever!("Init params not available in the invite");
-        };
-
-        Consensus::init(&init_params, db, our_peer_pubkey, invite.pin)
+        Consensus::init(&init_consensus_params, db, invite.pin)
             .await
             .whatever_context("Failed to initialize consensus")
     }

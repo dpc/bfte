@@ -70,13 +70,32 @@ pub struct NodeApp {
     #[allow(dead_code)] // will get there
     pending_transactions_tx: watch::Sender<Vec<Transaction>>,
 
-    peer_pubkey: Option<PeerPubkey>,
+    /// Our peer_pubkey
+    ///
+    /// When processing the consensus, the node always needs to have
+    /// a peer pubkey that is the same between the runs, just so that
+    /// the modules logic can't have mistakes where it can't correctly
+    /// handle such pubkey changing.
+    ///
+    /// Changing peer_pubkey between runs would require re-processing
+    /// the consensus's app layer.
+    peer_pubkey: PeerPubkey,
+
+    /// Should this node attempt to actively participate in the consensus?
+    ///
+    /// E.g. if participating in the consensus requires querrying external
+    /// sources, nodes that are not intended to participate in it (temporarily
+    /// or permanently), can be set into passive (non-active) mode.
+    ///
+    /// This flag can change between runs, but requires a restart.
+    is_active: bool,
 }
 
 impl NodeApp {
     pub async fn new(
         db: Arc<Database>,
         node_api: NodeAppApi,
+        peer_pubkey: PeerPubkey,
         modules_inits: ModulesInits,
         modules: SharedModules,
         pending_transactions_tx: watch::Sender<Vec<Transaction>>,
@@ -85,7 +104,6 @@ impl NodeApp {
             modules_inits.contains_key(&bfte_module_consensus_ctrl::KIND),
             "modules_inits must have ConsensusCtrlModuleInit"
         );
-        let peer_pubkey = node_api.get_peer_pubkey().await;
         let consensus = node_api.get_consensus().await;
 
         db.write_with_expect(Self::init_tables_dbtx).await;
@@ -96,8 +114,10 @@ impl NodeApp {
             modules,
             db,
             pending_transactions_tx,
-            peer_pubkey,
             consensus,
+            peer_pubkey,
+            // TODO: expose "passive mode"
+            is_active: true,
         }
     }
 
@@ -106,7 +126,12 @@ impl NodeApp {
     pub async fn run(mut self) -> WhateverResult<Infallible> {
         let mut cur_round_idx = self.load_cur_round_and_idx().await;
 
-        let consensus_params = self.node_api.get_consensus_params(cur_round_idx.0).await;
+        let consensus_params = self
+            .node_api
+            .get_consensus()
+            .await
+            .get_consensus_params(cur_round_idx.0)
+            .await;
 
         {
             let init_modules_configs = self.init_consensus_ctrl(consensus_params).await?;
@@ -304,7 +329,7 @@ impl NodeApp {
         mut modules_write: RwLockWriteGuard<'_, BTreeMap<ModuleId, DynModuleWithConfig>>,
         new_modules_configs: &BTreeMap<ModuleId, ModuleConfig>,
         modules_inits: &BTreeMap<ModuleKind, DynModuleInit>,
-        peer_pubkey: Option<PeerPubkey>,
+        peer_pubkey: PeerPubkey,
     ) -> WhateverResult<bool> {
         // Put the existing modules aside, to know if all were either reused or
         // destroyed

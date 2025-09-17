@@ -182,7 +182,7 @@ pub async fn get_meta_key(
     Path((module_id, key)): Path<(ModuleId, u8)>,
     state: State<ArcUiState>,
 ) -> RequestResult<impl IntoResponse> {
-    let Some(module) = state.modules.get_module(module_id).await else {
+    let Some(module) = state.node_expect().modules.get_module(module_id).await else {
         return Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response());
     };
 
@@ -217,7 +217,7 @@ pub async fn post_meta_vote(
     state: State<ArcUiState>,
     Form(form): Form<MetaVoteForm>,
 ) -> RequestResult<impl IntoResponse> {
-    let Some(module) = state.modules.get_module(module_id).await else {
+    let Some(module) = state.node_expect().modules.get_module(module_id).await else {
         return Ok(Redirect::to(&format!("/ui/module/{module_id}/meta_key/{key}")).into_response());
     };
 
@@ -238,7 +238,11 @@ pub async fn post_meta_vote(
             })
             .context(OtherSnafu)?;
 
-        state.node_api.wait_for_app_ack_stabilized().await;
+        state
+            .node_expect()
+            .node_api
+            .wait_for_app_ack_stabilized()
+            .await;
     }
 
     Ok(Redirect::to(&format!("/ui/module/{module_id}/meta_key/{key}")).into_response())

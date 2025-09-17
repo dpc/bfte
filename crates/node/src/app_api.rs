@@ -7,7 +7,6 @@ use bfte_consensus::consensus::Consensus;
 use bfte_consensus_core::block::{BlockHeader, BlockRound};
 use bfte_consensus_core::citem::CItem;
 use bfte_consensus_core::citem::transaction::Transaction;
-use bfte_consensus_core::consensus_params::ConsensusParams;
 use bfte_consensus_core::peer::PeerPubkey;
 use bfte_db::Database;
 use bfte_node_app_core::{INodeAppApi, RunNodeAppFn};
@@ -37,19 +36,7 @@ impl NodeAppApi {
 #[async_trait]
 impl INodeAppApi for NodeAppApi {
     async fn get_consensus(&self) -> Arc<Consensus> {
-        self.node_ref_wait().await.consensus_wait().await.clone()
-    }
-    async fn get_peer_pubkey(&self) -> Option<PeerPubkey> {
-        self.node_ref_wait().await.peer_pubkey
-    }
-
-    async fn get_consensus_params(&self, round: BlockRound) -> ConsensusParams {
-        self.node_ref_wait()
-            .await
-            .consensus_wait()
-            .await
-            .get_consensus_params(round)
-            .await
+        self.node_ref_wait().await.consensus().clone()
     }
 
     async fn ack_and_wait_next_block<'f>(
@@ -58,7 +45,7 @@ impl INodeAppApi for NodeAppApi {
     ) -> (BlockHeader, PeerPubkey, Arc<[CItem]>) {
         let node_ref = self.node_ref_wait().await;
 
-        let consensus = node_ref.consensus_wait().await;
+        let consensus = node_ref.consensus();
 
         let mut finality_consensus_rx = consensus.finality_consensus_rx();
         let mut finality_self_vote_rx = consensus.finality_self_vote_rx();
@@ -134,6 +121,7 @@ impl Node {
     pub(crate) fn spawn_app_task(
         handle: NodeHandle,
         db: Arc<Database>,
+        peer_pubkey: PeerPubkey,
         app: RunNodeAppFn,
         shared_modules: SharedModules,
         pending_transactions_tx: watch::Sender<Vec<Transaction>>,
@@ -141,6 +129,7 @@ impl Node {
         AbortOnDropHandle::new(tokio::spawn(async move {
             app(
                 db,
+                peer_pubkey,
                 Arc::new(NodeAppApi { handle }),
                 shared_modules,
                 pending_transactions_tx,

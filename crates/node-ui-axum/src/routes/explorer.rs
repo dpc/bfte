@@ -11,6 +11,7 @@ use crate::page::NavbarSelector;
 
 pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
     let history = state
+        .node_expect()
         .node_api
         .get_consensus_history(1000)
         .await

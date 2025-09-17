@@ -31,17 +31,13 @@ pub struct MetaModule {
     pub(crate) version: ConsensusVersion,
     pub(crate) db: ModuleDatabase,
     #[allow(dead_code)]
-    pub(crate) peer_pubkey: Option<PeerPubkey>,
+    pub(crate) peer_pubkey: PeerPubkey,
     pub(crate) propose_citems_rx: watch::Receiver<Vec<CItemRaw>>,
     pub(crate) propose_citems_tx: watch::Sender<Vec<CItemRaw>>,
 }
 
 impl MetaModule {
-    pub fn new(
-        version: ConsensusVersion,
-        db: ModuleDatabase,
-        peer_pubkey: Option<PeerPubkey>,
-    ) -> Self {
+    pub fn new(version: ConsensusVersion, db: ModuleDatabase, peer_pubkey: PeerPubkey) -> Self {
         let (propose_citems_tx, propose_citems_rx) = watch::channel(vec![]);
         Self {
             version,
@@ -142,13 +138,9 @@ impl MetaModule {
             let value = value.value();
 
             // Check if we already have the same vote for this key
-            let should_propose = if let Some(peer_pubkey) = &self.peer_pubkey {
-                match votes_tbl.get(&(key, *peer_pubkey))? {
-                    Some(existing_vote) => existing_vote.value() != value,
-                    None => true, // No existing vote, so we should propose
-                }
-            } else {
-                true // No peer pubkey, so always propose
+            let should_propose = match votes_tbl.get(&(key, self.peer_pubkey))? {
+                Some(existing_vote) => existing_vote.value() != value,
+                None => true, // No existing vote, so we should propose
             };
 
             if should_propose {

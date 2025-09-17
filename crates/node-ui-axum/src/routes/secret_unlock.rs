@@ -8,16 +8,17 @@ use maud::html;
 use serde::Deserialize;
 use snafu::ResultExt as _;
 
+use crate::ROUTE_SECRET_UNLOCK;
 use crate::error::{OtherSnafu, RequestResult};
 use crate::fragments::labeled_input;
 use crate::misc::Maud;
-use crate::{ArcUiState, ROUTE_SECRET_UNLOCK};
+use crate::state::ArcUiState;
 
 pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
     let content = html! {
         section."secret-unlock-form" {
             header {
-                h2 { "Unlock Secret" }
+                h2 { "Peer Secret" }
                 p { "Please provide your secret mnemonic to unlock your node." }
             }
 
@@ -36,16 +37,16 @@ pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
                 input
                     type="text"
                     name="username"
-                    value="node-secret"
+                    value="peer-secret"
                     autocomplete="username"
                     style="display:none";
 
                 (
                     labeled_input()
                         .name("mnemonic")
-                        .label("Secret Mnemonic")
+                        .label("Peer Secret Mnemonic")
                         .r#type("password")
-                        .placeholder("Enter your secret mnemonic")
+                        .placeholder("Enter your peer secret mnemonic")
                         .autocomplete("current-password")
                         .required(true)
                         .call()
@@ -75,7 +76,8 @@ pub async fn post(
         .context(OtherSnafu)?;
 
     state
-        .base_api
+        .node_expect()
+        .node_api
         .submit_secret(secret)
         .await
         .context(OtherSnafu)?;

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use bfte_consensus_core::block::{BlockHash, BlockRound};
 use bfte_consensus_core::consensus_params::ConsensusParams;
@@ -6,6 +6,7 @@ use bfte_consensus_core::peer::PeerPubkey;
 use bfte_db::Database;
 use bfte_db::ctx::WriteTransactionCtx;
 use bfte_db::error::{DbError, DbResult, DbTxError, TxSnafu};
+use bfte_util_error::{WhateverResult, whatever2};
 use snafu::{ResultExt as _, Snafu};
 
 use super::Consensus;
@@ -34,28 +35,23 @@ impl Consensus {
     pub async fn init(
         params: &ConsensusParams,
         db: Arc<Database>,
-        our_peer_pubkey: Option<PeerPubkey>,
-        pinned: Option<(BlockRound, BlockHash)>,
+        pinned_block: Option<(BlockRound, BlockHash)>,
     ) -> InitResult<Self> {
         let current_round = {
-            db.write_with_expect_falliable(|ctx| Self::init_tx(ctx, params, pinned))
+            db.write_with_expect_falliable(|ctx| Self::init_tx(ctx, params, pinned_block))
                 .await?
         };
 
-        Ok(Self::open_internal(current_round, db, our_peer_pubkey).await)
+        Ok(Self::open_internal(current_round, db).await)
     }
 
-    pub async fn open(db: Arc<Database>, our_peer_pubkey: Option<PeerPubkey>) -> OpenResult<Self> {
+    pub async fn open(db: Arc<Database>) -> OpenResult<Self> {
         let cur_round = db.write_with_expect_falliable(Self::open_tx).await?;
 
-        Ok(Self::open_internal(cur_round, db, our_peer_pubkey).await)
+        Ok(Self::open_internal(cur_round, db).await)
     }
 
-    async fn open_internal(
-        cur_round: BlockRound,
-        db: Arc<Database>,
-        our_peer_pubkey: Option<PeerPubkey>,
-    ) -> Self {
+    async fn open_internal(cur_round: BlockRound, db: Arc<Database>) -> Self {
         let (round_timeout_tx, round_timeout_rx) = tokio::sync::watch::channel((cur_round, false));
         let (new_votes_tx, new_votes_rx) = tokio::sync::watch::channel(());
         let (new_proposal_tx, new_proposal_rx) = tokio::sync::watch::channel(());
@@ -81,28 +77,46 @@ impl Consensus {
             finality_consensus_rx,
             finality_self_vote_tx: finality_self_tx,
             finality_self_vote_rx: finality_self_rx,
-            our_peer_pubkey,
+            our_peer_pubkey: OnceLock::new(),
             new_votes_tx,
             new_votes_rx,
             new_proposal_tx,
             new_proposal_rx,
         };
 
-        // This will mostly calculate a correct timeout again, based on the state
-        // of the database.
-        s.db.write_with_expect_falliable(|ctx| {
-            if let Some(peer_pubkey) = s.our_peer_pubkey {
-                // It is possible, that we were not writing our finality vote, e.g. because we
-                // were running without a key. Make sure to write it out.
-                s.update_peer_finality_vote_round(ctx, cur_round, peer_pubkey, finality_self)?;
-            }
-            s.check_round_end(ctx, cur_round)?;
-            Ok(())
-        })
-        .await
-        .expect("Database should be in consistent state when opening");
+        s.db.write_with_expect_falliable(|ctx| s.check_round_end(ctx, cur_round))
+            .await
+            .expect("Database should be consistent on consensus init");
 
         s
+    }
+
+    pub async fn set_peer_pubkey(&self, peer_pubkey: PeerPubkey) -> WhateverResult<()> {
+        // This will mostly calculate a correct timeout again, based on the state
+        // of the database.
+        self.db
+            .write_with_expect_falliable(|ctx| {
+                if self.our_peer_pubkey.set(peer_pubkey).is_err() {
+                    let existing = self.our_peer_pubkey.get().expect("Just checked it's set");
+                    if peer_pubkey == *existing {
+                        return Ok(());
+                    }
+                    whatever2!("Already initialized").context(TxSnafu)?;
+                }
+                // It is possible, that we were not writing our finality vote, e.g. because we
+                // were running without a key. Make sure to write it out.
+                self.update_peer_finality_vote_round(
+                    ctx,
+                    self.current_round_with_timeout_rx.borrow().0,
+                    peer_pubkey,
+                    *self.finality_self_vote_rx.borrow(),
+                )?;
+                Ok(())
+            })
+            .await
+            .expect("Database should be in consistent state when opening");
+
+        Ok(())
     }
 
     fn init_tx(

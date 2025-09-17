@@ -35,7 +35,7 @@ impl Node {
         fields(peer_pubkey = %peer_pubkey)
     )]
     async fn run_peer_finality_vote_query_task(self: Arc<Self>, peer_pubkey: PeerPubkey) {
-        if self.peer_pubkey == Some(peer_pubkey) {
+        if self.peer_pubkey() == Some(peer_pubkey) {
             // No point querring oneself
             return;
         }
@@ -63,7 +63,7 @@ impl Node {
 
     async fn peer_finality_vote_query(&self, peer_pubkey: PeerPubkey) -> WhateverResult<()> {
         let prev_vote = self
-            .consensus_expect()
+            .consensus()
             .get_finality_vote(peer_pubkey)
             .await
             .unwrap_or_default();
@@ -82,7 +82,7 @@ impl Node {
             ?resp,
             "Finality update response"
         );
-        self.consensus_expect()
+        self.consensus()
             .process_finality_vote_update_response(peer_pubkey, resp)
             .await
             .whatever_context("Failed to process finality vote update")?;

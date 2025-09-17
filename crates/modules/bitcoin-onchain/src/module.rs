@@ -38,7 +38,7 @@ pub struct BitcoinOnchainModule {
     #[allow(dead_code)]
     pub(crate) version: ConsensusVersion,
     pub(crate) db: ModuleDatabase,
-    pub(crate) peer_pubkey: Option<PeerPubkey>,
+    pub(crate) peer_pubkey: PeerPubkey,
     pub(crate) bitcoind: Arc<dyn Bitcoind + Send + Sync>,
     pub(crate) propose_citems_rx: watch::Receiver<Vec<CItemRaw>>,
     pub(crate) propose_citems_tx: watch::Sender<Vec<CItemRaw>>,
@@ -49,7 +49,7 @@ impl BitcoinOnchainModule {
     pub fn new(
         version: ConsensusVersion,
         db: ModuleDatabase,
-        peer_pubkey: Option<PeerPubkey>,
+        peer_pubkey: PeerPubkey,
         bitcoind: Arc<dyn Bitcoind + Send + Sync>,
     ) -> Self {
         let (propose_citems_tx, propose_citems_rx) = watch::channel(vec![]);
@@ -205,18 +205,13 @@ impl BitcoinOnchainModule {
             let (height, block_hash) = pending_proposal.value();
 
             // Check if we already voted for this block
-            let should_propose = if let Some(peer_pubkey) = &self.peer_pubkey {
-                match votes_tbl.get(peer_pubkey)? {
-                    Some(existing_vote) => {
-                        let (existing_height, existing_hash) = existing_vote.value();
-                        // Only propose if our vote would be different
-                        existing_height != height || existing_hash != block_hash
-                    }
-                    None => true, // No existing vote, so we should propose
+            let should_propose = match votes_tbl.get(&self.peer_pubkey)? {
+                Some(existing_vote) => {
+                    let (existing_height, existing_hash) = existing_vote.value();
+                    // Only propose if our vote would be different
+                    existing_height != height || existing_hash != block_hash
                 }
-            } else {
-                // No peer pubkey, don't propose (we can't vote)
-                false
+                None => true, // No existing vote, so we should propose
             };
 
             if should_propose {

@@ -9,7 +9,6 @@ use bfte_consensus::consensus::Consensus;
 use bfte_consensus_core::block::{BlockHeader, BlockRound};
 use bfte_consensus_core::citem::CItem;
 use bfte_consensus_core::citem::transaction::Transaction;
-use bfte_consensus_core::consensus_params::ConsensusParams;
 use bfte_consensus_core::peer::PeerPubkey;
 use bfte_db::Database;
 use bfte_node_shared_modules::SharedModules;
@@ -17,8 +16,9 @@ use bfte_util_error::WhateverResult;
 use tokio::sync::watch;
 
 pub type RunNodeAppFn = Box<
-    dyn Fn(
+    dyn FnOnce(
             Arc<Database>,
+            PeerPubkey,
             NodeAppApi,
             SharedModules,
             watch::Sender<Vec<Transaction>>,
@@ -34,9 +34,6 @@ pub type NodeAppApi = Arc<dyn INodeAppApi + Send + Sync + 'static>;
 #[async_trait]
 pub trait INodeAppApi {
     async fn get_consensus(&self) -> Arc<Consensus>;
-    async fn get_peer_pubkey(&self) -> Option<PeerPubkey>;
-
-    async fn get_consensus_params(&self, round: BlockRound) -> ConsensusParams;
 
     /// Wait for the first finalized block at `round` or higher
     ///

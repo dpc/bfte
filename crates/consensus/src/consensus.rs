@@ -23,9 +23,11 @@ pub struct Consensus {
     /// Database the consensus stores its state
     db: Arc<Database>,
 
-    /// Own [`PeerPubkey`], `None` if the peer does not and can not participate
-    /// in the consensu and is just a non-voting replica.
-    our_peer_pubkey: Option<PeerPubkey>,
+    /// Own [`PeerPubkey`].
+    ///
+    /// Consensus can run without knowing the peer_pubkey, it will just not
+    /// vote, but it will fetch blocks and votes and validate things.
+    our_peer_pubkey: std::sync::OnceLock<PeerPubkey>,
 
     /// Channel end used to send notifications about new rounds
     current_round_with_timeout_tx: watch::Sender<(BlockRound, bool)>,

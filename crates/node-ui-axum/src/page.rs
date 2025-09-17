@@ -112,7 +112,7 @@ impl UiState {
                                 "Modules"
                             }
                             ul {
-                                @for (module_id, kind) in self.modules.get_modules_ids_with_kinds().await {
+                                @for (module_id, kind) in self.node_expect().modules.get_modules_ids_with_kinds().await {
                                     @let name = self.modules_inits.get(&kind)
                                         .expect("Missing module init for the module?!")
                                         .display_name();

@@ -1,23 +1,37 @@
+pub mod tables;
+
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::convert::Infallible;
+use std::sync::{Arc, Weak};
+use std::time::Duration;
 
+use bfte_consensus_core::federation_id::FederationId;
 use bfte_consensus_core::peer::PeerPubkey;
+use bfte_consensus_core::signed::Signed;
 use bfte_db::Database;
-use bfte_util_error::Whatever;
+use bfte_util_db::random::get_random;
+use bfte_util_error::fmt::FmtCompact as _;
+use bfte_util_error::{Whatever, WhateverResult};
 use iroh::endpoint::Connection;
+use iroh_dpc_rpc::RpcExt as _;
+use n0_future::task::AbortOnDropHandle;
+use rand::Rng as _;
 use snafu::{OptionExt as _, ResultExt as _, Snafu};
-use tracing::trace;
+use tokio::sync::Notify;
+use tracing::{debug, info, instrument, trace, warn};
 
+use self::tables::{peer_addresses, peer_addresses_we_need, peer_addresses_we_track};
 use crate::Node;
-use crate::handle::{NodeHandle, NodeRefError};
-use crate::rpc::ClientRpcExt as _;
+use crate::handle::NodeRefError;
+use crate::peer_address::AddressUpdate;
+use crate::rpc::{ClientRpcExt as _, RPC_ID_PUSH_PEER_ADDR_UPDATE};
 
 pub const ALPN_BFTE_V0: &[u8] = b"bfte-p2p-v0";
 
 const LOG_TARGET: &str = "bfte::node::conn-pool";
 
 #[derive(Debug, Snafu)]
-pub(crate) enum ConnectError {
+pub enum ConnectError {
     IrohConnect {
         source: iroh::endpoint::ConnectError,
     },
@@ -38,31 +52,356 @@ pub(crate) enum ConnectError {
     },
 }
 
-pub(crate) type ConnectResult<T> = Result<T, ConnectError>;
+pub type ConnectResult<T> = Result<T, ConnectError>;
+
 /// Connection pool keeps around existing connections so they can be cheaply
 /// reused
-#[derive(Clone)]
-pub(crate) struct ConnectionPool {
-    node_handle: NodeHandle,
+pub struct ConnectionPool {
     db: Arc<Database>,
     endpoint: iroh::Endpoint,
+    federation_id: FederationId,
     iroh_connections: Arc<tokio::sync::Mutex<HashMap<iroh::NodeId, Connection>>>,
+    peer_addr_needed: Arc<Notify>,
+
+    #[allow(dead_code)] // exists for drop
+    pull_task: AbortOnDropHandle<WhateverResult<Infallible>>,
+    #[allow(dead_code)] // exist for drop
+    push_task: AbortOnDropHandle<WhateverResult<Infallible>>,
 }
 
 impl ConnectionPool {
-    pub(crate) fn new(
-        node_handle: NodeHandle,
+    pub async fn make_iroh_endpoint(
+        iroh_secret: Option<iroh::SecretKey>,
+    ) -> anyhow::Result<iroh::Endpoint> {
+        let builder = iroh::Endpoint::builder().discovery_n0();
+
+        let endpoint = if let Some(iroh_secret) = iroh_secret {
+            builder.secret_key(iroh_secret)
+        } else {
+            builder
+        };
+
+        let iroh_endpoint = endpoint.bind().await?;
+        let iroh_addrs = iroh_endpoint.bound_sockets();
+        info!(
+            target: LOG_TARGET,
+            endpoint = %iroh_endpoint.node_id(),
+            bound_ipv4 = ?iroh_addrs,
+            "Iroh endpoint initialized"
+        );
+
+        Ok(iroh_endpoint)
+    }
+
+    pub async fn new(
         db: Arc<Database>,
         endpoint: iroh::Endpoint,
-    ) -> Self {
-        Self {
-            node_handle,
-            iroh_connections: tokio::sync::Mutex::new(Default::default()).into(),
-            endpoint,
-            db,
+        federation_id: FederationId,
+    ) -> Arc<ConnectionPool> {
+        Self::init_static(&db).await;
+
+        Arc::new_cyclic(|weak| {
+            let peer_addr_needed = Arc::new(Notify::new());
+            let pull_task = Self::spawn_pull_task(db.clone(), peer_addr_needed.clone(), weak.clone());
+            let push_task = Self::spawn_push_task(db.clone(), weak.clone());
+
+            ConnectionPool {
+                iroh_connections: tokio::sync::Mutex::new(Default::default()).into(),
+                endpoint,
+                db,
+                federation_id,
+                peer_addr_needed,
+                pull_task,
+                push_task,
+            }
+        })
+    }
+
+    pub(crate) async fn init_static(db: &Database) {
+        db.write_with_expect(|ctx| {
+            ctx.open_table(&peer_addresses::TABLE)?;
+            ctx.open_table(&peer_addresses_we_need::TABLE)?;
+            ctx.open_table(&peer_addresses_we_track::TABLE)?;
+            Ok(())
+        })
+        .await;
+    }
+
+    fn spawn_pull_task(
+        db: Arc<Database>,
+        peer_addr_needed: Arc<Notify>,
+        pool_weak: Weak<ConnectionPool>,
+    ) -> AbortOnDropHandle<WhateverResult<Infallible>> {
+        AbortOnDropHandle::new(tokio::spawn(async move {
+            Self::run_pull_gossip(db, peer_addr_needed, pool_weak)
+                .await
+                .inspect_err(|err| {
+                    panic!("Pull gossip task failed: {}", err.fmt_compact());
+                })
+        }))
+    }
+
+    fn spawn_push_task(
+        db: Arc<Database>,
+        pool_weak: Weak<ConnectionPool>,
+    ) -> AbortOnDropHandle<WhateverResult<Infallible>> {
+        AbortOnDropHandle::new(tokio::spawn(async move {
+            Self::run_push_gossip(db, pool_weak).await.inspect_err(|err| {
+                panic!("Push gossip task failed: {}", err.fmt_compact());
+            })
+        }))
+    }
+
+    #[instrument(
+        name = "pull_gossip"
+        target = LOG_TARGET,
+        skip_all,
+    )]
+    pub(crate) async fn run_pull_gossip(
+        db: Arc<Database>,
+        peer_addr_needed: Arc<Notify>,
+        pool_weak: Weak<ConnectionPool>,
+    ) -> WhateverResult<Infallible> {
+        loop {
+            // Some minimal timeout, to prevent this loop from accidentally going crazy
+            tokio::time::sleep(Duration::from_secs(1)).await;
+
+            let Some((peer_pubkey_to_refresh, peer_pubkey_to_query)) =
+                Self::pick_pull_need_gossip_pair(&db).await
+            else {
+                peer_addr_needed.notified().await;
+                continue;
+            };
+
+            debug!(
+                target: LOG_TARGET,
+                %peer_pubkey_to_refresh,
+                %peer_pubkey_to_query,
+                "Asking for peer address"
+            );
+
+            if let Err(err) = Self::query_peer_address(
+                &db,
+                &pool_weak,
+                peer_pubkey_to_refresh,
+                peer_pubkey_to_query,
+            )
+            .await
+            {
+                debug!(
+                    target: LOG_TARGET,
+                    %peer_pubkey_to_refresh,
+                    %peer_pubkey_to_query,
+                    err = %err.fmt_compact(),
+                    "Failed to query peer address"
+                );
+            }
         }
     }
 
+    #[instrument(
+        name = "push_gossip"
+        target = LOG_TARGET,
+        skip_all,
+    )]
+    pub(crate) async fn run_push_gossip(
+        db: Arc<Database>,
+        pool_weak: Weak<ConnectionPool>,
+    ) -> WhateverResult<Infallible> {
+        let mut interval = tokio::time::interval(Duration::from_secs(10));
+
+        loop {
+            interval.tick().await;
+            let Some((peer_pubkey, address_update)) = Self::pick_push_gossip_pair(&db).await else {
+                continue;
+            };
+
+            if peer_pubkey == address_update.peer_pubkey {
+                // No need to update peer with own info
+                continue;
+            }
+
+            trace!(
+                target: LOG_TARGET,
+                dst_peer = %peer_pubkey,
+                src_peer = %address_update.peer_pubkey,
+                "Sending peer address gossip…"
+            );
+            if let Err(err) = Self::send_push_gossip(&db, &pool_weak, peer_pubkey, address_update).await
+            {
+                debug!(
+                    target: LOG_TARGET,
+                    err = %err.fmt_compact(),
+                    "Failed to push a peer address via gossip"
+                );
+            }
+        }
+    }
+
+    async fn pick_push_gossip_pair(db: &Database) -> Option<(PeerPubkey, Signed<AddressUpdate>)> {
+        db.read_with_expect(|ctx| {
+            let tbl_updates = ctx.open_table(&peer_addresses::TABLE)?;
+
+            let Some(peer_pubkey_1) = get_random(
+                &tbl_updates,
+                rand::thread_rng().r#gen(),
+                rand::thread_rng().r#gen(),
+            )?
+            .map(|(k, _v)| k) else {
+                return Ok(None);
+            };
+
+            let Some(peer_pubkey_2) = get_random(
+                &tbl_updates,
+                rand::thread_rng().r#gen(),
+                rand::thread_rng().r#gen(),
+            )?
+            .map(|(_, v)| v) else {
+                return Ok(None);
+            };
+
+            Ok(Some((peer_pubkey_1, peer_pubkey_2)))
+        })
+        .await
+    }
+
+    async fn send_push_gossip(
+        _db: &Database,
+        pool_weak: &Weak<ConnectionPool>,
+        dst_peer: PeerPubkey,
+        update: Signed<AddressUpdate>,
+    ) -> WhateverResult<()> {
+        let Some(pool) = pool_weak.upgrade() else {
+            warn!(target: LOG_TARGET, "ConnectionPool dropped, exiting gossip task");
+            return Ok(());
+        };
+
+        let mut conn = pool
+            .connect(dst_peer)
+            .await
+            .whatever_context("Failed to connect")?;
+
+        conn.make_rpc_raw(RPC_ID_PUSH_PEER_ADDR_UPDATE, |mut w, _| async move {
+            w.write_message_bincode(&update).await?;
+            Ok(())
+        })
+        .await
+        .whatever_context("RPC failed")
+    }
+
+    async fn pick_pull_need_gossip_pair(db: &Database) -> Option<(PeerPubkey, PeerPubkey)> {
+        db.write_with_expect(|ctx| {
+            let mut tbl_needed = ctx.open_table(&peer_addresses_we_need::TABLE)?;
+
+            let Some(peer_pubkey_to_refresh) = get_random(
+                &tbl_needed,
+                rand::thread_rng().r#gen(),
+                rand::thread_rng().r#gen(),
+            )?
+            .map(|(k, _v)| k) else {
+                return Ok(None);
+            };
+
+            tbl_needed.remove(&peer_pubkey_to_refresh)?;
+
+            let tbl_updates = ctx.open_table(&peer_addresses::TABLE)?;
+            let Some(peer_pubkey_to_query) = get_random(
+                &tbl_updates,
+                rand::thread_rng().r#gen(),
+                rand::thread_rng().r#gen(),
+            )?
+            .map(|(k, _v)| k) else {
+                return Ok(None);
+            };
+
+            Ok(Some((peer_pubkey_to_refresh, peer_pubkey_to_query)))
+        })
+        .await
+    }
+
+    async fn query_peer_address(
+        db: &Database,
+        pool_weak: &Weak<ConnectionPool>,
+        peer_pubkey_to_check: PeerPubkey,
+        peer_pubkey_to_ask: PeerPubkey,
+    ) -> WhateverResult<()> {
+        let Some(pool) = pool_weak.upgrade() else {
+            warn!(target: LOG_TARGET, "ConnectionPool dropped, exiting gossip task");
+            return Ok(());
+        };
+
+        let mut conn = pool
+            .connect(peer_pubkey_to_ask)
+            .await
+            .whatever_context("Failed to connect")?;
+
+        match conn.rpc_get_peer_address(peer_pubkey_to_check).await? {
+            Some(update) => {
+                crate::Node::handle_address_update(db, update).await?;
+            }
+            None => {
+                warn!(target: LOG_TARGET,
+                 %peer_pubkey_to_check,
+                 %peer_pubkey_to_ask,
+                 "Missing other peer address");
+            }
+        }
+
+        Ok(())
+    }
+
+    pub fn peer_addr_needed(&self) -> &Arc<Notify> {
+        &self.peer_addr_needed
+    }
+
+    pub async fn mark_peer_addr_as_needed(&self, peer_pubkey: PeerPubkey) {
+        self.db
+            .write_with_expect(|ctx| {
+                let mut tbl = ctx.open_table(&peer_addresses_we_need::TABLE)?;
+
+                tbl.insert(&peer_pubkey, &())?;
+
+                let notify = self.peer_addr_needed.clone();
+
+                ctx.on_commit(move || {
+                    notify.notify_waiters();
+                });
+
+                Ok(())
+            })
+            .await;
+    }
+
+    // TODO: what was this for?
+    // async fn pick_pull_gossip_pair(&self) -> Option<(PeerPubkey, PeerPubkey)> {
+    //     self.db
+    //         .read_with_expect(|ctx| {
+    //             let tbl_tracking =
+    // ctx.open_table(&peer_addresses_we_track::TABLE)?;
+
+    //             let Some(peer_pubkey_to_check) = get_random(
+    //                 &tbl_tracking,
+    //                 rand::thread_rng().r#gen(),
+    //                 rand::thread_rng().r#gen(),
+    //             )?
+    //             .map(|(k, _v)| k) else {
+    //                 return Ok(None);
+    //             };
+
+    //             let tbl_updates = ctx.open_table(&peer_addresses::TABLE)?;
+    //             let Some(peer_pubkey_to_ask) = get_random(
+    //                 &tbl_updates,
+    //                 rand::thread_rng().r#gen(),
+    //                 rand::thread_rng().r#gen(),
+    //             )?
+    //             .map(|(k, _v)| k) else {
+    //                 return Ok(None);
+    //             };
+
+    //             Ok(Some((peer_pubkey_to_check, peer_pubkey_to_ask)))
+    //         })
+    //         .await
+    // }
     pub(crate) async fn connect(&self, peer_pubkey: PeerPubkey) -> ConnectResult<Connection> {
         trace!(target: LOG_TARGET, %peer_pubkey, "Getting connection");
         let node_id: iroh::NodeId = Node::get_peer_iroh_addr(&self.db, peer_pubkey)
@@ -77,9 +416,9 @@ impl ConnectionPool {
             }
         }
 
-        let node_ref = &self.node_handle.node_ref()?;
+        // let node_ref = &self.node_handle.node_ref()?;
         trace!(target: LOG_TARGET, %peer_pubkey, "Trying to make a new connection");
-        let conn = match self
+        let mut conn = match self
             .endpoint
             .connect(node_id, ALPN_BFTE_V0)
             .await
@@ -87,12 +426,12 @@ impl ConnectionPool {
         {
             Ok(conn) => conn,
             Err(err) => {
-                let _ = node_ref.mark_peer_addr_as_needed(peer_pubkey).await;
+                self.mark_peer_addr_as_needed(peer_pubkey).await;
                 return Err(err);
             }
         };
 
-        conn.rpc_hello(federation_id)
+        conn.rpc_hello(self.federation_id)
             .await
             .context(HandshakeSnafu)?;
 
@@ -105,5 +444,9 @@ impl ConnectionPool {
         trace!(target: LOG_TARGET, %peer_pubkey, "Returning the connection");
 
         Ok(conn)
+    }
+
+    pub fn endpoint(&self) -> &iroh::Endpoint {
+        &self.endpoint
     }
 }

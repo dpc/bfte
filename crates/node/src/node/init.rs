@@ -6,7 +6,7 @@ use crate::tables;
 
 impl Node {
     pub(super) fn init_tables_tx(tx: &WriteTransactionCtx) -> DbResult<()> {
-        tx.open_table(&tables::ui_pass_hash::TABLE)?;
+        tx.open_table(&tables::peer_pubkey::TABLE)?;
         Ok(())
     }
 }

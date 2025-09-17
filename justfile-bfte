@@ -1,25 +1,29 @@
 # run and restart on changes
 [positional-arguments]
-dev IDX="1" ARGS="init --run":
+dev IDX="1" ARGS="run":
 	#!/usr/bin/env bash
 	set -euo pipefail
 
-	set -x
-	
 	if [ ! -f Cargo.toml ]; then
 		cd {{invocation_directory()}}
 	fi
 
-	if [ -n "${BFTE_PERSISTENT:-}" ]; then
+	if [ -z "${BFTE_DEV_EPHEMERAL:-}" ]; then
 		export BFTE_DATA_DIR="tmp/$1/"
+	fi
+
+	if [ -z "${BFTE_DEV_NO_SECRET:-}" ]; then
+		export BFTE_SECRET_PATH="tmp/$1/secret"
+	fi
+
+	if [ -z "${BFTE_DEV_NO_FORCE_PASSWORD:-}" ]; then
+		export BFTE_FORCE_UI_PASSWORD="bfte"
 	fi
 
 	idx=$1
 	shift
 
 	port=$((6910 + $idx))
-	export BFTE_FORCE_UI_PASSWORD="bfte"
-
 	
 	env \
 		BFTE_DEV_MODE=1 \
@@ -28,4 +32,4 @@ dev IDX="1" ARGS="init --run":
 		cargo watch \
 			-d ".1" \
 			-i 'tmp/**' \
-			-s "cargo run -- --secret-path tmp/$idx/secret $@"
+			-s "cargo run -- $@"

@@ -36,7 +36,7 @@ pub struct DynModuleWithConfig {
 pub struct ModuleInitArgs {
     pub db: ModuleDatabase,
     pub module_consensus_version: ConsensusVersion,
-    pub peer_pubkey: Option<PeerPubkey>,
+    pub peer_pubkey: PeerPubkey,
     /// Only ConsensusCtrl module should use this
     #[doc(hidden)]
     pub modules_inits: BTreeMap<ModuleKind, DynModuleInit>,
@@ -50,7 +50,7 @@ impl ModuleInitArgs {
         db: Arc<Database>,
         module_consensus_version: ConsensusVersion,
         modules_inits: BTreeMap<ModuleKind, DynModuleInit>,
-        peer_pubkey: Option<PeerPubkey>,
+        peer_pubkey: PeerPubkey,
     ) -> Self {
         Self {
             db: ModuleDatabase::new(module_id, db),

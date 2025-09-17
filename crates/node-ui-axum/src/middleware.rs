@@ -6,12 +6,11 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Redirect, Response};
 use maud::html;
 use serde::{Deserialize, Serialize};
-use snafu::ResultExt as _;
 use tower_sessions::Session;
 
-use crate::error::{InternalServerSnafu, LoginRequiredSnafu, OtherSnafu, RequestError};
+use crate::error::{InternalServerSnafu, LoginRequiredSnafu, RequestError};
 use crate::misc::Maud;
-use crate::{ArcUiState, ROUTE_INIT_CONSENSUS, ROUTE_LOGIN, ROUTE_UI};
+use crate::{ArcUiState, ROUTE_INIT_CONSENSUS, ROUTE_LOGIN, ROUTE_SECRET_UNLOCK, ROUTE_UI};
 
 pub async fn cache_control(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
@@ -103,25 +102,56 @@ pub(crate) async fn consensus_init(
     req: Request,
     next: Next,
 ) -> Result<Response, RequestError> {
-    Ok(
-        if state
-            .node_api
-            .is_consensus_initialized()
-            .context(OtherSnafu)?
-        {
-            if req.uri().path() == ROUTE_INIT_CONSENSUS {
-                Redirect::to(ROUTE_UI).into_response()
-            } else {
-                next.run(req).await
-            }
+    Ok(if state.node.get().is_some() {
+        if req.uri().path() == ROUTE_INIT_CONSENSUS {
+            Redirect::to(ROUTE_UI).into_response()
         } else {
-            if req.uri().path() == ROUTE_INIT_CONSENSUS || req.uri().path() == ROUTE_LOGIN {
-                next.run(req).await
-            } else {
-                Redirect::to(ROUTE_INIT_CONSENSUS).into_response()
-            }
-        },
-    )
+            next.run(req).await
+        }
+    } else {
+        if req.uri().path() == ROUTE_INIT_CONSENSUS || req.uri().path() == ROUTE_LOGIN {
+            next.run(req).await
+        } else {
+            Redirect::to(ROUTE_INIT_CONSENSUS).into_response()
+        }
+    })
+}
+
+/// Check if node has root secret and redirect to unlock page if not
+pub(crate) async fn require_secret(
+    Extension(state): Extension<ArcUiState>,
+    req: Request,
+    next: Next,
+) -> Result<Response, RequestError> {
+    // Skip secret check for certain routes
+    let path = req.uri().path();
+    if path == ROUTE_LOGIN 
+        || path == ROUTE_INIT_CONSENSUS 
+        || path == ROUTE_SECRET_UNLOCK 
+    {
+        return Ok(next.run(req).await);
+    }
+
+    // If no node is initialized, let consensus_init middleware handle it
+    let Some(node) = state.node.get() else {
+        return Ok(next.run(req).await);
+    };
+
+    // Check if node has root secret
+    match node.node_api.has_root_secret() {
+        Ok(true) => {
+            // Node has secret, proceed
+            Ok(next.run(req).await)
+        }
+        Ok(false) => {
+            // Node exists but no secret, redirect to unlock page
+            Ok(Redirect::to(ROUTE_SECRET_UNLOCK).into_response())
+        }
+        Err(_) => {
+            // Error checking secret status, let the request proceed to avoid breaking the app
+            Ok(next.run(req).await)
+        }
+    }
 }
 
 /// Turn non-HTML error responses into proper, hypermedia ones

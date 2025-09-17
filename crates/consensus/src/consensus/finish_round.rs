@@ -122,13 +122,13 @@ impl Consensus {
                 finality_self_vote_tx.send_replace(finality_self_vote);
             });
 
-            if let Some(our_peer_pubkey) = self.our_peer_pubkey {
+            if let Some(our_peer_pubkey) = self.our_peer_pubkey.get() {
                 // Since we don't query ourselves for own finality vote, we
                 // update it here.
                 self.update_peer_finality_vote_round(
                     ctx,
                     cur_round,
-                    our_peer_pubkey,
+                    *our_peer_pubkey,
                     finality_self_vote,
                 )?;
             }

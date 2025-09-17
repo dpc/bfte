@@ -6,9 +6,7 @@ use serde::Deserialize;
 use snafu::{OptionExt as _, ResultExt as _};
 use tower_sessions::Session;
 
-use crate::error::{
-    LoginRequiredSnafu, OtherSnafu, RequestResult, ShuttingDownSnafu, WrongPasswordSnafu,
-};
+use crate::error::{LoginRequiredSnafu, OtherSnafu, RequestResult, WrongPasswordSnafu};
 use crate::fragments::labeled_input;
 use crate::middleware::{SESSION_KEY, UserAuth};
 use crate::misc::Maud;
@@ -27,7 +25,7 @@ pub async fn get(
 
 #[derive(Deserialize)]
 pub struct Input {
-    pub temp_password: Option<String>,
+    pub temporary: Option<String>,
     pub password: String,
     pub redirect: Option<String>,
 }
@@ -37,34 +35,23 @@ pub async fn post(
     session: Session,
     Form(form): Form<Input>,
 ) -> RequestResult<Response> {
-    let cur_pass_is_temporary = state
-        .base_api
-        .is_ui_password_temporary()
-        .context(ShuttingDownSnafu)?;
+    let cur_pass_is_temporary = state.is_ui_password_temporary();
 
     if cur_pass_is_temporary {
         let temp_pass = form
-            .temp_password
+            .temporary
             .whatever_context("temporary password missing")
             .context(OtherSnafu)?;
-        if blake3::hash(temp_pass.trim().as_bytes())
-            != state.base_api.get_ui_password_hash().context(OtherSnafu)?
-        {
+        if UiState::pass_hash(&temp_pass) != state.ui_pass_hash() {
             return (LoginRequiredSnafu {
                 path: form.redirect,
             })
             .fail();
         }
 
-        state
-            .base_api
-            .change_ui_password(&form.password)
-            .await
-            .context(OtherSnafu)?;
+        state.change_ui_pass(&form.password).await;
     } else {
-        if blake3::hash(form.password.trim().as_bytes())
-            != state.base_api.get_ui_password_hash().context(OtherSnafu)?
-        {
+        if UiState::pass_hash(&form.password) != *state.ui_pass_hash.read().unwrap() {
             return WrongPasswordSnafu.fail()?;
         }
     }
@@ -84,10 +71,7 @@ impl UiState {
         &self,
         redirect: Option<String>,
     ) -> RequestResult<Markup> {
-        let pass_is_temporary = self
-            .base_api
-            .is_ui_password_temporary()
-            .context(OtherSnafu)?;
+        let pass_is_temporary = self.is_ui_password_temporary();
 
         let content = html! {
             section ."login-form" {
@@ -110,7 +94,7 @@ impl UiState {
                     input
                         type="text"
                         name="username"
-                        value="ui-admin"
+                        value="ui-password"
                         autocomplete="username"
                         style="display:none";
 
@@ -126,11 +110,11 @@ impl UiState {
                         }
                         (
                             labeled_input()
-                                .name("temp_password")
+                                .name("temporary")
                                 .label("Temporary UI Password")
-                                .r#type("password")
+                                .r#type("text")
                                 .placeholder("Enter temporary password (check logs)")
-                                .autocomplete("current-password")
+                                .autocomplete("one-time-code")
                                 .required(true)
                                 .call()
                         )

@@ -59,7 +59,7 @@ impl TestSetup {
                 db.clone(),
                 module_config.version,
                 BTreeMap::new(),
-                Some(peer_pubkey),
+                peer_pubkey,
             ))
             .await?;
 
@@ -106,7 +106,7 @@ impl MultiPeerTestSetup {
                 db.clone(),
                 module_config.version,
                 BTreeMap::new(),
-                Some(peer_pubkeys[0]), // Use first peer as the voting peer
+                peer_pubkeys[0], // Use first peer as the voting peer
             ))
             .await?;
 

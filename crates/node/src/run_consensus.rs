@@ -22,7 +22,6 @@ use tokio::task::JoinSet;
 use tokio::time::sleep;
 use tracing::{debug, info, instrument, trace, warn};
 
-use crate::connection_pool::ConnectionPool;
 use crate::envs::BFTE_TEST_ROUND_DELAY;
 use crate::rpc::ClientRpcExt as _;
 use crate::{LOG_TARGET, Node, RPC_BACKOFF};
@@ -48,7 +47,7 @@ impl Node {
     /// produce [`RoundEvent`]s, then delivers them to the [`Self::consensus`]
     /// in a loop until the round is finished.
     pub(crate) async fn run_consensus_round(self: &Arc<Self>) -> WhateverResult<()> {
-        let (round, params) = self.consensus_expect().get_current_round_and_params().await;
+        let (round, params) = self.consensus().get_current_round_and_params().await;
 
         self.run_consensus_round_inner(round, params).await
     }
@@ -80,7 +79,7 @@ impl Node {
             future::pending().await
         };
 
-        let consensus = self.consensus_expect();
+        let consensus = self.consensus();
 
         // Set of all the tasks specific for this round.
         //
@@ -95,19 +94,13 @@ impl Node {
 
         // Our peer_idx in the round, None if we are not participating
         let our_peer_idx = self
-            .peer_pubkey
+            .peer_pubkey()
             .and_then(|our_peer_pubkey| params.find_peer_idx(our_peer_pubkey));
 
-        let finality_consensus = self
-            .consensus_expect()
-            .get_finality_consensus()
-            .await
-            .unwrap_or_default();
+        let consensus = self.consensus();
+        let finality_consensus = consensus.get_finality_consensus().await.unwrap_or_default();
 
-        let prev_notarized_block = self
-            .consensus_expect()
-            .get_prev_notarized_block(round)
-            .await;
+        let prev_notarized_block = consensus.get_prev_notarized_block(round).await;
 
         info!(
             target: LOG_TARGET,
@@ -287,7 +280,8 @@ impl Node {
         params: &ConsensusParams,
         existing_dummy_votes: VoteSet,
     ) {
-        let current_round_with_timeout_rx = self.consensus_expect().current_round_with_timeout_rx();
+        let consensus = self.consensus();
+        let current_round_with_timeout_rx = consensus.current_round_with_timeout_rx();
 
         if let Some(our_peer_idx) = our_peer_idx {
             if !existing_dummy_votes.contains(our_peer_idx) {
@@ -299,7 +293,7 @@ impl Node {
 
                 let modules = self.weak_shared_modules.clone();
                 let mut current_round_with_timeout_rx = current_round_with_timeout_rx.clone();
-                let consensus = self.consensus_wait().await.clone();
+                let consensus = consensus.clone();
                 let finality_consensus_rx = consensus.finality_consensus_rx();
                 let node_app_ack_rx = self.node_app_ack_rx.clone();
 
@@ -352,7 +346,7 @@ impl Node {
             if !existing_non_dummy_votes.contains(our_peer_idx)
                 && round.leader_idx(params.num_peers()) != our_peer_idx
             {
-                let consensus = self.consensus_expect().clone();
+                let consensus = self.consensus().clone();
                 let mut new_proposal_rx = consensus.new_proposal_rx();
                 let our_seckey = self.get_peer_secret_expect();
                 round_tasks.spawn({
@@ -385,7 +379,7 @@ impl Node {
         cur_round: BlockRound,
         mut round_tasks: JoinSet<RoundEvent>,
     ) -> WhateverResult<()> {
-        let consensus = self.consensus_expect();
+        let consensus = self.consensus();
         trace!(
             target: LOG_TARGET,
             "Running consensus round loop…"
@@ -488,7 +482,7 @@ impl Node {
         our_peer_idx: PeerIdx,
     ) -> RoundEvent {
         let mut node_app_ack_rx = self.node_app_ack_rx.clone();
-        let consensus = self.consensus_expect();
+        let consensus = self.consensus();
         let mut pending_transactions_rx = self.pending_transactions_rx.clone();
         let mut finality_consensus_rx = consensus.finality_consensus_rx();
         let finality_self_vote_rx = consensus.finality_self_vote_rx();
@@ -509,8 +503,7 @@ impl Node {
                 // a round, even if empty, just to trigger the change in a timely maner.
                 sleep(Duration::from_millis(20)).await;
                 if !self
-                    .consensus_wait()
-                    .await
+                    .consensus()
                     .has_pending_consensus_params_change(cur_round)
                     .await
                 {
@@ -550,7 +543,7 @@ impl Node {
                 // in a local variable and break.
                 citems = self.weak_shared_modules.wait_fresh_consensus_proposal(finality_consensus_2_rx, node_app_ack_rx) => {
 
-                    debug!(target: LOG_TARGET, "Got citems from modules");
+                    debug!(target: LOG_TARGET, citems_len = citems.len(), "Got citems from modules");
                     if !citems.is_empty() {
                         pending_citems = citems;
                         break;
@@ -621,11 +614,9 @@ impl Node {
         round: BlockRound,
         citems: &[CItem],
     ) -> (BlockHeader, BlockPayloadRaw) {
-        let consensus_params = self.consensus_expect().get_consensus_params(round).await;
-        let prev_block = self
-            .consensus_expect()
-            .get_prev_notarized_block(round)
-            .await;
+        let consensus = self.consensus();
+        let consensus_params = consensus.get_consensus_params(round).await;
+        let prev_block = consensus.get_prev_notarized_block(round).await;
         let payload = BlockPayloadRaw::encode_citems(citems);
         (
             BlockHeader::builder()
@@ -640,7 +631,7 @@ impl Node {
     }
 
     async fn request_peer_vote(
-        connection_pool: ConnectionPool,
+        connection_pool: Arc<crate::connection_pool::ConnectionPool>,
         round: BlockRound,
         peer_idx: PeerIdx,
         peer_pubkey: PeerPubkey,
@@ -687,7 +678,7 @@ impl Node {
     }
 
     async fn request_peer_notarized_block(
-        connection_pool: ConnectionPool,
+        connection_pool: Arc<crate::connection_pool::ConnectionPool>,
         round: BlockRound,
         peer_idx: PeerIdx,
         peer_pubkey: PeerPubkey,

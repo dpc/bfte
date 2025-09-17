@@ -16,14 +16,22 @@ pub struct Invite {
     /// Recent block "pin" to ensure the invitee joins the right federation
     #[serde(rename = "p")]
     pub pin: Option<(BlockRound, BlockHash)>,
-    /// Federation ID and length of initial consensus params to allow quickly
-    /// joining consensus, especially if no blocks were created yet.
+
+    /// Federation ID and length of initial consensus params.
+    ///
+    /// Combined together to save space a bit.
     #[serde(rename = "i")]
-    pub init_params: Option<(FederationId, ConsensusParamsLen)>,
+    pub init_params: (FederationId, ConsensusParamsLen),
 
     /// Address of the peer to bootstrap from
     #[serde(rename = "a")]
     pub address: PeerAddress,
+}
+
+impl Invite {
+    pub fn federation_id(&self) -> FederationId {
+        self.init_params.0
+    }
 }
 
 #[derive(Debug, Snafu)]
