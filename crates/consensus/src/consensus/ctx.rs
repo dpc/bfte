@@ -14,7 +14,6 @@ use crate::tables;
 use crate::vote_set::VoteSet;
 
 pub(crate) trait ConsensusReadDbOps {
-    fn get_finalized_round(&self) -> DbResult<BlockRound>;
     fn get_current_round(&self) -> DbResult<BlockRound>;
     fn get_consensus_params(&self, round: BlockRound) -> DbResult<ConsensusParams> {
         Ok(self
@@ -126,13 +125,6 @@ impl<T> InsertOutcome<T> {
 macro_rules! impl_consensus_read_db_ops {
     ($t:ty) => {
         impl ConsensusReadDbOps for $t {
-            fn get_finalized_round(&self) -> DbResult<BlockRound> {
-                // let tbl = self.open_table(&cons_finalized_round_count::TABLE)?;
-
-                // Ok(tbl.get(&())?.map(|g| g.value()).unwrap_or_default())
-                todo!()
-            }
-
             fn get_current_round(&self) -> DbResult<BlockRound> {
                 let tbl = self.open_table(&tables::cons_current_round::TABLE)?;
 
