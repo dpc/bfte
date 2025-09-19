@@ -190,7 +190,7 @@ impl Bfte {
             .expect("Must have ConsensusCtrlModuleInit")
             .max_supported_version();
 
-        let db = match opts.command {
+        let db = match opts.command.unwrap_or(Commands::Run) {
             Commands::GenSecret => {
                 let root_seckey = DeriveableSecret::generate();
                 let peer_seckey = root_seckey.get_peer_seckey().expect("Just generated");

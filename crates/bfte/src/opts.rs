@@ -36,7 +36,7 @@ pub(crate) struct Opts {
     pub secret_ui_unlock: bool,
 
     #[command(subcommand)]
-    pub command: Commands,
+    pub command: Option<Commands>,
 }
 
 #[derive(Debug, Subcommand)]
