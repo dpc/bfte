@@ -109,7 +109,10 @@ pub(crate) async fn consensus_init(
             next.run(req).await
         }
     } else {
-        if req.uri().path() == ROUTE_INIT_CONSENSUS || req.uri().path() == ROUTE_LOGIN {
+        if req.uri().path() == ROUTE_INIT_CONSENSUS
+            || req.uri().path() == ROUTE_LOGIN
+            || req.uri().path() == ROUTE_SECRET_UNLOCK
+        {
             next.run(req).await
         } else {
             Redirect::to(ROUTE_INIT_CONSENSUS).into_response()
@@ -125,31 +128,44 @@ pub(crate) async fn require_secret(
 ) -> Result<Response, RequestError> {
     // Skip secret check for certain routes
     let path = req.uri().path();
-    if path == ROUTE_LOGIN 
-        || path == ROUTE_INIT_CONSENSUS 
-        || path == ROUTE_SECRET_UNLOCK 
-    {
+    if path == ROUTE_LOGIN || path == ROUTE_SECRET_UNLOCK {
         return Ok(next.run(req).await);
     }
 
-    // If no node is initialized, let consensus_init middleware handle it
-    let Some(node) = state.node.get() else {
-        return Ok(next.run(req).await);
-    };
+    // Check if node is initialized
+    if let Some(node) = state.node.get() {
+        // Node exists, check if it has root secret
+        match node.node_api.has_root_secret() {
+            Ok(true) => {
+                // Node has secret, proceed
+                Ok(next.run(req).await)
+            }
+            Ok(false) => {
+                // Node exists but no secret, redirect to unlock page
+                Ok(Redirect::to(ROUTE_SECRET_UNLOCK).into_response())
+            }
+            Err(_err) => {
+                // Error checking secret status, fail the request
+                Err(InternalServerSnafu {
+                    msg: "Failed to check node secret status",
+                }
+                .build())
+            }
+        }
+    } else {
+        // No node initialized, check if we have a pending root secret
+        let has_pending_secret = state
+            .pending_root_secret
+            .lock()
+            .expect("Mutex poisoned")
+            .is_some();
 
-    // Check if node has root secret
-    match node.node_api.has_root_secret() {
-        Ok(true) => {
-            // Node has secret, proceed
+        if has_pending_secret {
+            // We have a pending secret, let consensus_init middleware handle initialization
             Ok(next.run(req).await)
-        }
-        Ok(false) => {
-            // Node exists but no secret, redirect to unlock page
+        } else {
+            // No pending secret, redirect to unlock page to get one
             Ok(Redirect::to(ROUTE_SECRET_UNLOCK).into_response())
-        }
-        Err(_) => {
-            // Error checking secret status, let the request proceed to avoid breaking the app
-            Ok(next.run(req).await)
         }
     }
 }

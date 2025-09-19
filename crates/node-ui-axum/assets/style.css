@@ -90,6 +90,31 @@ main:has(.secret-unlock-form) {
   max-width: 60em;
 }
 
+.secret-unlock-form {
+  max-width: 40em;
+  width: 100%;
+  margin: auto;
+}
+
+.mnemonic-buttons-container {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 1rem;
+}
+
+.mnemonic-generate-btn {
+  background-color: #ff8c00;
+  border-color: #ff8c00;
+  color: white;
+}
+
+.mnemonic-generate-btn:hover {
+  background-color: #e67e00;
+  border-color: #e67e00;
+}
+
+
 /* Form styling */
 input[type="submit"] {
   min-width: 10em;

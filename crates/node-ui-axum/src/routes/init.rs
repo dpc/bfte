@@ -1,12 +1,10 @@
-use std::str::FromStr as _;
 use std::time::Duration;
 
 use axum::Form;
 use axum::extract::State;
 use axum::response::{IntoResponse, Redirect, Response};
-use bfte_derive_secret::DeriveableSecret;
 use bfte_invite::InviteString;
-use bfte_util_error::{WhateverResult, whatever2};
+use bfte_util_error::whatever2;
 use maud::{Markup, html};
 use serde::Deserialize;
 use snafu::ResultExt as _;
@@ -15,7 +13,7 @@ use tokio::time::timeout;
 use crate::error::{
     ConsensusCreateSnafu, ConsensusJoinSnafu, OtherSnafu, RequestError, RequestResult,
 };
-use crate::fragments::{labeled_input, labeled_textarea};
+use crate::fragments::labeled_textarea;
 use crate::misc::Maud;
 use crate::{ArcUiState, ROUTE_INIT_CONSENSUS, ROUTE_UI, UiState, UiStateNode};
 
@@ -27,21 +25,6 @@ pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
 pub struct Input {
     // if invite code is set, we join, otherwise we create
     invite: Option<InviteString>,
-
-    mnemonic: Option<String>,
-}
-
-impl Input {
-    pub fn root_secret(&self) -> WhateverResult<Option<DeriveableSecret>> {
-        Ok(if let Some(mnemonic) = &self.mnemonic {
-            if mnemonic.trim().is_empty() {
-                return Ok(None);
-            }
-            Some(DeriveableSecret::from_str(mnemonic).whatever_context("Invalid mnemonic")?)
-        } else {
-            None
-        })
-    }
 }
 
 pub async fn post(state: State<ArcUiState>, Form(form): Form<Input>) -> RequestResult<Response> {
@@ -49,22 +32,29 @@ pub async fn post(state: State<ArcUiState>, Form(form): Form<Input>) -> RequestR
         whatever2!("Already initialized").context(OtherSnafu)?;
     }
 
+    // Get the pending root secret for initialization
+    let pending_secret = state
+        .pending_root_secret
+        .lock()
+        .expect("Mutex poisoned")
+        .take(); // Take the secret, removing it from pending
+
     state
         .node
         .get_or_try_init(|| async {
             let node_api = if let Some(invite) = form.invite {
-                timeout(Duration::from_secs(30), state.base_api.join(invite.into()))
-                    .await
-                    .whatever_context("Timeout")
-                    .context(ConsensusJoinSnafu)?
-                    .context(ConsensusJoinSnafu)?
+                timeout(
+                    Duration::from_secs(30),
+                    state.base_api.join(invite.into(), pending_secret),
+                )
+                .await
+                .whatever_context("Timeout")
+                .context(ConsensusJoinSnafu)?
+                .context(ConsensusJoinSnafu)?
             } else {
                 state
                     .base_api
-                    .init(
-                        form.root_secret().context(ConsensusJoinSnafu)?,
-                        vec![/* TODO */],
-                    )
+                    .init(pending_secret, vec![/* TODO */])
                     .await
                     .context(ConsensusCreateSnafu)?
             };
@@ -78,7 +68,6 @@ pub async fn post(state: State<ArcUiState>, Form(form): Form<Input>) -> RequestR
 
 impl UiState {
     pub(crate) async fn render_consensus_init_page(&self) -> RequestResult<Markup> {
-        let has_secret = self.base_api.has_root_secret();
         let is_db_ephemeral = self.db.is_ephemeral();
         let content = html! {
             section ."init-consensus-form" {
@@ -99,35 +88,10 @@ impl UiState {
                                 "x-target.error"="error-response-form-create:error-response"
                             {
                                 p { "Start a new federation as the first node." }
-                                @if !has_secret {
-                                    // Hidden username field to help browsers distinguish secret mnemonics
-                                    // from UI passwords - creates separate credential storage
-                                    input
-                                        type="text"
-                                        name="username"
-                                        value="peer-secret"
-                                        autocomplete="username"
-                                        style="display:none";
-
-                                    (
-                                        labeled_input()
-                                            .name("mnemonic")
-                                            .label("Peer Secret Mnemonic")
-                                            .r#type("password")
-                                            .placeholder("Enter your peer secret mnemonic")
-                                            .autocomplete("current-password")
-                                            .required(true)
-                                            .call()
-                                    )
-                                    p {
-                                        b { "Danger! " }
-                                        "Make sure to back up your peer secret mnemonic. Use " code { "--secret-path" } " to unlock your node automatically."
-                                    }
-                                }
                                 @if is_db_ephemeral {
                                     p {
                                         b { "Danger! " }
-                                        "This node is using ephemeral database, so everything will be lost when the run is over. Use " code { "--data-dir" } " parameter to ensure the database is persisted."
+                                        "This node is using ephemeral database, so everything will be lost when it stops. Use " code { "--data-dir" } " parameter to ensure the database is persisted."
                                     }
                                 }
                                 button type="submit" { "Create" }

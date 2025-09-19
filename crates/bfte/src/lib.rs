@@ -49,7 +49,12 @@ impl IBaseUiApi for BfteBaseUiApi {
         Ok(Some(self.run(consensus, self.external_root_secret).await?))
     }
 
-    async fn join(&self, invite: Invite) -> WhateverResult<bfte_node_ui::NodeUiApi> {
+    async fn join(
+        &self,
+        invite: Invite,
+        root_secret: Option<DeriveableSecret>,
+    ) -> WhateverResult<bfte_node_ui::NodeUiApi> {
+        let root_secret = self.external_root_secret.or(root_secret);
         let iroh_endpoint = ConnectionPool::make_iroh_endpoint(None)
             .await
             .whatever_context("Failed to create iroh endpoint")?;
@@ -58,7 +63,7 @@ impl IBaseUiApi for BfteBaseUiApi {
                 .await
                 .whatever_context("Failed to join consensus")?;
 
-        self.run(consensus, self.external_root_secret).await
+        self.run(consensus, root_secret).await
     }
 
     async fn init(

@@ -6,6 +6,7 @@ use bfte_consensus_core::module::ModuleKind;
 use bfte_db::Database;
 use bfte_db::ctx::WriteTransactionCtx;
 use bfte_db::error::DbResult;
+use bfte_derive_secret::DeriveableSecret;
 use bfte_module::module::DynModuleInit;
 use bfte_node_shared_modules::WeakSharedModules;
 use bfte_node_ui::{BaseUiApi, NodeUiApi};
@@ -25,6 +26,7 @@ pub(crate) struct UiState {
     pub(crate) modules_inits: BTreeMap<ModuleKind, DynModuleInit>,
     pub(crate) base_api: BaseUiApi,
     pub(crate) node: Arc<tokio::sync::OnceCell<UiStateNode>>,
+    pub(crate) pending_root_secret: Arc<std::sync::Mutex<Option<DeriveableSecret>>>,
     pub(crate) db: Arc<Database>,
     pub(crate) ui_pass_hash: Arc<std::sync::RwLock<PassHash>>,
     pub(crate) ui_pass_is_temporary: Arc<AtomicBool>,

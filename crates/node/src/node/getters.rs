@@ -39,5 +39,4 @@ impl Node {
     pub(crate) fn consensus(&self) -> &Arc<Consensus> {
         &self.consensus
     }
-
 }

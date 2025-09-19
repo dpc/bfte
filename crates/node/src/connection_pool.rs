@@ -102,7 +102,8 @@ impl ConnectionPool {
 
         Arc::new_cyclic(|weak| {
             let peer_addr_needed = Arc::new(Notify::new());
-            let pull_task = Self::spawn_pull_task(db.clone(), peer_addr_needed.clone(), weak.clone());
+            let pull_task =
+                Self::spawn_pull_task(db.clone(), peer_addr_needed.clone(), weak.clone());
             let push_task = Self::spawn_push_task(db.clone(), weak.clone());
 
             ConnectionPool {
@@ -146,9 +147,11 @@ impl ConnectionPool {
         pool_weak: Weak<ConnectionPool>,
     ) -> AbortOnDropHandle<WhateverResult<Infallible>> {
         AbortOnDropHandle::new(tokio::spawn(async move {
-            Self::run_push_gossip(db, pool_weak).await.inspect_err(|err| {
-                panic!("Push gossip task failed: {}", err.fmt_compact());
-            })
+            Self::run_push_gossip(db, pool_weak)
+                .await
+                .inspect_err(|err| {
+                    panic!("Push gossip task failed: {}", err.fmt_compact());
+                })
         }))
     }
 
@@ -227,7 +230,8 @@ impl ConnectionPool {
                 src_peer = %address_update.peer_pubkey,
                 "Sending peer address gossip…"
             );
-            if let Err(err) = Self::send_push_gossip(&db, &pool_weak, peer_pubkey, address_update).await
+            if let Err(err) =
+                Self::send_push_gossip(&db, &pool_weak, peer_pubkey, address_update).await
             {
                 debug!(
                     target: LOG_TARGET,

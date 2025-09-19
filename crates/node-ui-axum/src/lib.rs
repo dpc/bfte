@@ -78,6 +78,7 @@ pub async fn run(
     let state = Arc::new(UiState {
         base_api,
         node: Arc::new(tokio::sync::OnceCell::new()),
+        pending_root_secret: Arc::new(std::sync::Mutex::new(None)),
         ui_pass_hash: Arc::new(RwLock::new(ui_pass_hash)),
         ui_pass_is_temporary: Arc::new(AtomicBool::new(ui_pass_is_temporary)),
         db,
@@ -100,8 +101,8 @@ pub async fn run(
                 .layer(Extension(state.clone()))
                 .layer(axum::middleware::from_fn(middleware::cache_control))
                 .layer(axum::middleware::from_fn(middleware::require_auth))
-                .layer(axum::middleware::from_fn(middleware::consensus_init))
                 .layer(axum::middleware::from_fn(middleware::require_secret))
+                .layer(axum::middleware::from_fn(middleware::consensus_init))
                 .layer(axum::middleware::from_fn(middleware::hypermedia_errors)),
         )
         .layer(session_layer)

@@ -12,7 +12,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### Code Quality
 
-- `just format` - Format Rust and Nix code
+- `just format` - Format Rust and Nix code (ALWAYS run after major changes)
 - `just lint` - Run git pre-commit hooks
 - `just clippy` - Run clippy with deny warnings
 - `just clippy-fix` - Auto-fix clippy issues

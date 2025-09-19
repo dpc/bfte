@@ -4,7 +4,7 @@ use bfte_db::Database;
 use bincode::{Decode, Encode};
 use rand::Rng as _;
 use rand::distributions::Alphanumeric;
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::{LOG_TARGET, UiState, tables};
 

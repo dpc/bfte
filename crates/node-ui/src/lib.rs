@@ -49,7 +49,11 @@ pub trait IBaseUiApi {
     async fn open(&self) -> WhateverResult<Option<NodeUiApi>>;
 
     /// Join consensus using invite code
-    async fn join(&self, invite: Invite) -> WhateverResult<NodeUiApi>;
+    async fn join(
+        &self,
+        invite: Invite,
+        root_secret: Option<DeriveableSecret>,
+    ) -> WhateverResult<NodeUiApi>;
 
     /// Initialize new consensus
     async fn init(
