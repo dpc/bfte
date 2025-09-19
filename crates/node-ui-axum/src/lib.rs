@@ -116,7 +116,7 @@ pub async fn run(
 
     info!(
         target: LOG_TARGET,
-        addr = %listen,
+        addr = format!("http://{listen}"),
         // origin = %self.opts.cors_origin_url_str(listen),
         "Starting web UI server..."
     );
