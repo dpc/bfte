@@ -16,8 +16,7 @@ mod tables;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::net::SocketAddr;
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use assets::WithStaticRoutesExt as _;
 use axum::Extension;
@@ -70,22 +69,8 @@ pub async fn run(
     let session_layer = SessionManagerLayer::new(session_store)
         .with_expiry(Expiry::OnInactivity(time::Duration::minutes(2 * 24 * 60)));
 
-    // TODO: fold into constructor
-    UiState::init_static(&db).await;
-
-    let (ui_pass_hash, ui_pass_is_temporary) =
-        UiState::get_or_generate_ui_pass_hash(&db, force_ui_password).await;
-
-    let state = Arc::new(UiState {
-        base_api,
-        node: Arc::new(tokio::sync::OnceCell::new()),
-        pending_root_secret: Arc::new(std::sync::Mutex::new(None)),
-        ui_pass_hash: Arc::new(RwLock::new(ui_pass_hash)),
-        ui_pass_is_temporary: Arc::new(AtomicBool::new(ui_pass_is_temporary)),
-        db,
-        db_path,
-        modules_inits,
-    });
+    let state =
+        Arc::new(UiState::new(db, modules_inits, base_api, db_path, force_ui_password).await);
 
     if let Some(node_api) = state.base_api.open().await? {
         state

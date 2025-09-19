@@ -37,6 +37,32 @@ pub(crate) struct UiState {
 pub(crate) type ArcUiState = Arc<UiState>;
 
 impl UiState {
+    pub(crate) async fn new(
+        db: Arc<Database>,
+        modules_inits: BTreeMap<ModuleKind, DynModuleInit>,
+        base_api: BaseUiApi,
+        db_path: Option<std::path::PathBuf>,
+        force_ui_password: Option<&str>,
+    ) -> Self {
+        // Initialize static tables
+        Self::init_static(&db).await;
+
+        // Get or generate UI password
+        let (ui_pass_hash, ui_pass_is_temporary) =
+            Self::get_or_generate_ui_pass_hash(&db, force_ui_password).await;
+
+        Self {
+            base_api,
+            node: Arc::new(tokio::sync::OnceCell::new()),
+            pending_root_secret: Arc::new(std::sync::Mutex::new(None)),
+            ui_pass_hash: Arc::new(std::sync::RwLock::new(ui_pass_hash)),
+            ui_pass_is_temporary: Arc::new(AtomicBool::new(ui_pass_is_temporary)),
+            db,
+            db_path,
+            modules_inits,
+        }
+    }
+
     pub(crate) async fn init_static(db: &Database) {
         db.write_with_expect(|ctx| {
             Self::init_tables_tx(ctx)?;
