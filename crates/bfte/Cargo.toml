@@ -30,6 +30,7 @@ bon = { workspace = true }
 clap = { workspace = true, features = ["derive", "env"] }
 convi = { workspace = true }
 data-encoding = { workspace = true }
+dirs = { workspace = true }
 derive_more = { workspace = true }
 ed25519-dalek = { workspace = true }
 nutype = { workspace = true }

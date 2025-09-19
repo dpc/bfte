@@ -8,8 +8,10 @@ dev IDX="1" ARGS="run":
 		cd {{invocation_directory()}}
 	fi
 
-	if [ -z "${BFTE_DEV_EPHEMERAL:-}" ]; then
+	if [ -z "${BFTE_DEV_EPHEMERAL:-}" ] && [ -z "${BFTE_EPHEMERAL:-}" ] ; then
 		export BFTE_DATA_DIR="tmp/$1/"
+	else
+		export BFTE_EPHEMERAL=true
 	fi
 
 	if [ -z "${BFTE_DEV_NO_SECRET:-}" ]; then

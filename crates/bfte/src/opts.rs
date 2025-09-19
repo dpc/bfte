@@ -11,6 +11,10 @@ pub(crate) struct Opts {
     #[arg(long, env = "BFTE_DATA_DIR", global = true)]
     pub data_dir: Option<PathBuf>,
 
+    /// Use ephemeral in-memory database (overrides data_dir)
+    #[arg(long, env = "BFTE_EPHEMERAL", global = true)]
+    pub ephemeral: bool,
+
     /// Force UI password (will be persisted as the new UI password)
     #[arg(long, env = "BFTE_FORCE_UI_PASSWORD", global = true)]
     pub force_ui_password: Option<String>,

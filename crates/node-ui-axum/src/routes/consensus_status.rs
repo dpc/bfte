@@ -45,14 +45,15 @@ async fn get_peer_pubkey(state: &ArcUiState) -> WhateverResult<String> {
     })
 }
 
-async fn get_database_status(state: &ArcUiState) -> WhateverResult<(String, bool)> {
+async fn get_database_status(state: &ArcUiState) -> WhateverResult<(String, bool, Option<String>)> {
     let is_ephemeral = state.node_expect().node_api.is_database_ephemeral()?;
     let status = if is_ephemeral {
         "In-memory (ephemeral)".to_string()
     } else {
         "Persistent".to_string()
     };
-    Ok((status, is_ephemeral))
+    let path = state.db_path.as_ref().map(|p| p.display().to_string());
+    Ok((status, is_ephemeral, path))
 }
 
 pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
@@ -60,9 +61,9 @@ pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
     let peer_pubkey = get_peer_pubkey(&state)
         .await
         .unwrap_or_else(|_| "Not available".to_string());
-    let (database_status, is_ephemeral) = get_database_status(&state)
+    let (database_status, is_ephemeral, db_path) = get_database_status(&state)
         .await
-        .unwrap_or_else(|_| ("Unknown".to_string(), false));
+        .unwrap_or_else(|_| ("Unknown".to_string(), false, None));
 
     let content = html! {
         div {
@@ -117,6 +118,12 @@ pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
                         span style="color: red; font-weight: bold;" { (database_status) }
                     } @else {
                         span { (database_status) }
+                    }
+                }
+                @if let Some(path) = db_path {
+                    p {
+                        "Database path: "
+                        code style="word-break: break-all;" { (path) }
                     }
                 }
             }

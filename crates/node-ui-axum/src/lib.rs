@@ -62,6 +62,7 @@ pub async fn run(
     base_api: BaseUiApi,
     bind_ui: SocketAddr,
     force_ui_password: Option<&str>,
+    db_path: Option<std::path::PathBuf>,
 ) -> WhateverResult<Infallible> {
     let listener = get_listener(bind_ui, true).await?;
 
@@ -82,6 +83,7 @@ pub async fn run(
         ui_pass_hash: Arc::new(RwLock::new(ui_pass_hash)),
         ui_pass_is_temporary: Arc::new(AtomicBool::new(ui_pass_is_temporary)),
         db,
+        db_path,
         modules_inits,
     });
 

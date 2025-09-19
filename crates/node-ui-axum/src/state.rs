@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -28,6 +29,7 @@ pub(crate) struct UiState {
     pub(crate) node: Arc<tokio::sync::OnceCell<UiStateNode>>,
     pub(crate) pending_root_secret: Arc<std::sync::Mutex<Option<DeriveableSecret>>>,
     pub(crate) db: Arc<Database>,
+    pub(crate) db_path: Option<PathBuf>,
     pub(crate) ui_pass_hash: Arc<std::sync::RwLock<PassHash>>,
     pub(crate) ui_pass_is_temporary: Arc<AtomicBool>,
 }

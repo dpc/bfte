@@ -164,14 +164,25 @@ impl Bfte {
             None
         };
 
-        let db_path = if let Some(data_dir) = opts.data_dir {
+        let db_path = if opts.ephemeral {
+            None
+        } else if let Some(data_dir) = opts.data_dir {
             tokio::fs::create_dir_all(&data_dir)
                 .await
                 .whatever_context("Failed to create/open data dir")?;
 
             Some(data_dir.join("bfte.redb"))
         } else {
-            None
+            // Default to home-relative state directory
+            let state_dir = dirs::state_dir()
+                .whatever_context("Failed to get user state directory")?
+                .join("bfte");
+
+            tokio::fs::create_dir_all(&state_dir)
+                .await
+                .whatever_context("Failed to create default state dir")?;
+
+            Some(state_dir.join("bfte.redb"))
         };
 
         let consensus_ctrl_module_init_consensus_version = modules_inits
@@ -259,6 +270,7 @@ impl Bfte {
             base_ui_api,
             opts.bind_ui,
             opts.force_ui_password.as_deref(),
+            db_path,
         )
         .await?;
 
