@@ -34,7 +34,32 @@ const BITCOIND_BACKOFF: FibonacciBuilder = FibonacciBuilder::new()
     .without_max_times()
     .with_max_delay(Duration::from_secs(60));
 
-type SharedBlockState = Arc<Mutex<Option<(BitcoinHeight, BitcoinBlockHash)>>>;
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    bincode::Encode,
+    bincode::Decode,
+)]
+pub struct BlockHeightHash {
+    pub height: BitcoinHeight,
+    pub hash: BitcoinBlockHash,
+}
+
+impl BlockHeightHash {
+    pub fn new(height: BitcoinHeight, hash: BitcoinBlockHash) -> Self {
+        Self { height, hash }
+    }
+}
+
+type SharedBlockState = Arc<Mutex<Option<BlockHeightHash>>>;
 
 pub struct BitcoinOnchainModule {
     #[allow(dead_code)]
@@ -116,11 +141,11 @@ impl BitcoinOnchainModule {
             interval.tick().await;
 
             match Self::get_current_block_info(&bitcoind).await {
-                Ok((height, hash)) => {
+                Ok(block_info) => {
                     // Update the shared latest block state
                     {
                         let mut state = latest_block_state.lock().expect("Mutex poisoned");
-                        *state = Some((height, hash));
+                        *state = Some(block_info);
                     }
                 }
                 Err(e) => {
@@ -133,7 +158,7 @@ impl BitcoinOnchainModule {
     /// Get current blockchain block info
     async fn get_current_block_info(
         bitcoind: &Arc<dyn Bitcoind + Send + Sync>,
-    ) -> WhateverResult<(BitcoinHeight, BitcoinBlockHash)> {
+    ) -> WhateverResult<BlockHeightHash> {
         // Get current Bitcoin blockchain height with retries
         let current_height = {
             || async {
@@ -181,11 +206,11 @@ impl BitcoinOnchainModule {
             "Retrieved current Bitcoin block"
         );
 
-        Ok((current_height, current_hash))
+        Ok(BlockHeightHash::new(current_height, current_hash))
     }
 
     /// Get the latest block state from the shared monitoring task
-    pub fn get_latest_block_state(&self) -> Option<(BitcoinHeight, BitcoinBlockHash)> {
+    pub fn get_latest_block_state(&self) -> Option<BlockHeightHash> {
         *self.latest_block_state.lock().expect("Mutex poisoned")
     }
 
@@ -212,26 +237,29 @@ impl BitcoinOnchainModule {
 
         // Check if we have any pending proposals
         if let Some(pending_proposal) = pending_tbl.get(&())? {
-            let (height, block_hash) = pending_proposal.value();
+            let pending_block = pending_proposal.value();
 
             // Check if we already voted for this block
             let should_propose = match votes_tbl.get(&self.peer_pubkey)? {
                 Some(existing_vote) => {
-                    let (existing_height, existing_hash) = existing_vote.value();
+                    let existing_block = existing_vote.value();
                     // Only propose if our vote would be different
-                    existing_height != height || existing_hash != block_hash
+                    existing_block != pending_block
                 }
                 None => true, // No existing vote, so we should propose
             };
 
             if should_propose {
                 // Create a VoteBlock CItem
-                let citem = BitcoinOnchainCitem::VoteBlock { height, block_hash };
+                let citem = BitcoinOnchainCitem::VoteBlock {
+                    height: pending_block.height,
+                    block_hash: pending_block.hash,
+                };
                 proposals.push(citem.encode_to_raw());
 
                 debug!(target: LOG_TARGET,
-                    height = ?height,
-                    hash = ?block_hash,
+                    height = ?pending_block.height,
+                    hash = ?pending_block.hash,
                     "Generated block vote proposal"
                 );
             }
@@ -254,25 +282,27 @@ impl BitcoinOnchainModule {
         // Open the votes table
         let mut votes_tbl = dbtx.open_table(&tables::blocks_votes::TABLE)?;
 
+        let block_info = BlockHeightHash::new(height, block_hash);
+
         // Check if this vote creates a change
         let existing_vote = votes_tbl.get(&voter_pubkey)?.map(|v| v.value());
 
-        if existing_vote.as_ref() == Some(&(height, block_hash)) {
+        if existing_vote.as_ref() == Some(&block_info) {
             // Vote already recorded, no change needed
             return Ok(vec![]);
         }
 
         // Record the vote
-        votes_tbl.insert(&voter_pubkey, &(height, block_hash))?;
+        votes_tbl.insert(&voter_pubkey, &block_info)?;
 
         // Count votes for this specific block from peers in the current peer set
         let mut vote_count = 0;
         for kv in votes_tbl.range(..)? {
             let (voter, vote_data) = kv?;
             let voter = voter.value();
-            let (vote_height, vote_hash) = vote_data.value();
+            let vote_block = vote_data.value();
 
-            if vote_height == height && vote_hash == block_hash && peer_set.contains(&voter) {
+            if vote_block == block_info && peer_set.contains(&voter) {
                 vote_count += 1;
             }
         }
@@ -299,11 +329,11 @@ impl BitcoinOnchainModule {
                 let mut votes_tbl = dbtx.open_table(&tables::blocks_votes::TABLE)?;
                 // Remove all votes from current peer set members for this specific block
                 votes_tbl.retain(|voter, vote_data| {
-                    let (vote_height, vote_hash) = vote_data;
+                    let vote_block = vote_data;
                     // Keep votes that are either:
                     // 1. From peers not in current peer set, OR
                     // 2. For different blocks (height/hash combination)
-                    !peer_set.contains(voter) || *vote_height != height || *vote_hash != block_hash
+                    !peer_set.contains(voter) || *vote_block != block_info
                 })?;
             }
 
@@ -329,7 +359,7 @@ impl BitcoinOnchainModule {
     }
 
     /// Get current votes for blocks
-    pub async fn get_block_votes(&self) -> BTreeMap<PeerPubkey, (BitcoinHeight, BitcoinBlockHash)> {
+    pub async fn get_block_votes(&self) -> BTreeMap<PeerPubkey, BlockHeightHash> {
         self.db
             .read_with_expect(|dbtx| {
                 let tbl = dbtx.open_table(&tables::blocks_votes::TABLE)?;
@@ -433,16 +463,17 @@ impl BitcoinOnchainModule {
 
         // Collect all votes into a Vec to avoid multiple table reads, filtering by
         // consensus head
-        let all_votes: Vec<(PeerPubkey, BitcoinHeight, BitcoinBlockHash)> = votes_tbl
+        let all_votes: Vec<(PeerPubkey, BlockHeightHash)> = votes_tbl
             .range(..)?
             .filter_map(|kv| {
                 let (voter, vote_data) = kv.ok()?;
-                let (height, block_hash) = vote_data.value();
+                let block_info = vote_data.value();
 
                 // Once the height is set, votes need to be contiguous
-                if consensus_head.is_none_or(|consensus_head| consensus_head.0.add_raw(1) == height)
+                if consensus_head
+                    .is_none_or(|consensus_head| consensus_head.0.add_raw(1) == block_info.height)
                 {
-                    Some(Ok((voter.value(), height, block_hash)))
+                    Some(Ok((voter.value(), block_info)))
                 } else {
                     None
                 }
@@ -451,23 +482,21 @@ impl BitcoinOnchainModule {
 
         // Collect all unique blocks that have votes
         let mut blocks_with_votes = std::collections::BTreeSet::new();
-        for (_, height, block_hash) in &all_votes {
-            blocks_with_votes.insert((*height, *block_hash));
+        for (_, block_info) in &all_votes {
+            blocks_with_votes.insert(*block_info);
         }
 
         // For each block, check if it can now reach consensus
-        for (height, block_hash) in blocks_with_votes {
+        for block_info in blocks_with_votes {
             // Skip if consensus already exists for this height
-            if consensus_tbl.get(&height)?.is_some() {
+            if consensus_tbl.get(&block_info.height)?.is_some() {
                 continue;
             }
 
             // Count votes for this specific block from current peer set members
             let vote_count = all_votes
                 .iter()
-                .filter(|(voter, vote_height, vote_hash)| {
-                    *vote_height == height && *vote_hash == block_hash && peer_set.contains(voter)
-                })
+                .filter(|(voter, vote_block)| *vote_block == block_info && peer_set.contains(voter))
                 .count();
 
             // Check if this block has reached threshold
@@ -475,7 +504,7 @@ impl BitcoinOnchainModule {
             if vote_count >= threshold {
                 // Consensus reached! Set the value
                 let mut consensus_tbl = dbtx.open_table(&tables::consensus_blocks::TABLE)?;
-                consensus_tbl.insert(&height, &block_hash)?;
+                consensus_tbl.insert(&block_info.height, &block_info.hash)?;
 
                 // Clear pending proposal for this height if it exists
                 let mut pending_tbl = dbtx.open_table(&tables::pending_block_proposals::TABLE)?;
@@ -484,13 +513,14 @@ impl BitcoinOnchainModule {
                 // Clear votes for this block since consensus is reached
                 let mut votes_tbl = dbtx.open_table(&tables::blocks_votes::TABLE)?;
                 votes_tbl.retain(|voter, vote_data| {
-                    let (vote_height, vote_hash) = vote_data;
-                    !peer_set.contains(voter) || *vote_height != height || *vote_hash != block_hash
+                    let vote_block = vote_data;
+                    !peer_set.contains(voter) || *vote_block != block_info
                 })?;
 
                 info!(
                     target: LOG_TARGET,
-                    "Consensus reached for block at height {:?} with hash {:?} after peer set change", height, block_hash
+                    "Consensus reached for block at height {:?} with hash {:?} after peer set change",
+                    block_info.height, block_info.hash
                 );
 
                 // Only one block can reach consensus per height
