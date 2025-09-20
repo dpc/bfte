@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -34,6 +34,8 @@ const BITCOIND_BACKOFF: FibonacciBuilder = FibonacciBuilder::new()
     .without_max_times()
     .with_max_delay(Duration::from_secs(60));
 
+type SharedBlockState = Arc<Mutex<Option<(BitcoinHeight, BitcoinBlockHash)>>>;
+
 pub struct BitcoinOnchainModule {
     #[allow(dead_code)]
     pub(crate) version: ConsensusVersion,
@@ -43,6 +45,8 @@ pub struct BitcoinOnchainModule {
     pub(crate) propose_citems_rx: watch::Receiver<Vec<CItemRaw>>,
     pub(crate) propose_citems_tx: watch::Sender<Vec<CItemRaw>>,
     pub(crate) blockchain_task: Option<AbortOnDropHandle<()>>,
+    /// Background task updates this value periodically
+    pub(crate) latest_block_state: SharedBlockState,
 }
 
 impl BitcoinOnchainModule {
@@ -53,6 +57,7 @@ impl BitcoinOnchainModule {
         bitcoind: Arc<dyn Bitcoind + Send + Sync>,
     ) -> Self {
         let (propose_citems_tx, propose_citems_rx) = watch::channel(vec![]);
+        let latest_block_state = Arc::new(Mutex::new(None));
         Self {
             version,
             db,
@@ -61,6 +66,7 @@ impl BitcoinOnchainModule {
             propose_citems_rx,
             propose_citems_tx,
             blockchain_task: None,
+            latest_block_state,
         }
     }
 
@@ -90,30 +96,31 @@ impl BitcoinOnchainModule {
     pub fn start_blockchain_monitoring(&mut self) {
         // Clone the necessary components for the background task
         let bitcoind = self.bitcoind.clone();
-        let propose_citems_tx = self.propose_citems_tx.clone();
+        let latest_block_state = self.latest_block_state.clone();
 
         let task = AbortOnDropHandle::new(tokio::spawn(async move {
-            Self::blockchain_monitoring_task(bitcoind, propose_citems_tx).await;
+            Self::blockchain_monitoring_task(bitcoind, latest_block_state).await;
         }));
 
         self.blockchain_task = Some(task);
     }
 
-    /// Background task to monitor Bitcoin blockchain and emit CItems
+    /// Background task to monitor Bitcoin blockchain
     async fn blockchain_monitoring_task(
         bitcoind: Arc<dyn Bitcoind + Send + Sync>,
-        propose_citems_tx: watch::Sender<Vec<CItemRaw>>,
+        latest_block_state: SharedBlockState,
     ) {
         let mut interval = interval(Duration::from_secs(10));
 
         loop {
             interval.tick().await;
 
-            match Self::check_blockchain_and_propose(&bitcoind).await {
-                Ok(citems) => {
-                    if !citems.is_empty() {
-                        debug!(target: LOG_TARGET, "Proposing {} blockchain citems", citems.len());
-                        propose_citems_tx.send_replace(citems);
+            match Self::get_current_block_info(&bitcoind).await {
+                Ok((height, hash)) => {
+                    // Update the shared latest block state
+                    {
+                        let mut state = latest_block_state.lock().expect("Mutex poisoned");
+                        *state = Some((height, hash));
                     }
                 }
                 Err(e) => {
@@ -123,10 +130,10 @@ impl BitcoinOnchainModule {
         }
     }
 
-    /// Check blockchain state and propose new blocks if needed
-    async fn check_blockchain_and_propose(
+    /// Get current blockchain block info
+    async fn get_current_block_info(
         bitcoind: &Arc<dyn Bitcoind + Send + Sync>,
-    ) -> WhateverResult<Vec<CItemRaw>> {
+    ) -> WhateverResult<(BitcoinHeight, BitcoinBlockHash)> {
         // Get current Bitcoin blockchain height with retries
         let current_height = {
             || async {
@@ -174,10 +181,12 @@ impl BitcoinOnchainModule {
             "Retrieved current Bitcoin block"
         );
 
-        // For now, just return empty proposals - actual consensus logic would be more
-        // complex TODO: Compare with our consensus state and determine if we
-        // need to propose this block
-        Ok(vec![])
+        Ok((current_height, current_hash))
+    }
+
+    /// Get the latest block state from the shared monitoring task
+    pub fn get_latest_block_state(&self) -> Option<(BitcoinHeight, BitcoinBlockHash)> {
+        *self.latest_block_state.lock().expect("Mutex poisoned")
     }
 
     /// Refresh consensus proposals based on current state
@@ -270,7 +279,7 @@ impl BitcoinOnchainModule {
 
         // Check if we've reached threshold
         let threshold = peer_set.to_num_peers().threshold();
-        if vote_count >= threshold {
+        if threshold <= vote_count {
             // Threshold reached - establish consensus for this block
 
             // Set the consensus block
@@ -297,8 +306,6 @@ impl BitcoinOnchainModule {
                     !peer_set.contains(voter) || *vote_height != height || *vote_hash != block_hash
                 })?;
             }
-
-            // TODO: Emit effects if needed
 
             info!(target: LOG_TARGET, "Consensus reached for block at height {:?} with hash {:?}", height, block_hash);
         }
