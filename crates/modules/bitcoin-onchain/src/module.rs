@@ -23,7 +23,7 @@ use bfte_util_error::{Whatever, WhateverResult};
 use n0_future::task::AbortOnDropHandle;
 use snafu::{OptionExt as _, ResultExt as _};
 use tokio::sync::watch;
-use tokio::time::sleep;
+use tokio::time::interval;
 use tracing::{debug, info, warn};
 
 use crate::citem::BitcoinOnchainCitem;
@@ -104,7 +104,11 @@ impl BitcoinOnchainModule {
         bitcoind: Arc<dyn Bitcoind + Send + Sync>,
         propose_citems_tx: watch::Sender<Vec<CItemRaw>>,
     ) {
+        let mut interval = interval(Duration::from_secs(10));
+
         loop {
+            interval.tick().await;
+
             match Self::check_blockchain_and_propose(&bitcoind).await {
                 Ok(citems) => {
                     if !citems.is_empty() {
@@ -116,9 +120,6 @@ impl BitcoinOnchainModule {
                     warn!(target: LOG_TARGET, "Error checking blockchain: {}", e);
                 }
             }
-
-            // Check every 10 seconds - this should be configurable
-            sleep(Duration::from_secs(10)).await;
         }
     }
 
