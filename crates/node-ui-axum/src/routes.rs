@@ -4,9 +4,9 @@ use axum::routing::{get, post};
 use crate::state::ArcUiState;
 use crate::{
     ROUTE_DS_CURRENT_ROUND, ROUTE_EXPLORER, ROUTE_INIT_CONSENSUS, ROUTE_INVITE, ROUTE_LOGIN,
-    ROUTE_MODULE, ROUTE_MODULE_ADD_MODULE_VOTE, ROUTE_MODULE_ADD_PEER_VOTE, ROUTE_MODULE_META_KEY,
-    ROUTE_MODULE_META_KEY_REDIRECT, ROUTE_MODULE_META_VOTE, ROUTE_MODULE_REMOVE_PEER_VOTE,
-    ROUTE_SECRET_UNLOCK, ROUTE_UI,
+    ROUTE_MODULE, ROUTE_MODULE_ADD_MODULE_VOTE, ROUTE_MODULE_ADD_PEER_VOTE, ROUTE_MODULE_CALL_RPC,
+    ROUTE_MODULE_META_KEY, ROUTE_MODULE_META_KEY_REDIRECT, ROUTE_MODULE_META_VOTE,
+    ROUTE_MODULE_REMOVE_PEER_VOTE, ROUTE_MODULE_SET_UI_VALUE, ROUTE_SECRET_UNLOCK, ROUTE_UI,
 };
 
 pub(crate) mod consensus_status;
@@ -42,6 +42,11 @@ pub(crate) fn make_router() -> Router<ArcUiState> {
             get(module::meta::get_meta_key_redirect),
         )
         .route(ROUTE_MODULE_META_VOTE, post(module::meta::post_meta_vote))
+        .route(
+            ROUTE_MODULE_SET_UI_VALUE,
+            post(module::generic::post_set_ui_value),
+        )
+        .route(ROUTE_MODULE_CALL_RPC, post(module::generic::post_call_rpc))
         .route(ROUTE_INIT_CONSENSUS, get(init::get).post(init::post))
         .route(ROUTE_INVITE, get(invite::get))
         .route(ROUTE_DS_CURRENT_ROUND, get(consensus_status::updates))

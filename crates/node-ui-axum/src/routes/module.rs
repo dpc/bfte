@@ -1,4 +1,5 @@
 pub(crate) mod consensus_ctrl;
+pub(crate) mod generic;
 pub(crate) mod meta;
 
 use std::any::Any;
@@ -164,9 +165,10 @@ impl UiState {
                 self.render_meta_module_page(module_id, meta_module_ref)
                     .await
             }
-            kind => html! {
-                (format!("TBD. Generic handling of module {module_id} of kind {}", kind))
-            },
+            _kind => {
+                self.render_generic_module_page(module_id, &module.inner)
+                    .await
+            }
         }
     }
 }

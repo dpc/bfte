@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -12,18 +12,18 @@ use bfte_consensus_core::peer_set::PeerSet;
 use bfte_consensus_core::ver::ConsensusVersion;
 use bfte_db::error::TxSnafu;
 use bfte_module::effect::{CItemEffect, ModuleCItemEffect};
-use bfte_module::module::IModule;
 use bfte_module::module::db::{
     DbResult, DbTxResult, ModuleDatabase, ModuleReadableTransaction, ModuleWriteTransactionCtx,
 };
+use bfte_module::module::{IModule, UiValueInfo};
 use bfte_module_bitcoin_bitcoind::Bitcoind;
+use bfte_module_bitcoin_onchain_common::BitcoinChainId;
 use bfte_util_db::redb_bincode::ReadableTable as _;
 use bfte_util_error::fmt::FmtCompact;
 use bfte_util_error::{Whatever, WhateverResult};
 use n0_future::task::AbortOnDropHandle;
-use snafu::{OptionExt as _, ResultExt as _};
+use snafu::{OptionExt as _, ResultExt as _, whatever};
 use tokio::sync::watch;
-use tokio::time::interval;
 use tracing::{debug, info, warn};
 
 use crate::citem::BitcoinOnchainCitem;
@@ -33,6 +33,85 @@ const BITCOIND_BACKOFF: FibonacciBuilder = FibonacciBuilder::new()
     .with_jitter()
     .without_max_times()
     .with_max_delay(Duration::from_secs(60));
+
+// UI group names
+const GROUP_CHAIN: &str = "Chain Configuration";
+const GROUP_BACKEND: &str = "Backend Configuration";
+const GROUP_MONITORING: &str = "Monitoring Configuration";
+
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    bincode::Encode,
+    bincode::Decode,
+)]
+pub enum BackendType {
+    Bitcoind,
+}
+
+impl std::fmt::Display for BackendType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BackendType::Bitcoind => write!(f, "Bitcoind"),
+        }
+    }
+}
+
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    bincode::Encode,
+    bincode::Decode,
+)]
+pub struct BackendConfig {
+    pub hostname: String,
+    pub user: Option<String>,
+    pub password: Option<String>,
+}
+
+impl Default for BackendConfig {
+    fn default() -> Self {
+        Self {
+            hostname: "localhost:8332".to_string(),
+            user: None,
+            password: None,
+        }
+    }
+}
+
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    bincode::Encode,
+    bincode::Decode,
+)]
+pub struct UserConfig {
+    pub backend_type: BackendType,
+    pub backend_config: BackendConfig,
+    pub refresh_rate_millis: u64,
+}
+
+impl Default for UserConfig {
+    fn default() -> Self {
+        Self {
+            backend_type: BackendType::Bitcoind,
+            backend_config: BackendConfig::default(),
+            refresh_rate_millis: 10000, // 10 seconds default
+        }
+    }
+}
 
 #[derive(
     Debug,
@@ -72,6 +151,8 @@ pub struct BitcoinOnchainModule {
     pub(crate) blockchain_task: Option<AbortOnDropHandle<()>>,
     /// Background task updates this value periodically
     pub(crate) latest_block_state: SharedBlockState,
+    pub(crate) chain_id: BitcoinChainId,
+    pub(crate) user_config: Arc<RwLock<UserConfig>>,
 }
 
 impl BitcoinOnchainModule {
@@ -80,9 +161,14 @@ impl BitcoinOnchainModule {
         db: ModuleDatabase,
         peer_pubkey: PeerPubkey,
         bitcoind: Arc<dyn Bitcoind + Send + Sync>,
+        chain_id: BitcoinChainId,
     ) -> Self {
         let (propose_citems_tx, propose_citems_rx) = watch::channel(vec![]);
         let latest_block_state = Arc::new(Mutex::new(None));
+
+        // Initialize with default config - will be loaded in post_init
+        let user_config = UserConfig::default();
+
         Self {
             version,
             db,
@@ -92,7 +178,25 @@ impl BitcoinOnchainModule {
             propose_citems_tx,
             blockchain_task: None,
             latest_block_state,
+            chain_id,
+            user_config: Arc::new(RwLock::new(user_config)),
         }
+    }
+
+    pub async fn load_config(&self) {
+        let config = self
+            .db
+            .read_with_expect(|dbtx| {
+                let config_tbl = dbtx.open_table(&tables::user_config::TABLE)?;
+                let config = match config_tbl.get(&())? {
+                    Some(config_guard) => config_guard.value().clone(),
+                    None => UserConfig::default(),
+                };
+                Ok(config)
+            })
+            .await;
+
+        *self.user_config.write().unwrap() = config;
     }
 
     pub(crate) fn init_db_tx(
@@ -102,6 +206,7 @@ impl BitcoinOnchainModule {
         dbtx.open_table(&tables::blocks_votes::TABLE)?;
         dbtx.open_table(&tables::pending_block_proposals::TABLE)?;
         dbtx.open_table(&tables::consensus_blocks::TABLE)?;
+        dbtx.open_table(&tables::user_config::TABLE)?;
 
         {
             let mut tbl = dbtx.open_table(&tables::self_version::TABLE)?;
@@ -122,9 +227,10 @@ impl BitcoinOnchainModule {
         // Clone the necessary components for the background task
         let bitcoind = self.bitcoind.clone();
         let latest_block_state = self.latest_block_state.clone();
+        let user_config = self.user_config.clone();
 
         let task = AbortOnDropHandle::new(tokio::spawn(async move {
-            Self::blockchain_monitoring_task(bitcoind, latest_block_state).await;
+            Self::blockchain_monitoring_task(bitcoind, latest_block_state, user_config).await;
         }));
 
         self.blockchain_task = Some(task);
@@ -134,11 +240,17 @@ impl BitcoinOnchainModule {
     async fn blockchain_monitoring_task(
         bitcoind: Arc<dyn Bitcoind + Send + Sync>,
         latest_block_state: SharedBlockState,
+        user_config: Arc<RwLock<UserConfig>>,
     ) {
-        let mut interval = interval(Duration::from_secs(10));
-
         loop {
-            interval.tick().await;
+            // Get current refresh rate from config
+            let refresh_duration = {
+                let config = user_config.read().unwrap();
+                Duration::from_millis(config.refresh_rate_millis)
+            };
+
+            // Sleep for the configured duration
+            tokio::time::sleep(refresh_duration).await;
 
             match Self::get_current_block_info(&bitcoind).await {
                 Ok(block_info) => {
@@ -440,6 +552,134 @@ impl IModule for BitcoinOnchainModule {
                 self.recheck_consensus_after_peer_changes(dbtx, peer_set)?;
             }
         }
+        Ok(())
+    }
+
+    async fn get_ui_values(&self) -> BTreeMap<String, UiValueInfo> {
+        let mut values = BTreeMap::new();
+        let config = self.user_config.read().unwrap();
+
+        // Chain information (read-only)
+        values.insert(
+            "chain_id".to_string(),
+            UiValueInfo::builder()
+                .description_djot("The Bitcoin chain ID this module is tracking".to_string())
+                .value(self.chain_id.to_string())
+                .group(GROUP_CHAIN.to_string())
+                .build(),
+        );
+
+        // Backend configuration (writable)
+        values.insert(
+            "backend_type".to_string(),
+            UiValueInfo::builder()
+                .description_djot("The type of Bitcoin backend to use".to_string())
+                .value(config.backend_type.to_string())
+                .group(GROUP_BACKEND.to_string())
+                .writable(true)
+                .possible_values(["Bitcoind".to_string()].into_iter().collect())
+                .build(),
+        );
+
+        values.insert(
+            "backend_hostname".to_string(),
+            UiValueInfo::builder()
+                .description_djot("Hostname and port of the Bitcoin backend".to_string())
+                .value(config.backend_config.hostname.clone())
+                .group(GROUP_BACKEND.to_string())
+                .writable(true)
+                .build(),
+        );
+
+        values.insert(
+            "backend_user".to_string(),
+            UiValueInfo::builder()
+                .description_djot("Username for Bitcoin backend authentication".to_string())
+                .value(config.backend_config.user.clone().unwrap_or_default())
+                .group(GROUP_BACKEND.to_string())
+                .writable(true)
+                .build(),
+        );
+
+        values.insert(
+            "backend_password".to_string(),
+            UiValueInfo::builder()
+                .description_djot("Password for Bitcoin backend authentication".to_string())
+                .value(config.backend_config.password.clone().unwrap_or_default())
+                .group(GROUP_BACKEND.to_string())
+                .writable(true)
+                .sensitive(true)
+                .build(),
+        );
+
+        values.insert(
+            "refresh_rate_millis".to_string(),
+            UiValueInfo::builder()
+                .description_djot("How often to check for new blocks (in milliseconds)".to_string())
+                .value(config.refresh_rate_millis.to_string())
+                .group(GROUP_MONITORING.to_string())
+                .writable(true)
+                .build(),
+        );
+
+        values
+    }
+
+    async fn set_ui_value(&self, name: &str, val: &str) -> WhateverResult<()> {
+        let config_clone = {
+            let mut config = self.user_config.write().unwrap();
+
+            match name {
+                "backend_type" => match val.to_lowercase().as_str() {
+                    "bitcoind" => config.backend_type = BackendType::Bitcoind,
+                    _ => whatever!("Invalid backend type. Supported: Bitcoind"),
+                },
+                "backend_hostname" => {
+                    if val.trim().is_empty() {
+                        whatever!("Hostname cannot be empty")
+                    }
+                    config.backend_config.hostname = val.to_string();
+                }
+                "backend_user" => {
+                    config.backend_config.user = if val.trim().is_empty() {
+                        None
+                    } else {
+                        Some(val.to_string())
+                    };
+                }
+                "backend_password" => {
+                    config.backend_config.password = if val.trim().is_empty() {
+                        None
+                    } else {
+                        Some(val.to_string())
+                    };
+                }
+                "refresh_rate_millis" => {
+                    let rate = val.parse::<u64>().or_else(|_| {
+                        whatever!("Invalid refresh rate. Must be a positive number in milliseconds")
+                    })?;
+                    if rate < 1000 {
+                        whatever!("Refresh rate must be at least 1000ms (1 second)")
+                    }
+                    config.refresh_rate_millis = rate;
+                }
+                _ => {
+                    whatever!("Unknown configuration value: {}", name)
+                }
+            }
+
+            config.clone()
+        }; // Lock is automatically dropped here
+
+        // Save to database
+        self.db
+            .write_with_expect(|dbtx| {
+                let mut user_config_tbl = dbtx.open_table(&tables::user_config::TABLE)?;
+                user_config_tbl.insert(&(), &config_clone)?;
+                Ok(())
+            })
+            .await;
+
         Ok(())
     }
 }

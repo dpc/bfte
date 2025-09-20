@@ -2,7 +2,7 @@ use bfte_consensus_core::peer::PeerPubkey;
 use bfte_consensus_core::ver::ConsensusVersion;
 use bfte_util_db::def_table;
 
-use crate::module::BlockHeightHash;
+use crate::module::{BlockHeightHash, UserConfig};
 use crate::{BitcoinBlockHash, BitcoinHeight};
 
 def_table! {
@@ -30,4 +30,9 @@ def_table! {
     /// After consensus on the first block is established, every new block
     /// added to this table must be contiguous.
     consensus_blocks: BitcoinHeight => BitcoinBlockHash
+}
+
+def_table! {
+    /// User provided configuration
+    user_config: () => UserConfig
 }

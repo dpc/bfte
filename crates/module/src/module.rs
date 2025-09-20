@@ -2,7 +2,7 @@ pub mod config;
 pub mod db;
 
 use std::any::Any;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -14,13 +14,14 @@ use bfte_consensus_core::peer_set::PeerSet;
 use bfte_consensus_core::ver::{ConsensusVersion, ConsensusVersionMajor, ConsensusVersionMinor};
 use bfte_db::Database;
 use bfte_db::error::{DbTxResult, TxSnafu};
-use bfte_util_error::Whatever;
+use bfte_util_error::{Whatever, WhateverResult};
+use bon::Builder;
 use config::ModuleConfig;
 use db::{ModuleDatabase, ModuleWriteTransactionCtx};
 use derive_more::Deref;
 pub use iroh_dpc_rpc;
 use iroh_dpc_rpc::{RpcRead, RpcWrite};
-use snafu::{OptionExt as _, ResultExt as _, Snafu};
+use snafu::{OptionExt as _, ResultExt as _, Snafu, whatever};
 use tokio::sync::watch;
 
 use crate::effect::{CItemEffect, ModuleCItemEffect};
@@ -118,10 +119,72 @@ pub trait IModuleInit: Any {
 
 pub type DynModule = Arc<dyn IModule + Send + Sync>;
 
+pub struct UiRpcInfo {
+    /// Djot description of the rpc
+    pub description_djot: String,
+
+    /// A template to use for the arguments value
+    pub args_template: serde_json::Value,
+}
+
+#[derive(Builder)]
+pub struct UiValueInfo {
+    /// Djot description of the rpc
+    pub description_djot: String,
+
+    /// Current value
+    pub value: String,
+
+    /// If the value should be grouped together in a section of some kind,
+    /// they will have the same `group`.
+    pub group: Option<String>,
+
+    /// Can this value be modified using
+    #[builder(default = false)]
+    pub writable: bool,
+
+    /// Should this value not be shown by default
+    #[builder(default = false)]
+    pub sensitive: bool,
+
+    /// Possible values
+    ///
+    /// If non-empty, the user should choose only from these values.
+    #[builder(default)]
+    pub possible_values: BTreeSet<String>,
+}
+
 #[async_trait]
 pub trait IModule: Any {
     /// Handle network rpc call
-    async fn handle_rpc(&self, _send: RpcWrite, _recv: RpcRead) {}
+    async fn handle_network_rpc(&self, _send: RpcWrite, _recv: RpcRead) {}
+
+    /// List rpcs available in this module
+    ///
+    /// The key is the name, and the value is the
+    fn list_ui_rpcs(&self) -> BTreeMap<String, String> {
+        BTreeMap::new()
+    }
+
+    /// Handle an rpc with `name` passing `args` and returning some value
+    async fn handle_ui_rpc(
+        &self,
+        _name: &str,
+        _args: serde_json::Value,
+    ) -> WhateverResult<serde_json::Value> {
+        whatever!("Unknown ui rpc")
+    }
+
+    /// Get values/info of all ui-values exposed by the module for the purpose
+    /// of displaying in the UI
+    async fn get_ui_values(&self) -> BTreeMap<String, UiValueInfo> {
+        BTreeMap::new()
+    }
+
+    /// Attempt to change the value of of one the ui-values
+    async fn set_ui_value(&self, _name: &str, _val: &str) -> WhateverResult<()> {
+        whatever!("Unknown/unsettable ui value")
+    }
 
     /// Get receiver of consensus item proposals
     ///

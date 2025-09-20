@@ -79,7 +79,11 @@ impl IModuleInit for BitcoinOnchainModuleInit {
             args.db,
             args.peer_pubkey,
             bitcoind,
+            self.chain_id,
         );
+
+        // Load configuration from database
+        module.load_config().await;
 
         // Start the blockchain monitoring task
         module.start_blockchain_monitoring();
