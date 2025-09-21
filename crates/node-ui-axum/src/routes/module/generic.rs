@@ -130,8 +130,8 @@ impl UiState {
                                         @if !info.possible_values.is_empty() {
                                             // Dropdown for fields with possible values
                                             template x-if=(format!("selectedField === '{}'", name)) {
-                                                select name="value" required {
-                                                    option value="" { "Select value..." }
+                                                select name="value" {
+                                                    option value="" { "Empty value" }
                                                     @for possible_value in &info.possible_values {
                                                         option value=(possible_value) { (possible_value) }
                                                     }
@@ -143,8 +143,7 @@ impl UiState {
                                                 input
                                                     type=(if info.sensitive { "password" } else { "text" })
                                                     name="value"
-                                                    placeholder=(if info.sensitive { "New password" } else { "New value" })
-                                                    required;
+                                                    placeholder=(if info.sensitive { "New password (leave empty to clear)" } else { "New value (leave empty to clear)" });
                                             }
                                         }
                                     }

@@ -8,7 +8,7 @@ use snafu::ResultExt as _;
 
 /// Trait for querying Bitcoin blockchain information
 #[async_trait]
-pub trait Bitcoind {
+pub trait IBitcoinBackend {
     /// Get the current number of blocks, where latest block is at `count - 1`
     /// height or not all (if `0`).
     async fn get_block_count(&self) -> WhateverResult<BitcoinHeight>;
@@ -32,11 +32,11 @@ pub enum BitcoindAuth {
 }
 
 /// Real implementation of Bitcoind trait using bitcoincore-rpc
-pub struct RealBitcoind {
+pub struct BitcoindBackend {
     client: Arc<Client>,
 }
 
-impl RealBitcoind {
+impl BitcoindBackend {
     pub fn new(config: BitcoindConfig) -> WhateverResult<Self> {
         let auth = match config.auth {
             BitcoindAuth::UserPass { username, password } => Auth::UserPass(username, password),
@@ -44,8 +44,8 @@ impl RealBitcoind {
             BitcoindAuth::None => Auth::None,
         };
 
-        let client = Client::new(&config.url, auth)
-            .whatever_context("Failed to create bitcoind client")?;
+        let client =
+            Client::new(&config.url, auth).whatever_context("Failed to create bitcoind client")?;
 
         Ok(Self {
             client: Arc::new(client),
@@ -54,15 +54,13 @@ impl RealBitcoind {
 }
 
 #[async_trait]
-impl Bitcoind for RealBitcoind {
+impl IBitcoinBackend for BitcoindBackend {
     async fn get_block_count(&self) -> WhateverResult<BitcoinHeight> {
         let client = self.client.clone();
-        let count = tokio::task::spawn_blocking(move || {
-            client.get_block_count()
-        })
-        .await
-        .whatever_context("Tokio task join failed")?
-        .whatever_context("RPC get_block_count failed")?;
+        let count = tokio::task::spawn_blocking(move || client.get_block_count())
+            .await
+            .whatever_context("Tokio task join failed")?
+            .whatever_context("RPC get_block_count failed")?;
 
         Ok(BitcoinHeight::from(count as u32))
     }
@@ -70,31 +68,29 @@ impl Bitcoind for RealBitcoind {
     async fn get_block_hash(&self, height: BitcoinHeight) -> WhateverResult<BitcoinBlockHash> {
         let client = self.client.clone();
         let height_u64 = u32::from(height) as u64;
-        let hash = tokio::task::spawn_blocking(move || {
-            client.get_block_hash(height_u64)
-        })
-        .await
-        .whatever_context("Tokio task join failed")?
-        .whatever_context("RPC get_block_hash failed")?;
+        let hash = tokio::task::spawn_blocking(move || client.get_block_hash(height_u64))
+            .await
+            .whatever_context("Tokio task join failed")?
+            .whatever_context("RPC get_block_hash failed")?;
 
         Ok(BitcoinBlockHash::from(hash))
     }
 }
 
 /// Stub implementation of Bitcoind trait for testing/development
-pub struct StubBitcoind;
+pub struct StubBitcoinBackend;
 
 #[async_trait]
-impl Bitcoind for StubBitcoind {
+impl IBitcoinBackend for StubBitcoinBackend {
     async fn get_block_count(&self) -> WhateverResult<BitcoinHeight> {
         Err(Whatever::without_source(
-            "StubBitcoind: No real Bitcoin Core connection configured"
+            "No real Bitcoin Core connection configured",
         ))
     }
 
     async fn get_block_hash(&self, _height: BitcoinHeight) -> WhateverResult<BitcoinBlockHash> {
         Err(Whatever::without_source(
-            "StubBitcoind: No real Bitcoin Core connection configured"
+            "No real Bitcoin Core connection configured",
         ))
     }
 }

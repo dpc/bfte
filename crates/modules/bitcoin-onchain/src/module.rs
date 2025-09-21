@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -15,7 +15,9 @@ use bfte_module::module::db::{
     DbResult, DbTxResult, ModuleDatabase, ModuleReadableTransaction, ModuleWriteTransactionCtx,
 };
 use bfte_module::module::{IModule, UiValueInfo};
-use bfte_module_bitcoin_bitcoind::{Bitcoind, BitcoindAuth, BitcoindConfig, RealBitcoind};
+use bfte_module_bitcoin_bitcoind::{
+    BitcoindAuth, BitcoindBackend, BitcoindConfig, IBitcoinBackend,
+};
 use bfte_module_bitcoin_onchain_common::BitcoinChainId;
 use bfte_util_db::redb_bincode::ReadableTable as _;
 use bfte_util_error::fmt::FmtCompact as _;
@@ -24,7 +26,7 @@ use bitcoin::hashes::Hash as _;
 use n0_future::task::AbortOnDropHandle;
 use snafu::{OptionExt as _, ResultExt as _, whatever};
 use tokio::sync::watch;
-use tracing::{debug, info, warn};
+use tracing::{debug, info, trace, warn};
 
 use crate::citem::BitcoinOnchainCitem;
 use crate::{BitcoinBlockHash, BitcoinHeight, LOG_TARGET, tables};
@@ -34,6 +36,7 @@ const GROUP_CHAIN: &str = "Chain Configuration";
 const GROUP_BACKEND: &str = "Backend Configuration";
 const GROUP_MONITORING: &str = "Monitoring Configuration";
 const GROUP_DIAGNOSTIC: &str = "Diagnostic";
+const GROUP_CONSENSUS: &str = "Consensus";
 
 #[derive(
     Debug,
@@ -141,16 +144,18 @@ pub struct BitcoinOnchainModule {
     pub(crate) version: ConsensusVersion,
     pub(crate) db: ModuleDatabase,
     pub(crate) peer_pubkey: PeerPubkey,
-    pub(crate) bitcoind: Arc<RwLock<Arc<dyn Bitcoind + Send + Sync>>>,
+    pub(crate) bitcoind: Arc<RwLock<Arc<dyn IBitcoinBackend + Send + Sync>>>,
     pub(crate) propose_citems_rx: watch::Receiver<Vec<CItemRaw>>,
     pub(crate) propose_citems_tx: watch::Sender<Vec<CItemRaw>>,
-    pub(crate) blockchain_task: Option<AbortOnDropHandle<()>>,
+    pub(crate) blockchain_task: Mutex<Option<AbortOnDropHandle<()>>>,
     /// Background task updates this value periodically
     pub(crate) latest_block_state: SharedBlockState,
     pub(crate) chain_id: BitcoinChainId,
     pub(crate) user_config: Arc<RwLock<UserConfig>>,
     /// Stores the result of the last blockchain fetch attempt for diagnostics
     pub(crate) last_fetch_result: Arc<RwLock<String>>,
+    /// Weak reference to self for passing to background tasks
+    pub(crate) handle: Weak<Self>,
 }
 
 impl BitcoinOnchainModule {
@@ -158,28 +163,43 @@ impl BitcoinOnchainModule {
         version: ConsensusVersion,
         db: ModuleDatabase,
         peer_pubkey: PeerPubkey,
-        bitcoind: Arc<RwLock<Arc<dyn Bitcoind + Send + Sync>>>,
+        bitcoind: Arc<RwLock<Arc<dyn IBitcoinBackend + Send + Sync>>>,
         chain_id: BitcoinChainId,
-    ) -> Self {
+    ) -> Arc<Self> {
         let (propose_citems_tx, propose_citems_rx) = watch::channel(vec![]);
         let latest_block_state = Arc::new(Mutex::new(None));
 
         // Load config from database
         let user_config = Self::load_config_static(&db).await;
 
-        Self {
+        let module = Arc::new_cyclic(|handle| Self {
             version,
             db,
             peer_pubkey,
             bitcoind,
             propose_citems_rx,
             propose_citems_tx,
-            blockchain_task: None,
+            blockchain_task: Mutex::new(None),
             latest_block_state,
             chain_id,
             user_config: Arc::new(RwLock::new(user_config)),
             last_fetch_result: Arc::new(RwLock::new("Not attempted yet".to_string())),
+            handle: handle.clone(),
+        });
+
+        // Initialize bitcoind with the loaded configuration
+        if let Err(e) = module.reload_bitcoind().await {
+            tracing::warn!(
+                target: "bitcoin-onchain",
+                err = %e,
+                "Failed to initialize bitcoind with configuration, using stub"
+            );
         }
+
+        // Start the blockchain monitoring task
+        module.start_blockchain_monitoring();
+
+        module
     }
 
     /// Static function to load config from database
@@ -200,45 +220,83 @@ impl BitcoinOnchainModule {
         *self.user_config.write().unwrap() = config;
     }
 
+    /// Record the current block as a pending vote if it differs from our
+    /// existing vote and is not already established as consensus.
+    /// Returns true if a pending vote was recorded (indicating consensus
+    /// refresh is needed).
+    async fn record_current_pending_vote(&self, block_info: BlockHeightHash) -> bool {
+        self.db.write_with_expect(|dbtx| {
+            // Check if this block is already established as consensus
+            let consensus_tbl = dbtx.open_table(&tables::consensus_blocks::TABLE)?;
+            if let Some(consensus_hash) = consensus_tbl.get(&block_info.height)? {
+                if consensus_hash.value() == block_info.hash {
+                    // This block is already consensus, no need to propose
+                    return Ok(false);
+                }
+            }
+
+            // Check our current vote in the database
+            let votes_tbl = dbtx.open_table(&tables::blocks_votes::TABLE)?;
+            let current_vote = votes_tbl.get(&self.peer_pubkey)?.map(|v| v.value());
+
+            // Compare with the new block info
+            let should_refresh_proposals = current_vote != Some(block_info);
+
+            if should_refresh_proposals {
+                // Update pending proposal
+                let mut pending_tbl = dbtx.open_table(&tables::pending_block_proposal::TABLE)?;
+                pending_tbl.insert(&(), &block_info)?;
+                debug!(target: LOG_TARGET, "Updated pending block proposal due to block change");
+            }
+
+            Ok(should_refresh_proposals)
+        }).await
+    }
+
     /// Start the background task to monitor Bitcoin blockchain
-    pub fn start_blockchain_monitoring(&mut self) {
-        // Clone the necessary components for the background task
-        let bitcoind = self.bitcoind.clone();
-        let latest_block_state = self.latest_block_state.clone();
-        let user_config = self.user_config.clone();
-        let last_fetch_result = self.last_fetch_result.clone();
+    fn start_blockchain_monitoring(self: &Arc<Self>) {
+        let handle = self.handle.clone();
 
         let task = AbortOnDropHandle::new(tokio::spawn(async move {
-            Self::blockchain_monitoring_task(
-                bitcoind,
-                latest_block_state,
-                user_config,
-                last_fetch_result,
-            )
-            .await;
+            Self::blockchain_monitoring_task(handle).await;
         }));
 
-        self.blockchain_task = Some(task);
+        *self.blockchain_task.lock().expect("Mutex poisoned") = Some(task);
     }
 
     /// Background task to monitor Bitcoin blockchain
-    async fn blockchain_monitoring_task(
-        bitcoind: Arc<RwLock<Arc<dyn Bitcoind + Send + Sync>>>,
-        latest_block_state: SharedBlockState,
-        user_config: Arc<RwLock<UserConfig>>,
-        last_fetch_result: Arc<RwLock<String>>,
-    ) {
+    async fn blockchain_monitoring_task(handle: Weak<Self>) {
         loop {
-            // Get current refresh rate from config
-            let refresh_duration = {
-                let config = user_config.read().unwrap();
-                Duration::from_millis(config.refresh_rate_millis)
-            };
+            // Try to upgrade the weak handle - exit if module is gone
+            let (refresh_duration, bitcoind_instance, latest_block_state, last_fetch_result) = {
+                let module = match handle.upgrade() {
+                    Some(module) => module,
+                    None => {
+                        debug!(target: LOG_TARGET, "Module dropped, exiting blockchain monitoring task");
+                        return;
+                    }
+                };
+
+                // Clone what we need and drop the module handle immediately
+                let refresh_duration = {
+                    let config = module.user_config.read().unwrap();
+                    Duration::from_millis(config.refresh_rate_millis)
+                };
+                let bitcoind_instance = module.bitcoind.read().unwrap().clone();
+                let latest_block_state = module.latest_block_state.clone();
+                let last_fetch_result = module.last_fetch_result.clone();
+
+                (
+                    refresh_duration,
+                    bitcoind_instance,
+                    latest_block_state,
+                    last_fetch_result,
+                )
+            }; // module is dropped here
 
             // Sleep for the configured duration
             tokio::time::sleep(refresh_duration).await;
 
-            let bitcoind_instance = { bitcoind.read().unwrap().clone() };
             match Self::get_current_block_info(&bitcoind_instance).await {
                 Ok(block_info) => {
                     // Update the shared latest block state
@@ -256,9 +314,19 @@ impl BitcoinOnchainModule {
                             hex::encode(block_info.hash.to_byte_array())
                         );
                     }
+
+                    // Check if this differs from our previous vote and update pending proposal
+                    if let Some(module) = handle.upgrade() {
+                        let should_refresh = module.record_current_pending_vote(block_info).await;
+
+                        // Use the standard refresh proposal logic
+                        if should_refresh {
+                            module.refresh_consensus_proposals().await;
+                        }
+                    }
                 }
                 Err(e) => {
-                    warn!(target: LOG_TARGET, "Error checking blockchain: {}", e);
+                    warn!(target: LOG_TARGET, "Failed to get onchain info: {}", e.fmt_compact());
 
                     // Update diagnostic info with error
                     {
@@ -272,7 +340,7 @@ impl BitcoinOnchainModule {
 
     /// Get current blockchain block info
     async fn get_current_block_info(
-        bitcoind: &Arc<dyn Bitcoind + Send + Sync>,
+        bitcoind: &Arc<dyn IBitcoinBackend + Send + Sync>,
     ) -> WhateverResult<BlockHeightHash> {
         // Get current Bitcoin blockchain height
         let current_height = bitcoind
@@ -286,7 +354,7 @@ impl BitcoinOnchainModule {
             .await
             .whatever_context("Failed to get block hash")?;
 
-        debug!(target: LOG_TARGET,
+        trace!(target: LOG_TARGET,
             height = ?current_height,
             hash = ?current_hash,
             "Retrieved current Bitcoin block"
@@ -318,7 +386,7 @@ impl BitcoinOnchainModule {
         let mut proposals: Vec<CItemRaw> = vec![];
 
         // Get pending block proposals
-        let pending_tbl = dbtx.open_table(&tables::pending_block_proposals::TABLE)?;
+        let pending_tbl = dbtx.open_table(&tables::pending_block_proposal::TABLE)?;
         let votes_tbl = dbtx.open_table(&tables::blocks_votes::TABLE)?;
 
         // Check if we have any pending proposals
@@ -367,6 +435,8 @@ impl BitcoinOnchainModule {
 
         // Open the votes table
         let mut votes_tbl = dbtx.open_table(&tables::blocks_votes::TABLE)?;
+        let mut consensus_tbl = dbtx.open_table(&tables::consensus_blocks::TABLE)?;
+        let mut pending_tbl = dbtx.open_table(&tables::pending_block_proposal::TABLE)?;
 
         let block_info = BlockHeightHash::new(height, block_hash);
 
@@ -399,29 +469,19 @@ impl BitcoinOnchainModule {
             // Threshold reached - establish consensus for this block
 
             // Set the consensus block
-            {
-                let mut consensus_tbl = dbtx.open_table(&tables::consensus_blocks::TABLE)?;
-                consensus_tbl.insert(&height, &block_hash)?;
-            }
+            consensus_tbl.insert(&height, &block_hash)?;
 
             // Clear pending proposal for this height if it exists
-            {
-                let mut pending_tbl = dbtx.open_table(&tables::pending_block_proposals::TABLE)?;
-                pending_tbl.remove(&())?;
-            }
+            pending_tbl.remove(&())?;
 
-            // Clear votes for this height since consensus is reached
-            {
-                let mut votes_tbl = dbtx.open_table(&tables::blocks_votes::TABLE)?;
-                // Remove all votes from current peer set members for this specific block
-                votes_tbl.retain(|voter, vote_data| {
-                    let vote_block = vote_data;
-                    // Keep votes that are either:
-                    // 1. From peers not in current peer set, OR
-                    // 2. For different blocks (height/hash combination)
-                    !peer_set.contains(voter) || *vote_block != block_info
-                })?;
-            }
+            // Remove all votes from current peer set members for this specific block
+            votes_tbl.retain(|voter, vote_data| {
+                let vote_block = vote_data;
+                // Keep votes that are either:
+                // 1. From peers not in current peer set, OR
+                // 2. For different blocks (height/hash combination)
+                !peer_set.contains(voter) || *vote_block != block_info
+            })?;
 
             info!(target: LOG_TARGET, "Consensus reached for block at height {:?} with hash {:?}", height, block_hash);
         }
@@ -531,7 +591,18 @@ impl IModule for BitcoinOnchainModule {
 
     async fn get_ui_values(&self) -> BTreeMap<String, UiValueInfo> {
         let mut values = BTreeMap::new();
-        let config = self.user_config.read().unwrap();
+
+        // Clone config data to avoid holding the lock across await points
+        let (backend_type, backend_hostname, backend_user, backend_password, refresh_rate_millis) = {
+            let config = self.user_config.read().unwrap();
+            (
+                config.backend_type.clone(),
+                config.backend_config.hostname.clone(),
+                config.backend_config.user.clone(),
+                config.backend_config.password.clone(),
+                config.refresh_rate_millis,
+            )
+        };
 
         // Chain information (read-only)
         values.insert(
@@ -548,7 +619,7 @@ impl IModule for BitcoinOnchainModule {
             "backend_type".to_string(),
             UiValueInfo::builder()
                 .description_djot("The type of Bitcoin backend to use".to_string())
-                .value(config.backend_type.to_string())
+                .value(backend_type.to_string())
                 .group(GROUP_BACKEND.to_string())
                 .writable(true)
                 .possible_values(["Bitcoind".to_string()].into_iter().collect())
@@ -559,7 +630,7 @@ impl IModule for BitcoinOnchainModule {
             "backend_hostname".to_string(),
             UiValueInfo::builder()
                 .description_djot("Hostname and port of the Bitcoin backend".to_string())
-                .value(config.backend_config.hostname.clone())
+                .value(backend_hostname)
                 .group(GROUP_BACKEND.to_string())
                 .writable(true)
                 .build(),
@@ -569,7 +640,7 @@ impl IModule for BitcoinOnchainModule {
             "backend_user".to_string(),
             UiValueInfo::builder()
                 .description_djot("Username for Bitcoin backend authentication".to_string())
-                .value(config.backend_config.user.clone().unwrap_or_default())
+                .value(backend_user.unwrap_or_default())
                 .group(GROUP_BACKEND.to_string())
                 .writable(true)
                 .build(),
@@ -579,7 +650,7 @@ impl IModule for BitcoinOnchainModule {
             "backend_password".to_string(),
             UiValueInfo::builder()
                 .description_djot("Password for Bitcoin backend authentication".to_string())
-                .value(config.backend_config.password.clone().unwrap_or_default())
+                .value(backend_password.unwrap_or_default())
                 .group(GROUP_BACKEND.to_string())
                 .writable(true)
                 .sensitive(true)
@@ -590,7 +661,7 @@ impl IModule for BitcoinOnchainModule {
             "refresh_rate_millis".to_string(),
             UiValueInfo::builder()
                 .description_djot("How often to check for new blocks (in milliseconds)".to_string())
-                .value(config.refresh_rate_millis.to_string())
+                .value(refresh_rate_millis.to_string())
                 .group(GROUP_MONITORING.to_string())
                 .writable(true)
                 .build(),
@@ -603,6 +674,48 @@ impl IModule for BitcoinOnchainModule {
                 .description_djot("Result of the last blockchain fetch attempt".to_string())
                 .value(self.last_fetch_result.read().unwrap().clone())
                 .group(GROUP_DIAGNOSTIC.to_string())
+                .build(),
+        );
+
+        // Consensus information (read-only)
+        let consensus_blocks = self.get_consensus_blocks().await;
+        let consensus_value = if consensus_blocks.is_empty() {
+            "No consensus blocks".to_string()
+        } else {
+            // Format as height: hash pairs
+            consensus_blocks
+                .iter()
+                .map(|(height, hash)| {
+                    format!(
+                        "{}: {}",
+                        u32::from(*height),
+                        hex::encode(hash.to_byte_array())
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+
+        values.insert(
+            "consensus".to_string(),
+            UiValueInfo::builder()
+                .description_djot(
+                    "Current consensus blocks established by the federation".to_string(),
+                )
+                .value(consensus_value)
+                .group(GROUP_CONSENSUS.to_string())
+                .build(),
+        );
+
+        let votes = self.get_block_votes().await;
+        let votes_json = serde_json::to_string(&votes).unwrap_or_else(|_| "{}".to_string());
+
+        values.insert(
+            "votes".to_string(),
+            UiValueInfo::builder()
+                .description_djot("Current votes from peers as a JSON object mapping peer public keys to their votes".to_string())
+                .value(votes_json)
+                .group(GROUP_CONSENSUS.to_string())
                 .build(),
         );
 
@@ -675,12 +788,12 @@ impl IModule for BitcoinOnchainModule {
         // Reload bitcoind if backend configuration changed
         if should_reload_bitcoind {
             if let Err(e) = self.reload_bitcoind().await {
+                // Don't fail the operation, just warn
                 tracing::warn!(
                     target: LOG_TARGET,
                     err = %e,
                     "Failed to reload bitcoind after configuration change"
                 );
-                // Don't fail the operation, just warn
             }
         }
 
@@ -690,7 +803,9 @@ impl IModule for BitcoinOnchainModule {
 
 impl BitcoinOnchainModule {
     /// Create a bitcoind instance from the current user configuration
-    fn create_bitcoind_from_config(&self) -> WhateverResult<Arc<dyn Bitcoind + Send + Sync>> {
+    fn create_bitcoind_from_config(
+        &self,
+    ) -> WhateverResult<Arc<dyn IBitcoinBackend + Send + Sync>> {
         let config = self.user_config.read().unwrap();
 
         // For now, create a URL from hostname and auth
@@ -706,18 +821,8 @@ impl BitcoinOnchainModule {
 
         let bitcoind_config = BitcoindConfig { url, auth };
 
-        match RealBitcoind::new(bitcoind_config) {
-            Ok(real_bitcoind) => Ok(Arc::new(real_bitcoind) as Arc<dyn Bitcoind + Send + Sync>),
-            Err(e) => {
-                tracing::warn!(
-                    target: LOG_TARGET,
-                    err = %e,
-                    "Failed to create real bitcoind connection, falling back to stub"
-                );
-                Ok(Arc::new(bfte_module_bitcoin_bitcoind::StubBitcoind)
-                    as Arc<dyn Bitcoind + Send + Sync>)
-            }
-        }
+        let bitcoin = BitcoindBackend::new(bitcoind_config)?;
+        Ok(Arc::new(bitcoin) as Arc<dyn IBitcoinBackend + Send + Sync>)
     }
 
     /// Reload the bitcoind connection with the current configuration
@@ -731,7 +836,7 @@ impl BitcoinOnchainModule {
         }
 
         let config = self.user_config.read().unwrap();
-        tracing::info!(
+        info!(
             target: LOG_TARGET,
             hostname = %config.backend_config.hostname,
             username = ?config.backend_config.user,
@@ -803,7 +908,7 @@ impl BitcoinOnchainModule {
                 consensus_tbl.insert(&block_info.height, &block_info.hash)?;
 
                 // Clear pending proposal for this height if it exists
-                let mut pending_tbl = dbtx.open_table(&tables::pending_block_proposals::TABLE)?;
+                let mut pending_tbl = dbtx.open_table(&tables::pending_block_proposal::TABLE)?;
                 pending_tbl.remove(&())?;
 
                 // Clear votes for this block since consensus is reached

@@ -21,7 +21,7 @@ def_table! {
 def_table! {
     /// Tracks pending block proposals that this node wants to submit
     /// () -> block info we want to propose
-    pending_block_proposals: () => BlockHeightHash
+    pending_block_proposal: () => BlockHeightHash
 }
 
 def_table! {

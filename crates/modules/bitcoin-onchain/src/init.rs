@@ -73,11 +73,11 @@ impl IModuleInit for BitcoinOnchainModuleInit {
             .await;
 
         // Initialize with stub bitcoind initially, will be replaced after config load
-        let initial_bitcoind = std::sync::Arc::new(bfte_module_bitcoin_bitcoind::StubBitcoind)
-            as std::sync::Arc<dyn bfte_module_bitcoin_bitcoind::Bitcoind + Send + Sync>;
+        let initial_bitcoind = std::sync::Arc::new(bfte_module_bitcoin_bitcoind::StubBitcoinBackend)
+            as std::sync::Arc<dyn bfte_module_bitcoin_bitcoind::IBitcoinBackend + Send + Sync>;
         let bitcoind = std::sync::Arc::new(std::sync::RwLock::new(initial_bitcoind));
 
-        let mut module = BitcoinOnchainModule::new(
+        let module = BitcoinOnchainModule::new(
             args.module_consensus_version,
             args.db,
             args.peer_pubkey,
@@ -86,19 +86,7 @@ impl IModuleInit for BitcoinOnchainModuleInit {
         )
         .await;
 
-        // Initialize bitcoind with the loaded configuration
-        if let Err(e) = module.reload_bitcoind().await {
-            tracing::warn!(
-                target: "bitcoin-onchain",
-                err = %e,
-                "Failed to initialize bitcoind with configuration, using stub"
-            );
-        }
-
-        // Start the blockchain monitoring task
-        module.start_blockchain_monitoring();
-
-        Ok(Arc::new(module))
+        Ok(module)
     }
 }
 
@@ -108,7 +96,7 @@ impl BitcoinOnchainModuleInit {
         new_version: ConsensusVersion,
     ) -> DbResult<()> {
         dbtx.open_table(&tables::blocks_votes::TABLE)?;
-        dbtx.open_table(&tables::pending_block_proposals::TABLE)?;
+        dbtx.open_table(&tables::pending_block_proposal::TABLE)?;
         dbtx.open_table(&tables::consensus_blocks::TABLE)?;
         dbtx.open_table(&tables::user_config::TABLE)?;
 
