@@ -191,7 +191,7 @@ impl ConnectionPool {
             )
             .await
             {
-                debug!(
+                trace!(
                     target: LOG_TARGET,
                     %peer_pubkey_to_refresh,
                     %peer_pubkey_to_query,
@@ -233,7 +233,7 @@ impl ConnectionPool {
             if let Err(err) =
                 Self::send_push_gossip(&db, &pool_weak, peer_pubkey, address_update).await
             {
-                debug!(
+                trace!(
                     target: LOG_TARGET,
                     err = %err.fmt_compact(),
                     "Failed to push a peer address via gossip"

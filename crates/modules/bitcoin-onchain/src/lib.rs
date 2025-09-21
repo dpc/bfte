@@ -1,6 +1,7 @@
 pub mod citem;
 pub mod init;
 pub mod module;
+mod monitoring_task;
 mod tables;
 
 // Re-export from bitcoin-common for convenience
