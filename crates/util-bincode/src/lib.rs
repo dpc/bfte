@@ -16,3 +16,6 @@ pub fn decode_whole<D: de::Decode<()>, C: Config>(
 
     Ok(t)
 }
+
+#[cfg(test)]
+mod tests;
