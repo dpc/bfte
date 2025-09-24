@@ -53,22 +53,6 @@ where
 {
     fn with_static_routes(self) -> Self {
         self.route(
-            ROUTE_DATASTAR_JS,
-            get(|| async move {
-                get_static_js(include_str!(concat!(
-                    "../assets/datastar/datastar-1-0-0-rc-11.js"
-                )))
-            }),
-        )
-        .route(
-            ROUTE_DATASTAR_JS_MAP,
-            get(|| async move {
-                get_static_json(include_str!(concat!(
-                    "../assets/datastar/datastar-1-0-0-rc-11.js.map"
-                )))
-            }),
-        )
-        .route(
             ROUTE_ALPINEJS_JS,
             get(|| async move {
                 get_static_js(include_str!(concat!("../assets/alpine/alpinejs-3.18.8.js")))

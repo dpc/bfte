@@ -1,21 +1,17 @@
 use std::any::Any;
 
-use async_stream::stream;
 use axum::extract::State;
 use axum::response::{IntoResponse, Redirect};
 use bfte_consensus_core::module::ModuleId;
 use bfte_module_consensus_ctrl::ConsensusCtrlModule;
 use bfte_util_error::WhateverResult;
-use datastar::Sse;
-use datastar::prelude::MergeSignals;
 use maud::html;
-use serde_json::json;
 use snafu::{OptionExt as _, ResultExt as _};
 
 use crate::error::{OtherSnafu, RequestResult};
 use crate::misc::Maud;
 use crate::page::NavbarSelector;
-use crate::{ArcUiState, ROUTE_DS_CURRENT_ROUND, ROUTE_UI};
+use crate::{ArcUiState, ROUTE_UI};
 
 pub(crate) async fn root() -> Redirect {
     Redirect::permanent(ROUTE_UI)
@@ -65,30 +61,34 @@ pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
         .await
         .unwrap_or_else(|_| ("Unknown".to_string(), false, None));
 
+    let node_api = &state.node_expect().node_api;
+    let round_and_timeout_rx = node_api.get_round_and_timeout_rx().context(OtherSnafu)?;
+    let finality_consensus_rx = node_api.get_finality_consensus_rx().context(OtherSnafu)?;
+    let finality_self_rx = node_api.get_finality_self_vote_rx().context(OtherSnafu)?;
+    let node_app_ack_rx = node_api.get_node_app_ack_rx().context(OtherSnafu)?;
+
     let content = html! {
         div {
             h2 { "Overview" }
 
             section {
                 h3 { "Status" }
-                div
-                    data-signals="{ round_and_timeout: '', finality_consensus: '', finality_self: '', node_app_ack: '' }"
-                    data-on-load=(format!("@get('{}')", ROUTE_DS_CURRENT_ROUND)) {
+                div {
                     div {
                         "Current Round: "
-                        span data-text="$round_and_timeout" { "Loading..." }
+                        span data-text="$round_and_timeout" { (round_and_timeout_rx.borrow().0) }
                     }
                     div {
                         "Finality Vote: "
-                        span data-text="$finality_self" { "Loading..." }
+                        span data-text="$finality_self" { (*finality_self_rx.borrow()) }
                     }
                     div {
                         "Finality Consensus: "
-                        span data-text="$finality_consensus" { "Loading..." }
+                        span data-text="$finality_consensus" { (*finality_consensus_rx.borrow()) }
                     }
                     div {
                         "Node App Ack: "
-                        span data-text="$node_app_ack" { "Loading..." }
+                        span data-text="$node_app_ack" { (*node_app_ack_rx.borrow()) }
                     }
                 }
             }
@@ -135,51 +135,4 @@ pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
             .render_html_page(Some(NavbarSelector::General), "Consensus Status", content)
             .await,
     ))
-}
-
-pub async fn updates(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
-    let node_api = &state.node_expect().node_api;
-    let mut round_and_timeout_rx = node_api.get_round_and_timeout_rx().context(OtherSnafu)?;
-    let mut finality_consensus_rx = node_api.get_finality_consensus_rx().context(OtherSnafu)?;
-    let mut finality_self_rx = node_api.get_finality_self_vote_rx().context(OtherSnafu)?;
-    let mut node_app_ack_rx = node_api.get_node_app_ack_rx().context(OtherSnafu)?;
-
-    Ok(Sse(stream! {
-        loop {
-            let out = json! ({
-                "round_and_timeout": format!("{} (timeout: {})", round_and_timeout_rx.borrow().0, round_and_timeout_rx.borrow().1),
-                "finality_consensus": *finality_consensus_rx.borrow(),
-                "finality_self": *finality_self_rx.borrow(),
-                "node_app_ack": *node_app_ack_rx.borrow(),
-            });
-
-            yield MergeSignals::new(out.to_string());
-            // TODO: workaround flushing bug
-            yield MergeSignals::new(out.to_string());
-
-            // Wait for changes on any of the channels
-            tokio::select! {
-                result = round_and_timeout_rx.changed() => {
-                    if result.is_err() {
-                        break;
-                    }
-                }
-                result = finality_consensus_rx.changed() => {
-                    if result.is_err() {
-                        break;
-                    }
-                }
-                result = finality_self_rx.changed() => {
-                    if result.is_err() {
-                        break;
-                    }
-                }
-                result = node_app_ack_rx.changed() => {
-                    if result.is_err() {
-                        break;
-                    }
-                }
-            }
-        }
-    }))
 }

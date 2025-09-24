@@ -28,7 +28,6 @@ bfte-util-error = { workspace = true }
 bincode = { workspace = true }
 blake3 = { workspace = true }
 bon = { workspace = true }
-datastar = { workspace = true, features = ["axum"] }
 hex = { workspace = true }
 listenfd = { workspace = true }
 maud = { workspace = true }

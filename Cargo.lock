@@ -911,7 +911,6 @@ dependencies = [
  "bincode",
  "blake3",
  "bon",
- "datastar",
  "hex",
  "listenfd",
  "maud",
@@ -1590,21 +1589,6 @@ name = "data-encoding"
 version = "2.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2a2330da5de22e8a3cb63252ce2abb30116bf5265e89c0e01bc17015ce30a476"
-
-[[package]]
-name = "datastar"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4eb60801236126cffa4869900fcf7ee21fef4ddfb215896ec0d5c2875b9ba40e"
-dependencies = [
- "axum",
- "futures-util",
- "http-body",
- "pin-project-lite",
- "serde",
- "serde_json",
- "sync_wrapper",
-]
 
 [[package]]
 name = "der"

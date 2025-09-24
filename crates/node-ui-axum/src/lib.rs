@@ -54,7 +54,6 @@ const ROUTE_MODULE_SET_UI_VALUE: &str = "/ui/module/{module-id}/set_ui_value";
 const ROUTE_MODULE_CALL_RPC: &str = "/ui/module/{module-id}/call_rpc";
 const ROUTE_INIT_CONSENSUS: &str = "/ui/init";
 const ROUTE_INVITE: &str = "/ui/invite";
-const ROUTE_DS_CURRENT_ROUND: &str = "/datastar/current-round";
 const ROUTE_SECRET_UNLOCK: &str = "/ui/secret_unlock";
 
 pub async fn run(
