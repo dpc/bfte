@@ -6,6 +6,11 @@
     flake-utils.url = "github:numtide/flake-utils";
     flakebox.url = "github:rustshop/flakebox?rev=2f15f65d60c198fe49d849d68c2a2c95dc771ae5";
     flakebox.inputs.nixpkgs.follows = "nixpkgs";
+    flakebox.inputs.fenix.follows = "fenix";
+    fenix = {
+      url = "github:nix-community/fenix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
@@ -14,6 +19,7 @@
       nixpkgs,
       flake-utils,
       flakebox,
+      fenix,
     }:
     flake-utils.lib.eachDefaultSystem (
       system:
