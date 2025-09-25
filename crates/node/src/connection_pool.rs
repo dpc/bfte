@@ -227,7 +227,7 @@ impl ConnectionPool {
                 continue;
             }
 
-            trace!(
+            debug!(
                 target: LOG_TARGET,
                 dst_peer = %peer_pubkey,
                 src_peer = %address_update.peer_pubkey,
