@@ -108,6 +108,8 @@ impl bfte_node_ui::INodeUiApi for NodeUiApi {
         // Try to connect to the peer and make a hello RPC call
         let _conn = node_ref
             .connection_pool()
+            .read()
+            .await
             .connect(*peer_pubkey)
             .await
             .whatever_context("Failed to verify peer")?;

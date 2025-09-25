@@ -70,6 +70,8 @@ impl Node {
 
         let mut conn = self
             .connection_pool()
+            .read()
+            .await
             .connect(peer_pubkey)
             .await
             .whatever_context("Failed to query finality vote")?;

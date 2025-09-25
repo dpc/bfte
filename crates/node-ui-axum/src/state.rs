@@ -92,7 +92,8 @@ impl UiState {
         Ok(())
     }
 
-    /// Check if secret unlock is needed
+    /// Check if node secret needs to be provided
+    ///
     /// Returns false if we have a pending secret or if node is already
     /// initialized
     pub(crate) fn needs_secret_unlock(&self) -> bool {
@@ -107,7 +108,9 @@ impl UiState {
         }
 
         // If node is already initialized, no unlock needed
-        if self.node.get().is_some() {
+        if let Some(node) = self.node.get()
+            && node.node_api.has_root_secret()
+        {
             return false;
         }
 

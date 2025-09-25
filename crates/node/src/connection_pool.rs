@@ -459,6 +459,10 @@ impl ConnectionPool {
         &self.endpoint
     }
 
+    pub fn federation_id(&self) -> FederationId {
+        self.federation_id
+    }
+
     pub async fn handle_address_update(&self, update: Signed<AddressUpdate>) -> WhateverResult<()> {
         Self::handle_address_update_static(&self.db, update).await
     }
@@ -553,7 +557,7 @@ impl ConnectionPool {
                 peer_pubkey: peer_secret.pubkey(),
                 addr: PeerAddress::Iroh(self.endpoint.node_id().into()),
             },
-            peer_secret.clone(),
+            *peer_secret,
         );
         Ok(update)
     }

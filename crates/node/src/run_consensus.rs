@@ -225,7 +225,7 @@ impl Node {
                 continue;
             }
             round_tasks.spawn(Self::request_peer_vote(
-                self.connection_pool().clone(),
+                self.connection_pool().read().await.clone(),
                 round,
                 peer_idx,
                 *params
@@ -260,7 +260,7 @@ impl Node {
             }
 
             round_tasks.spawn(Self::request_peer_notarized_block(
-                self.connection_pool().clone(),
+                self.connection_pool().read().await.clone(),
                 round,
                 peer_idx,
                 *params
@@ -417,7 +417,7 @@ impl Node {
                     }
                     if !is_dummy {
                         round_tasks.spawn(Self::request_peer_vote(
-                            self.connection_pool().clone(),
+                            self.connection_pool().read().await.clone(),
                             round,
                             peer_idx,
                             peer_pubkey,

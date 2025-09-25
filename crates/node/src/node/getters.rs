@@ -13,12 +13,12 @@ impl Node {
         &self.db
     }
 
-    pub(crate) fn connection_pool(&self) -> &Arc<ConnectionPool> {
+    pub(crate) fn connection_pool(&self) -> &Arc<tokio::sync::RwLock<Arc<ConnectionPool>>> {
         &self.connection_pool
     }
 
-    pub(crate) fn iroh_endpoint(&self) -> &iroh::Endpoint {
-        self.connection_pool.endpoint()
+    pub(crate) async fn iroh_endpoint(&self) -> iroh::Endpoint {
+        self.connection_pool.read().await.endpoint().clone()
     }
 
     pub(crate) fn root_secret(&self) -> Option<bfte_derive_secret::DeriveableSecret> {

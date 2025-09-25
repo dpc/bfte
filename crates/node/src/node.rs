@@ -63,8 +63,8 @@ pub struct Node {
     /// Consensus database and logic
     consensus: Arc<Consensus>,
 
-    /// Connection pool
-    connection_pool: Arc<ConnectionPool>,
+    /// Connection pool (wrapped in RwLock for recreation on secret unlock)
+    connection_pool: Arc<tokio::sync::RwLock<Arc<ConnectionPool>>>,
 
     /// Block round acknowledged by the node app processing
     pub(crate) node_app_ack_rx: watch::Receiver<BlockRound>,
@@ -156,7 +156,7 @@ impl Node {
             .context(IrohEndpointSnafu)?;
         let connection_pool = ConnectionPool::new(db.clone(), iroh_endpoint, federation_id).await;
 
-        let slf = Arc::new_cyclic(|weak| {
+        let node = Arc::new_cyclic(|weak| {
             let shared_modules = SharedModules::default();
 
             let handle = NodeHandle::from(weak.clone());
@@ -171,7 +171,7 @@ impl Node {
                 handle_raw: weak.clone(),
                 iroh_router,
                 db: db.clone(),
-                connection_pool,
+                connection_pool: Arc::new(tokio::sync::RwLock::new(connection_pool)),
                 unlocked: tokio::sync::OnceCell::new(),
                 consensus: Arc::new(consensus),
                 finality_tasks: Mutex::new(BTreeMap::default()),
@@ -187,12 +187,12 @@ impl Node {
 
         // If root_secret is provided, unlock the node immediately
         if let Some(root_secret) = root_secret {
-            slf.unlock_secret(root_secret)
+            node.unlock_secret(root_secret)
                 .await
                 .context(IrohRouterSnafu)?;
         }
 
-        Ok(slf)
+        Ok(node)
     }
 }
 
@@ -289,8 +289,34 @@ impl Node {
             })
             .await?;
 
+        // Recreate ConnectionPool with secret-derived endpoint for stable address
+        let iroh_secret = Some(
+            root_secret
+                .get_iroh_secret()
+                .whatever_context("Failed to derive Iroh secret")?,
+        );
+        let iroh_endpoint = ConnectionPool::make_iroh_endpoint(iroh_secret)
+            .await
+            .whatever_context("Failed to create secret-derived Iroh endpoint")?;
+
+        let federation_id = {
+            let old_pool = self.connection_pool.read().await;
+            old_pool.federation_id()
+        };
+
+        let new_connection_pool =
+            ConnectionPool::new(self.db.clone(), iroh_endpoint, federation_id).await;
+
+        // Replace the connection pool with the new secret-derived one
+        {
+            let mut pool_lock = self.connection_pool.write().await;
+            *pool_lock = new_connection_pool;
+        }
+
         if let Err(err) = self
             .connection_pool()
+            .read()
+            .await
             .insert_own_address_update(&self.get_peer_secret_expect())
             .await
         {
