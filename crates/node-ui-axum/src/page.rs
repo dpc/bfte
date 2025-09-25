@@ -13,7 +13,7 @@ impl UiState {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 meta name="color-scheme" content="light dark";
-                title { (page_title) }
+                title { (format!("BFTE: {page_title}")) }
                 link rel="stylesheet" type="text/css" href=(ROUTE_PICO_CSS);
                 link rel="stylesheet" type="text/css" href=(ROUTE_STYLE_CSS);
                 link rel="icon" type="image/svg+xml" href=(ROUTE_LOGO_SVG);
