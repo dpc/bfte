@@ -7,7 +7,7 @@ use bfte_util_db::def_table;
 
 def_table! {
     /// Tracks consensus database/schema version
-    db_version: () => u64
+    cons_db_version: () => u64
 }
 
 def_table! {
