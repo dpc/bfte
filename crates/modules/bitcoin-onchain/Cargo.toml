@@ -4,6 +4,9 @@ name = "bfte-module-bitcoin-onchain"
 edition.workspace = true
 version.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 async-trait = { workspace = true }
 backon = { workspace = true }
