@@ -6,9 +6,11 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use bfte_consensus_core::federation_id::FederationId;
-use bfte_consensus_core::peer::PeerPubkey;
-use bfte_consensus_core::signed::Signed;
+use bfte_consensus_core::peer::{PeerPubkey, PeerSeckey};
+use bfte_consensus_core::signed::{Signable, Signed};
+use bfte_consensus_core::timestamp::Timestamp;
 use bfte_db::Database;
+use bfte_node_core::address::PeerAddress;
 use bfte_util_db::random::get_random;
 use bfte_util_error::fmt::FmtCompact as _;
 use bfte_util_error::{Whatever, WhateverResult};
@@ -21,7 +23,6 @@ use tokio::sync::Notify;
 use tracing::{debug, info, instrument, trace, warn};
 
 use self::tables::{peer_addresses, peer_addresses_we_need, peer_addresses_we_track};
-use crate::Node;
 use crate::handle::NodeRefError;
 use crate::peer_address::AddressUpdate;
 use crate::rpc::{ClientRpcExt as _, RPC_ID_PUSH_PEER_ADDR_UPDATE};
@@ -327,7 +328,7 @@ impl ConnectionPool {
     }
 
     async fn query_peer_address(
-        db: &Database,
+        _db: &Database,
         pool_weak: &Weak<ConnectionPool>,
         peer_pubkey_to_check: PeerPubkey,
         peer_pubkey_to_ask: PeerPubkey,
@@ -344,7 +345,7 @@ impl ConnectionPool {
 
         match conn.rpc_get_peer_address(peer_pubkey_to_check).await? {
             Some(update) => {
-                crate::Node::handle_address_update(db, update).await?;
+                pool.handle_address_update(update).await?;
             }
             None => {
                 warn!(target: LOG_TARGET,
@@ -411,7 +412,8 @@ impl ConnectionPool {
     // }
     pub(crate) async fn connect(&self, peer_pubkey: PeerPubkey) -> ConnectResult<Connection> {
         trace!(target: LOG_TARGET, %peer_pubkey, "Getting connection");
-        let node_id: iroh::NodeId = Node::get_peer_iroh_addr(&self.db, peer_pubkey)
+        let node_id: iroh::NodeId = self
+            .get_peer_iroh_addr(peer_pubkey)
             .await
             .context(AddressResolveSnafu)?
             .context(UnknownPeerSnafu { peer_pubkey })?;
@@ -455,5 +457,104 @@ impl ConnectionPool {
 
     pub fn endpoint(&self) -> &iroh::Endpoint {
         &self.endpoint
+    }
+
+    pub async fn handle_address_update(&self, update: Signed<AddressUpdate>) -> WhateverResult<()> {
+        Self::handle_address_update_static(&self.db, update).await
+    }
+
+    pub async fn handle_address_update_static(
+        db: &Database,
+        update: Signed<AddressUpdate>,
+    ) -> WhateverResult<()> {
+        let peer_pubkey = update.peer_pubkey;
+        update
+            .verify_signature(peer_pubkey, update.sig)
+            .whatever_context("Invalid signature")?;
+
+        db.write_with_expect(|ctx| {
+            let mut tbl = ctx.open_table(&peer_addresses::TABLE)?;
+
+            if let Some(existing) = tbl.get(&peer_pubkey)? {
+                if update.timestamp <= existing.value().timestamp {
+                    return Ok(());
+                }
+            }
+            trace!(
+                target: LOG_TARGET,
+                %peer_pubkey,
+                "Updated peer address"
+            );
+            tbl.insert(&peer_pubkey, &update)?;
+
+            Ok(())
+        })
+        .await;
+
+        Ok(())
+    }
+
+    pub async fn get_peer_iroh_addr(
+        &self,
+        peer_pubkey: PeerPubkey,
+    ) -> WhateverResult<Option<iroh::NodeId>> {
+        Self::get_peer_iroh_addr_static(&self.db, peer_pubkey).await
+    }
+
+    pub async fn get_peer_iroh_addr_static(
+        db: &Database,
+        peer_pubkey: PeerPubkey,
+    ) -> WhateverResult<Option<iroh::NodeId>> {
+        let Some(addr) = Self::get_peer_addr_static(db, peer_pubkey).await else {
+            return Ok(None);
+        };
+
+        match addr.addr {
+            PeerAddress::Iroh(addr) => Ok(Some(addr.try_into()?)),
+        }
+    }
+
+    pub async fn get_peer_addr(&self, peer_pubkey: PeerPubkey) -> Option<Signed<AddressUpdate>> {
+        Self::get_peer_addr_static(&self.db, peer_pubkey).await
+    }
+
+    pub async fn get_peer_addr_static(
+        db: &Database,
+        peer_pubkey: PeerPubkey,
+    ) -> Option<Signed<AddressUpdate>> {
+        db.write_with_expect(|ctx| {
+            let tbl_updates = ctx.open_table(&peer_addresses::TABLE)?;
+
+            if let Some(existing) = tbl_updates.get(&peer_pubkey)?.map(|g| g.value()) {
+                return Ok(Some(existing));
+            } else {
+                let mut tbl_tracking = ctx.open_table(&peer_addresses_we_track::TABLE)?;
+                tbl_tracking.insert(&peer_pubkey, &())?;
+            }
+
+            Ok(None)
+        })
+        .await
+    }
+
+    pub async fn insert_own_address_update(&self, peer_secret: &PeerSeckey) -> WhateverResult<()> {
+        let update = self.get_own_address_update(peer_secret).await?;
+        self.handle_address_update(update).await?;
+        Ok(())
+    }
+
+    async fn get_own_address_update(
+        &self,
+        peer_secret: &PeerSeckey,
+    ) -> WhateverResult<Signed<AddressUpdate>> {
+        let update = Signed::new_sign(
+            AddressUpdate {
+                timestamp: Timestamp::now(),
+                peer_pubkey: peer_secret.pubkey(),
+                addr: PeerAddress::Iroh(self.endpoint.node_id().into()),
+            },
+            peer_secret.clone(),
+        );
+        Ok(update)
     }
 }

@@ -11,7 +11,7 @@ use iroh::endpoint::Connection;
 use snafu::{ResultExt as _, Snafu};
 use tracing::{debug, warn};
 
-use crate::connection_pool::ALPN_BFTE_V0;
+use crate::connection_pool::{ALPN_BFTE_V0, ConnectionPool};
 use crate::rpc::ClientRpcExt as _;
 use crate::{LOG_TARGET, Node};
 
@@ -90,7 +90,7 @@ impl Node {
             match conn.rpc_get_peer_address(*peer_pubkey).await? {
                 Some(update) => {
                     debug!(target: LOG_TARGET, %peer_pubkey, "Saving initial peer address");
-                    Self::handle_address_update(&db, update).await?
+                    ConnectionPool::handle_address_update_static(&db, update).await?
                 }
                 None => {
                     warn!(target: LOG_TARGET, %peer_pubkey, "Missing other peer address");
@@ -116,7 +116,9 @@ impl Node {
             // Get addresses of consensus peers at the time of the pinned block
             for peer_pubkey in pin_params.peers {
                 match conn.rpc_get_peer_address(peer_pubkey).await? {
-                    Some(update) => Self::handle_address_update(&db, update).await?,
+                    Some(update) => {
+                        ConnectionPool::handle_address_update_static(&db, update).await?
+                    }
                     None => {
                         warn!(target: LOG_TARGET, %peer_pubkey, "Missing other peer address");
                     }

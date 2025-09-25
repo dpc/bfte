@@ -8,7 +8,6 @@ use iroh_dpc_rpc::{DpcRpc, HelloOutcome, RpcRead, RpcResult, RpcWrite};
 use snafu::ResultExt as _;
 use tracing::{Level, instrument, trace};
 
-use crate::Node;
 use crate::handle::{NodeHandle, NodeRefResultExt as _};
 use crate::peer_address::AddressUpdate;
 use crate::rpc::{
@@ -262,7 +261,7 @@ impl RpcServer {
 
         let node_ref = &self.handle.node_ref().into_boxed()?;
 
-        Node::handle_address_update(node_ref.db(), update)
+        crate::connection_pool::ConnectionPool::handle_address_update_static(node_ref.db(), update)
             .await
             .boxed()?;
         Ok(())
@@ -282,7 +281,11 @@ impl RpcServer {
 
         let node_ref = &self.handle.node_ref().into_boxed()?;
 
-        let update = Node::get_peer_addr(node_ref.db(), req.peer_pubkey).await;
+        let update = crate::connection_pool::ConnectionPool::get_peer_addr_static(
+            node_ref.db(),
+            req.peer_pubkey,
+        )
+        .await;
 
         send.write_message_bincode(&GetPeerAddressResponse { update })
             .await?;

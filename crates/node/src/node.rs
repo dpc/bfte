@@ -289,7 +289,11 @@ impl Node {
             })
             .await?;
 
-        if let Err(err) = self.insert_own_address_update().await {
+        if let Err(err) = self
+            .connection_pool()
+            .insert_own_address_update(&self.get_peer_secret_expect())
+            .await
+        {
             warn!(
                 target: LOG_TARGET,
                 err = %err.fmt_compact(),
