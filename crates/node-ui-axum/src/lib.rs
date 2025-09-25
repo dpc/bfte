@@ -14,7 +14,6 @@ pub(crate) mod state;
 mod tables;
 
 use std::collections::BTreeMap;
-use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -25,12 +24,13 @@ use bfte_db::Database;
 use bfte_derive_secret::DeriveableSecret;
 use bfte_module::module::DynModuleInit;
 use bfte_node_ui::BaseUiApi;
+use bfte_util_bind_addr::BindAddr;
 use bfte_util_error::WhateverResult;
 use listenfd::ListenFd;
 use routes::make_router;
 use snafu::ResultExt as _;
 use state::UiState;
-use tokio::net::{TcpListener, TcpSocket};
+use tokio::net::{TcpListener, TcpSocket, UnixListener};
 use tower::ServiceBuilder;
 use tower_http::CompressionLevel;
 use tower_http::compression::CompressionLayer;
@@ -61,13 +61,11 @@ pub async fn run(
     db: Arc<Database>,
     modules_inits: BTreeMap<ModuleKind, DynModuleInit>,
     base_api: BaseUiApi,
-    bind_ui: SocketAddr,
+    bind_ui: BindAddr,
     force_ui_password: Option<&str>,
     db_path: Option<std::path::PathBuf>,
     root_secret: Option<DeriveableSecret>,
-) -> WhateverResult<Infallible> {
-    let listener = get_listener(bind_ui, true).await?;
-
+) -> WhateverResult<()> {
     let session_store = MemoryStore::default();
     let session_layer = SessionManagerLayer::new(session_store)
         .with_expiry(Expiry::OnInactivity(time::Duration::minutes(2 * 24 * 60)));
@@ -108,30 +106,48 @@ pub async fn run(
         .layer(session_layer)
         .with_static_routes()
         .with_state(state);
-    let listen = listener
-        .local_addr()
-        .whatever_context("Failed to get local addr")?;
 
-    info!(
-        target: LOG_TARGET,
-        addr = format!("http://{listen}"),
-        // origin = %self.opts.cors_origin_url_str(listen),
-        "Starting web UI server..."
-    );
+    match bind_ui {
+        BindAddr::Tcp(addr) => {
+            let listener = get_tcp_listener(addr, true).await?;
+            let listen_addr = listener
+                .local_addr()
+                .whatever_context("Failed to get local addr")?;
 
-    axum::serve(
-        listener,
-        router
-            .layer(compression_layer())
-            .into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await
-    .whatever_context("Failed to run axum server")?;
+            info!(
+                target: LOG_TARGET,
+                addr = format!("http://{listen_addr}"),
+                "Starting web UI server on TCP..."
+            );
 
-    todo!()
+            axum::serve(
+                listener,
+                router
+                    .layer(compression_layer())
+                    .into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            .whatever_context("Failed to run axum server")?;
+        }
+        BindAddr::Unix(path) => {
+            let listener = get_unix_listener(&path).await?;
+
+            info!(
+                target: LOG_TARGET,
+                path = %path.display(),
+                "Starting web UI server on Unix socket..."
+            );
+
+            axum::serve(listener, router.layer(compression_layer()))
+                .await
+                .whatever_context("Failed to run axum server")?;
+        }
+    }
+
+    Ok(())
 }
 
-pub async fn get_listener(bind_ui: SocketAddr, reuseport: bool) -> WhateverResult<TcpListener> {
+pub async fn get_tcp_listener(bind_ui: SocketAddr, reuseport: bool) -> WhateverResult<TcpListener> {
     if let Some(listener) = ListenFd::from_env()
         .take_tcp_listener(0)
         .whatever_context("Failed to take listenfd tcp listener")?
@@ -168,6 +184,16 @@ pub async fn get_listener(bind_ui: SocketAddr, reuseport: bool) -> WhateverResul
     socket
         .listen(1024)
         .whatever_context("Failed to listen on socket")
+}
+
+pub async fn get_unix_listener(path: &std::path::Path) -> WhateverResult<UnixListener> {
+    // Remove existing socket file if it exists
+    if path.exists() {
+        std::fs::remove_file(path)
+            .whatever_context("Failed to remove existing Unix socket file")?;
+    }
+
+    UnixListener::bind(path).whatever_context("Failed to bind Unix socket")
 }
 
 fn compression_layer() -> CompressionLayer<SizeAbove> {

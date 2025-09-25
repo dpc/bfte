@@ -1,8 +1,8 @@
-use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use bfte_consensus_core::peer::PeerPubkey;
 use bfte_invite::Invite;
+use bfte_util_bind_addr::BindAddr;
 use clap::{Parser, Subcommand};
 
 #[derive(Parser, Debug)]
@@ -19,14 +19,14 @@ pub(crate) struct Opts {
     #[arg(long, env = "BFTE_FORCE_UI_PASSWORD", global = true)]
     pub force_ui_password: Option<String>,
 
-    /// Bind UI port
+    /// Bind UI address (TCP port or Unix socket path)
     #[arg(
         long,
         env = "BFTE_BIND_UI",
         default_value = "[::1]:6910",
         global = true
     )]
-    pub bind_ui: SocketAddr,
+    pub bind_ui: BindAddr,
 
     /// Path to a file containing peer secret key
     #[arg(long, env = "BFTE_SECRET_PATH", global = true)]

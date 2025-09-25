@@ -23,6 +23,7 @@ bfte-module-meta = { workspace = true }
 bfte-node-shared-modules = { workspace = true }
 bfte-node-ui = { workspace = true }
 bfte-util-axum = { workspace = true }
+bfte-util-bind-addr = { workspace = true }
 bfte-util-bincode = { workspace = true }
 bfte-util-db = { workspace = true }
 bfte-util-error = { workspace = true }

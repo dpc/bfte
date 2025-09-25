@@ -445,6 +445,7 @@ dependencies = [
  "bfte-node-ui",
  "bfte-node-ui-axum",
  "bfte-util-array-type",
+ "bfte-util-bind-addr",
  "bfte-util-error",
  "bincode",
  "blake3",
@@ -908,6 +909,7 @@ dependencies = [
  "bfte-node-ui",
  "bfte-util-axum",
  "bfte-util-bincode",
+ "bfte-util-bind-addr",
  "bfte-util-db",
  "bfte-util-error",
  "bincode",
@@ -952,6 +954,13 @@ name = "bfte-util-bincode"
 version = "0.1.0"
 dependencies = [
  "bincode",
+]
+
+[[package]]
+name = "bfte-util-bind-addr"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

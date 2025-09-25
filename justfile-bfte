@@ -4,34 +4,48 @@ dev IDX="1" ARGS="run":
 	#!/usr/bin/env bash
 	set -euo pipefail
 
+	set -x
+
+	idx=$1
+	shift
+
+	port=$((6910 + $idx))
+
+
 	if [ ! -f Cargo.toml ]; then
 		cd {{invocation_directory()}}
 	fi
 
 	if [ -z "${BFTE_DEV_EPHEMERAL:-}" ] && [ -z "${BFTE_EPHEMERAL:-}" ] ; then
-		export BFTE_DATA_DIR="tmp/$1/"
+		export BFTE_DATA_DIR="tmp/$idx/"
 	else
 		export BFTE_EPHEMERAL=true
 	fi
 
 	if [ -z "${BFTE_DEV_NO_SECRET:-}" ]; then
-		export BFTE_SECRET_PATH="tmp/$1/secret"
+		export BFTE_SECRET_PATH="tmp/$idx/secret"
 	fi
 
 	if [ -z "${BFTE_DEV_NO_FORCE_PASSWORD:-}" ]; then
 		export BFTE_FORCE_UI_PASSWORD="bfte"
 	fi
 
-	idx=$1
-	shift
+	if [ -n "${BFTE_DEV_UNIX_SOCKET:-}" ]; then
+		export systemfd_sock="tmp/$idx/ui.sock"
+		export BFTE_BIND_UI="tmp/$idx/ui.sock" # only the type must force unix socket
+	else
+		export systemfd_sock="http::[::1]:$port"
+	fi
 
-	port=$((6910 + $idx))
 	
 	env \
 		BFTE_DEV_MODE=1 \
 		RUST_LOG=${RUST_LOG:-bfte=info,info,iroh=error,mainline=error} \
-		systemfd --no-pid -s http::[::1]:$port -- \
-		cargo watch \
-			-d ".1" \
-			-i 'tmp/**' \
-			-s "cargo run -- $@"
+		systemfd \
+			--no-pid \
+			-s "$systemfd_sock" \
+			-- \
+			cargo watch \
+				-d ".1" \
+				-i 'tmp/**' \
+				-s "cargo run -- $@"

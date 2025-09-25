@@ -29,6 +29,7 @@ members = [
   "crates/node-ui-axum",
   "crates/util-array-type",
   "crates/util-axum",
+  "crates/util-bind-addr",
   "crates/util-bincode",
   "crates/util-core",
   "crates/util-db",
@@ -87,6 +88,7 @@ bfte-node-ui = { path = "./crates/node-ui" }
 bfte-node-ui-axum = { path = "./crates/node-ui-axum" }
 bfte-util-array-type = { path = "./crates/util-array-type" }
 bfte-util-axum = { path = "./crates/util-axum" }
+bfte-util-bind-addr = { path = "./crates/util-bind-addr" }
 bfte-util-bincode = { path = "./crates/util-bincode" }
 bfte-util-core = { path = "./crates/util-core" }
 bfte-util-db = { path = "./crates/util-db" }

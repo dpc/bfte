@@ -23,6 +23,7 @@ bfte-node-app = { workspace = true }
 bfte-node-ui = { workspace = true }
 bfte-node-ui-axum = { workspace = true }
 bfte-util-array-type = { workspace = true }
+bfte-util-bind-addr = { workspace = true }
 bfte-util-error = { workspace = true }
 bincode = { workspace = true }
 blake3 = { workspace = true }
