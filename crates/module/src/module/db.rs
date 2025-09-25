@@ -134,7 +134,7 @@ impl<'s> ModuleWriteTransactionCtx<'s> {
     pub fn open_table<K, V>(
         &self,
         table_def: &TableDefinition<'_, K, V>,
-    ) -> Result<Table<K, V>, TableError>
+    ) -> Result<Table<'_, K, V>, TableError>
     where
         K: bincode::Encode + bincode::Decode<()>,
         V: bincode::Encode + bincode::Decode<()>,

@@ -16,7 +16,7 @@ use crate::{ROUTE_SECRET_UNLOCK, ROUTE_UI};
 
 pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
     // If secret unlock is not needed, redirect to root
-    if !state.needs_secret_unlock() {
+    if !state.needs_secret_unlock().context(OtherSnafu)? {
         return Ok(Redirect::to(ROUTE_UI).into_response());
     }
 

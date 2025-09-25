@@ -171,7 +171,7 @@ impl ConnectionPool {
     ) -> WhateverResult<Infallible> {
         loop {
             // Some minimal timeout, to prevent this loop from accidentally going crazy
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            tokio::time::sleep(Duration::from_secs(60)).await;
 
             let Some((peer_pubkey_to_refresh, peer_pubkey_to_query)) =
                 Self::pick_pull_need_gossip_pair(&db).await
@@ -215,7 +215,7 @@ impl ConnectionPool {
         db: Arc<Database>,
         pool_weak: Weak<ConnectionPool>,
     ) -> WhateverResult<Infallible> {
-        let mut interval = tokio::time::interval(Duration::from_secs(10));
+        let mut interval = tokio::time::interval(Duration::from_secs(60));
 
         loop {
             interval.tick().await;

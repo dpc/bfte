@@ -4,14 +4,7 @@ use bfte::Bfte;
 use bfte_module_accounting::AccountingModuleInit;
 use bfte_module_bitcoin_onchain::{BitcoinChainId, BitcoinOnchainModuleInit};
 use bfte_module_meta::MetaModuleInit;
-use bfte_util_error::{BoxedError, WhateverResult};
-use snafu::Snafu;
-
-#[derive(Debug, Snafu)]
-#[snafu(transparent)]
-struct CliError {
-    source: BoxedError,
-}
+use bfte_util_error::WhateverResult;
 
 #[tokio::main]
 #[snafu::report]

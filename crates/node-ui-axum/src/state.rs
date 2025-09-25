@@ -96,7 +96,7 @@ impl UiState {
     ///
     /// Returns false if we have a pending secret or if node is already
     /// initialized
-    pub(crate) fn needs_secret_unlock(&self) -> bool {
+    pub(crate) fn needs_secret_unlock(&self) -> WhateverResult<bool> {
         // If we have a pending root secret, no unlock needed
         if self
             .pending_root_secret
@@ -104,17 +104,17 @@ impl UiState {
             .expect("Mutex poisoned")
             .is_some()
         {
-            return false;
+            return Ok(false);
         }
 
         // If node is already initialized, no unlock needed
         if let Some(node) = self.node.get()
-            && node.node_api.has_root_secret()
+            && node.node_api.has_root_secret()?
         {
-            return false;
+            return Ok(false);
         }
 
         // Otherwise, we need secret unlock
-        true
+        Ok(true)
     }
 }

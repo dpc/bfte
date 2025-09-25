@@ -37,6 +37,7 @@ macro_rules! framed_payload_define {
         $pv struct $payload(std::sync::Arc<[u8]>);
 
         impl $payload {
+            #[allow(mismatched_lifetime_syntaxes)]
             pub fn as_inner_slice(&self) -> $slice {
                 $slice(&self.0)
             }
