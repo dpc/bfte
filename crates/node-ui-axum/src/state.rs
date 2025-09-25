@@ -11,6 +11,7 @@ use bfte_derive_secret::DeriveableSecret;
 use bfte_module::module::DynModuleInit;
 use bfte_node_shared_modules::WeakSharedModules;
 use bfte_node_ui::{BaseUiApi, NodeUiApi};
+use bfte_util_error::WhateverResult;
 
 use crate::pass::PassHash;
 use crate::tables;
@@ -41,9 +42,11 @@ impl UiState {
         db: Arc<Database>,
         modules_inits: BTreeMap<ModuleKind, DynModuleInit>,
         base_api: BaseUiApi,
+        node_api: Option<NodeUiApi>,
         db_path: Option<std::path::PathBuf>,
         force_ui_password: Option<&str>,
-    ) -> Self {
+        root_secret: Option<DeriveableSecret>,
+    ) -> WhateverResult<Self> {
         // Initialize static tables
         Self::init_static(&db).await;
 
@@ -51,16 +54,29 @@ impl UiState {
         let (ui_pass_hash, ui_pass_is_temporary) =
             Self::get_or_generate_ui_pass_hash(&db, force_ui_password).await;
 
-        Self {
+        let state = Self {
             base_api,
             node: Arc::new(tokio::sync::OnceCell::new()),
-            pending_root_secret: Arc::new(std::sync::Mutex::new(None)),
+            pending_root_secret: Arc::new(std::sync::Mutex::new(root_secret)),
             ui_pass_hash: Arc::new(std::sync::RwLock::new(ui_pass_hash)),
             ui_pass_is_temporary: Arc::new(AtomicBool::new(ui_pass_is_temporary)),
             db,
             db_path,
             modules_inits,
+        };
+
+        if let Some(node_api) = node_api {
+            state
+                .node
+                .set(UiStateNode {
+                    modules: node_api.get_modules()?,
+                    node_api,
+                })
+                .map_err(|_| () /* Does not impl fmt::Debug */)
+                .expect("Must be unset at this point");
         }
+
+        Ok(state)
     }
 
     pub(crate) async fn init_static(db: &Database) {

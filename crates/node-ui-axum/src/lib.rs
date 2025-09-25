@@ -22,6 +22,7 @@ use assets::WithStaticRoutesExt as _;
 use axum::Extension;
 use bfte_consensus_core::module::ModuleKind;
 use bfte_db::Database;
+use bfte_derive_secret::DeriveableSecret;
 use bfte_module::module::DynModuleInit;
 use bfte_node_ui::BaseUiApi;
 use bfte_util_error::WhateverResult;
@@ -63,6 +64,7 @@ pub async fn run(
     bind_ui: SocketAddr,
     force_ui_password: Option<&str>,
     db_path: Option<std::path::PathBuf>,
+    root_secret: Option<DeriveableSecret>,
 ) -> WhateverResult<Infallible> {
     let listener = get_listener(bind_ui, true).await?;
 
@@ -70,19 +72,29 @@ pub async fn run(
     let session_layer = SessionManagerLayer::new(session_store)
         .with_expiry(Expiry::OnInactivity(time::Duration::minutes(2 * 24 * 60)));
 
-    let state =
-        Arc::new(UiState::new(db, modules_inits, base_api, db_path, force_ui_password).await);
+    let (node_api, root_secret) = if let Some(node_api) = base_api.open(root_secret).await? {
+        (
+            Some(node_api),
+            // secret used up, don't hold on to it
+            None,
+        )
+    } else {
+        (None, root_secret)
+    };
 
-    if let Some(node_api) = state.base_api.open().await? {
-        state
-            .node
-            .set(UiStateNode {
-                modules: node_api.get_modules()?,
-                node_api,
-            })
-            .map_err(|_| panic!("Must be unset at this point"))
-            .expect("");
-    }
+    let state = Arc::new(
+        UiState::new(
+            db,
+            modules_inits,
+            base_api,
+            node_api,
+            db_path,
+            force_ui_password,
+            root_secret,
+        )
+        .await?,
+    );
+
     let router = make_router()
         .layer(
             ServiceBuilder::new()

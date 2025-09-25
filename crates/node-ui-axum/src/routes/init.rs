@@ -37,7 +37,7 @@ pub async fn post(state: State<ArcUiState>, Form(form): Form<Input>) -> RequestR
         .pending_root_secret
         .lock()
         .expect("Mutex poisoned")
-        .take(); // Take the secret, removing it from pending
+        .expect("Can't be here, if secret was not initialized");
 
     state
         .node
@@ -63,6 +63,15 @@ pub async fn post(state: State<ArcUiState>, Form(form): Form<Input>) -> RequestR
             Ok::<UiStateNode, RequestError>(UiStateNode { node_api, modules })
         })
         .await?;
+
+    // Don't carry around this secret anymore
+    state
+        .pending_root_secret
+        .lock()
+        .expect("Mutex poisoned")
+        .take()
+        .expect("Can't fail");
+
     Ok(Redirect::to(ROUTE_UI).into_response())
 }
 

@@ -23,6 +23,7 @@ use bfte_util_error::WhateverResult;
 use clap::Parser as _;
 use opts::{Commands, Opts};
 use snafu::{OptionExt as _, ResultExt};
+use tracing::info;
 
 #[allow(dead_code)]
 const LOG_TARGET: &str = "bfte::bin";
@@ -33,28 +34,29 @@ pub struct Bfte {
 
 pub struct BfteBaseUiApi {
     db: Arc<Database>,
-    external_root_secret: Option<DeriveableSecret>,
     consensus_ctrl_module_init_consensus_version: ConsensusVersion,
     modules_inits: BTreeMap<ModuleKind, DynModuleInit>,
 }
 
 #[async_trait]
 impl IBaseUiApi for BfteBaseUiApi {
-    async fn open(&self) -> WhateverResult<Option<bfte_node_ui::NodeUiApi>> {
+    async fn open(
+        &self,
+        root_secret: Option<DeriveableSecret>,
+    ) -> WhateverResult<Option<bfte_node_ui::NodeUiApi>> {
         let consensus = match Consensus::open(self.db.clone()).await {
             Ok(c) => c,
             Err(OpenError::NotInitialized) => return Ok(None),
         };
 
-        Ok(Some(self.run(consensus, self.external_root_secret).await?))
+        Ok(Some(self.run(consensus, root_secret).await?))
     }
 
     async fn join(
         &self,
         invite: Invite,
-        root_secret: Option<DeriveableSecret>,
+        root_secret: DeriveableSecret,
     ) -> WhateverResult<bfte_node_ui::NodeUiApi> {
-        let root_secret = self.external_root_secret.or(root_secret);
         let iroh_endpoint = ConnectionPool::make_iroh_endpoint(None)
             .await
             .whatever_context("Failed to create iroh endpoint")?;
@@ -63,18 +65,14 @@ impl IBaseUiApi for BfteBaseUiApi {
                 .await
                 .whatever_context("Failed to join consensus")?;
 
-        self.run(consensus, root_secret).await
+        self.run(consensus, Some(root_secret)).await
     }
 
     async fn init(
         &self,
-        root_secret: Option<DeriveableSecret>,
+        root_secret: DeriveableSecret,
         extra_peers: Vec<PeerPubkey>,
     ) -> WhateverResult<NodeUiApi> {
-        let root_secret = self
-            .external_root_secret
-            .or(root_secret)
-            .whatever_context("Secret must be provided to create a new federation")?;
         let consensus = bfte_node::Node::consensus_init_static(
             self.db.clone(),
             root_secret,
@@ -89,10 +87,6 @@ impl IBaseUiApi for BfteBaseUiApi {
 
     fn is_database_ephemeral(&self) -> bool {
         self.db.is_ephemeral()
-    }
-
-    fn has_root_secret(&self) -> bool {
-        self.external_root_secret.is_some()
     }
 }
 
@@ -159,6 +153,7 @@ impl Bfte {
         let opts = Opts::parse();
 
         let root_secret = if let Some(path) = opts.secret_path.as_ref() {
+            info!(target: LOG_TARGET, path = %path.display(), "Secret provided from file");
             Some(Self::read_secret_from_file(path).await?)
         } else {
             None
@@ -260,7 +255,6 @@ impl Bfte {
         let base_ui_api = Arc::new(BfteBaseUiApi {
             modules_inits: modules_inits.clone(),
             db: db.clone(),
-            external_root_secret: root_secret,
             consensus_ctrl_module_init_consensus_version,
         });
 
@@ -271,6 +265,7 @@ impl Bfte {
             opts.bind_ui,
             opts.force_ui_password.as_deref(),
             db_path,
+            root_secret,
         )
         .await?;
 

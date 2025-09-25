@@ -48,24 +48,26 @@ pub trait IBaseUiApi {
     /// ### Returns:
     ///
     /// None if not initialized.
-    async fn open(&self) -> WhateverResult<Option<NodeUiApi>>;
+    async fn open(
+        &self,
+        root_secret: Option<DeriveableSecret>,
+    ) -> WhateverResult<Option<NodeUiApi>>;
 
     /// Join consensus using invite code
     async fn join(
         &self,
         invite: Invite,
-        root_secret: Option<DeriveableSecret>,
+        root_secret: DeriveableSecret,
     ) -> WhateverResult<NodeUiApi>;
 
     /// Initialize new consensus
     async fn init(
         &self,
-        root_secret: Option<DeriveableSecret>,
+        root_secret: DeriveableSecret,
         extra_peers: Vec<PeerPubkey>,
     ) -> WhateverResult<NodeUiApi>;
 
     fn is_database_ephemeral(&self) -> bool;
-    fn has_root_secret(&self) -> bool;
 }
 
 /// Full node UI API for node operations and consensus

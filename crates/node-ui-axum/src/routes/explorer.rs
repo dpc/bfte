@@ -95,7 +95,7 @@ fn render_explorer_page(history: &[ConsensusHistoryEntry]) -> maud::PreEscaped<S
                                             ""
                                         }
                                     }
-                                    td {
+                                    td class="text-right" {
                                         @if let Some(ref timestamps) = entry.timestamps {
                                             @if let Some(micros) = timestamps.notarization_time_micros() {
                                                 (format!("{}μs", micros))
@@ -106,7 +106,7 @@ fn render_explorer_page(history: &[ConsensusHistoryEntry]) -> maud::PreEscaped<S
                                             ""
                                         }
                                     }
-                                    td {
+                                    td class="text-right" {
                                         @if let Some(ref timestamps) = entry.timestamps {
                                             @if let Some(micros) = timestamps.finalization_time_micros() {
                                                 (format!("{}μs", micros))
@@ -117,7 +117,7 @@ fn render_explorer_page(history: &[ConsensusHistoryEntry]) -> maud::PreEscaped<S
                                             ""
                                         }
                                     }
-                                    td {
+                                    td class="text-right" {
                                         @if let Some(ref header) = entry.block_header {
                                             @if !header.is_dummy() {
                                                 (format!("{}B", header.payload_len.to_number()))
@@ -128,7 +128,7 @@ fn render_explorer_page(history: &[ConsensusHistoryEntry]) -> maud::PreEscaped<S
                                             ""
                                         }
                                     }
-                                    td {
+                                    td class="text-right" {
                                         @if !entry.signatory_peers.is_empty() {
                                             @let signatories_str = entry.signatory_peers.iter()
                                                 .map(|peer| format!("{}", peer.to_short()))

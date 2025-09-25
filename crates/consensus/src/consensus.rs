@@ -36,9 +36,7 @@ impl BlockTimestamps {
     /// Calculate microseconds between proposal and notarization
     pub fn notarization_time_micros(&self) -> Option<u64> {
         match (self.proposed, self.notarized) {
-            (Some(proposed), Some(notarized)) => {
-                Some(notarized.to_number() - proposed.to_number())
-            }
+            (Some(proposed), Some(notarized)) => Some(notarized.to_number() - proposed.to_number()),
             _ => None,
         }
     }
@@ -46,9 +44,7 @@ impl BlockTimestamps {
     /// Calculate microseconds between proposal and finalization
     pub fn finalization_time_micros(&self) -> Option<u64> {
         match (self.proposed, self.finalized) {
-            (Some(proposed), Some(finalized)) => {
-                Some(finalized.to_number() - proposed.to_number())
-            }
+            (Some(proposed), Some(finalized)) => Some(finalized.to_number() - proposed.to_number()),
             _ => None,
         }
     }

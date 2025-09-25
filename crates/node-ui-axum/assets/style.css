@@ -126,6 +126,11 @@ input[type="submit"] {
   color: red;
 }
 
+/* Table styling */
+.text-right {
+  text-align: right;
+}
+
 /* Break the navbar on left side on large displays */
 @media (min-width: 992px) {
   body {
