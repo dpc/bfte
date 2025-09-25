@@ -1,14 +1,15 @@
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use bfte_util_error::{WhateverResult, fmt::FmtCompact as _};
+use bfte_module_bitcoin_bitcoind::IBitcoinBackend;
+use bfte_util_error::WhateverResult;
+use bfte_util_error::fmt::FmtCompact as _;
 use bitcoin::hashes::Hash as _;
 use n0_future::task::AbortOnDropHandle;
 use snafu::ResultExt as _;
 use tracing::{debug, trace, warn};
 
 use crate::{BitcoinOnchainModule, BlockHeightHash, LOG_TARGET, tables};
-use bfte_module_bitcoin_bitcoind::IBitcoinBackend;
 
 impl BitcoinOnchainModule {
     /// Start the background task to monitor Bitcoin blockchain

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use bfte_consensus::consensus::BlockTimestamps;
 use bfte_consensus_core::block::{BlockHeader, BlockRound};
 use bfte_consensus_core::peer::PeerPubkey;
 use bfte_derive_secret::DeriveableSecret;
@@ -36,6 +37,7 @@ pub struct ConsensusHistoryEntry {
     pub is_dummy: bool,
     pub block_header: Option<BlockHeader>,
     pub signatory_peers: Vec<PeerPubkey>,
+    pub timestamps: Option<BlockTimestamps>,
 }
 
 /// Base UI API for authentication and basic UI functionality

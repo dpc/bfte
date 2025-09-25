@@ -1,4 +1,5 @@
-use std::sync::{Arc, OnceLock};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use bfte_consensus_core::block::{BlockHash, BlockRound};
 use bfte_consensus_core::consensus_params::ConsensusParams;
@@ -82,6 +83,7 @@ impl Consensus {
             new_votes_rx,
             new_proposal_tx,
             new_proposal_rx,
+            round_timestamps: Mutex::new(BTreeMap::new()),
         };
 
         s.db.write_with_expect_falliable(|ctx| s.check_round_end(ctx, cur_round))

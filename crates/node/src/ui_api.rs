@@ -95,6 +95,7 @@ impl bfte_node_ui::INodeUiApi for NodeUiApi {
                     is_dummy: block_header.is_none(),
                     block_header,
                     signatory_peers,
+                    timestamps: consensus.get_round_timestamps(round),
                 },
             )
             .collect();

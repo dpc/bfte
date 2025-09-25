@@ -132,6 +132,9 @@ impl Consensus {
 
             let tx = self.finality_consensus_tx.clone();
 
+            // Record finalized timestamp
+            self.record_ts_finality_cons(finality_cons);
+
             ctx.on_commit(move || {
                 debug!(target: LOG_TARGET, round = %finality_cons, "New finality consensus");
                 tx.send_replace(finality_cons);

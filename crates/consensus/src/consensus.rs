@@ -5,18 +5,54 @@ mod handle_finality_vote;
 mod handle_notarized_block;
 mod handle_vote;
 mod init;
+mod timestamps;
 mod version;
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use bfte_consensus_core::block::BlockRound;
 use bfte_consensus_core::peer::PeerPubkey;
+use bfte_consensus_core::timestamp::Timestamp;
 use bfte_db::Database;
 use tokio::sync::watch;
 
 pub use self::init::*;
 
 const LOG_TARGET: &str = "bfte::consensus";
+
+/// Timestamps for different phases of a block round
+#[derive(Debug, Clone, Default)]
+pub struct BlockTimestamps {
+    /// When the block was first proposed (by us or received)
+    pub proposed: Option<Timestamp>,
+    /// When the block was notarized
+    pub notarized: Option<Timestamp>,
+    /// When the block round reached finalization
+    pub finalized: Option<Timestamp>,
+}
+
+impl BlockTimestamps {
+    /// Calculate microseconds between proposal and notarization
+    pub fn notarization_time_micros(&self) -> Option<u64> {
+        match (self.proposed, self.notarized) {
+            (Some(proposed), Some(notarized)) => {
+                Some(notarized.to_number() - proposed.to_number())
+            }
+            _ => None,
+        }
+    }
+
+    /// Calculate microseconds between proposal and finalization
+    pub fn finalization_time_micros(&self) -> Option<u64> {
+        match (self.proposed, self.finalized) {
+            (Some(proposed), Some(finalized)) => {
+                Some(finalized.to_number() - proposed.to_number())
+            }
+            _ => None,
+        }
+    }
+}
 
 /// Handle of the core consensus processing
 pub struct Consensus {
@@ -52,4 +88,8 @@ pub struct Consensus {
     /// Notifications every new proposal
     new_proposal_tx: watch::Sender<()>,
     new_proposal_rx: watch::Receiver<()>,
+
+    /// Timestamp tracking for the last 1000 rounds
+    /// Protected by mutex for thread-safe access
+    round_timestamps: Mutex<BTreeMap<BlockRound, BlockTimestamps>>,
 }

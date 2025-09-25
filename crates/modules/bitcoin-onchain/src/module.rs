@@ -29,7 +29,6 @@ use tracing::{debug, info};
 use crate::citem::BitcoinOnchainCitem;
 use crate::{BitcoinBlockHash, BitcoinHeight, LOG_TARGET, tables};
 
-
 // UI group names
 const GROUP_CHAIN: &str = "Chain Configuration";
 const GROUP_BACKEND: &str = "Backend Configuration";
@@ -218,7 +217,6 @@ impl BitcoinOnchainModule {
         let config = Self::load_config_static(&self.db).await;
         *self.user_config.write().unwrap() = config;
     }
-
 
     /// Get the latest block state from the shared monitoring task
     pub fn get_latest_block_state(&self) -> Option<BlockHeightHash> {

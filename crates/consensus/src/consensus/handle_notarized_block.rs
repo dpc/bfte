@@ -203,6 +203,10 @@ impl Consensus {
         let outcome = ctx.insert_notarized_block(block.round, block.inner, Some(&payload))?;
         debug_assert_eq!(outcome, InsertOutcome::Inserted);
         let block_round = block.round;
+
+        // Record notarization timestamp
+        self.record_ts_round_notarized(block_round);
+
         for (peer_idx, sig) in block.sigs {
             ctx.insert_block_vote(
                 block_round,

@@ -131,6 +131,9 @@ impl Consensus {
                         }
                     }
                     InsertOutcome::Inserted => {
+                        // Record proposal timestamp
+                        self.record_ts_proposal(cur_round);
+
                         // proposal inserted, now count it as a first
                         // vote too
                         ctx.on_commit({

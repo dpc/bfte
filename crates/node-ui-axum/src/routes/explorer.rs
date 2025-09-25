@@ -1,5 +1,6 @@
 use axum::extract::State;
 use axum::response::IntoResponse;
+use bfte_consensus_core::block::BlockHeader;
 use bfte_node_ui::ConsensusHistoryEntry;
 use maud::html;
 use snafu::ResultExt as _;
@@ -8,6 +9,16 @@ use crate::ArcUiState;
 use crate::error::{OtherSnafu, RequestResult};
 use crate::misc::Maud;
 use crate::page::NavbarSelector;
+
+fn format_timestamp_tooltip(header: &BlockHeader) -> String {
+    if let Some(datetime) = header.timestamp.to_datetime() {
+        datetime
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_else(|_| "Invalid".to_string())
+    } else {
+        "Invalid timestamp".to_string()
+    }
+}
 
 pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
     let history = state
@@ -44,7 +55,9 @@ fn render_explorer_page(history: &[ConsensusHistoryEntry]) -> maud::PreEscaped<S
                         thead {
                             tr {
                                 th { "Round" }
-                                th { "Timestamp" }
+                                th { "Time" }
+                                th { "Notarization" }
+                                th { "Finalization" }
                                 th { "Payload Size" }
                                 th { "Signatures" }
                             }
@@ -67,9 +80,38 @@ fn render_explorer_page(history: &[ConsensusHistoryEntry]) -> maud::PreEscaped<S
                                     td {
                                         @if let Some(ref header) = entry.block_header {
                                             @if let Some(datetime) = header.timestamp.to_datetime() {
-                                                (datetime.format(&time::format_description::well_known::Rfc3339).unwrap_or_else(|_| "Invalid".to_string()))
+                                                @let time_only = format!("{}:{:02}:{:02}", datetime.hour(), datetime.minute(), datetime.second());
+                                                @let tooltip_content = format_timestamp_tooltip(header);
+                                                em
+                                                    data-tooltip=(tooltip_content)
+                                                    data-placement="bottom"
+                                                    {
+                                                    (time_only)
+                                                }
                                             } @else {
-                                                "Invalid timestamp"
+                                                "Invalid"
+                                            }
+                                        } @else {
+                                            ""
+                                        }
+                                    }
+                                    td {
+                                        @if let Some(ref timestamps) = entry.timestamps {
+                                            @if let Some(micros) = timestamps.notarization_time_micros() {
+                                                (format!("{}μs", micros))
+                                            } @else {
+                                                ""
+                                            }
+                                        } @else {
+                                            ""
+                                        }
+                                    }
+                                    td {
+                                        @if let Some(ref timestamps) = entry.timestamps {
+                                            @if let Some(micros) = timestamps.finalization_time_micros() {
+                                                (format!("{}μs", micros))
+                                            } @else {
+                                                ""
                                             }
                                         } @else {
                                             ""
@@ -78,7 +120,7 @@ fn render_explorer_page(history: &[ConsensusHistoryEntry]) -> maud::PreEscaped<S
                                     td {
                                         @if let Some(ref header) = entry.block_header {
                                             @if !header.is_dummy() {
-                                                (format!("{} bytes", header.payload_len.to_number()))
+                                                (format!("{}B", header.payload_len.to_number()))
                                             } @else {
                                                 ""
                                             }

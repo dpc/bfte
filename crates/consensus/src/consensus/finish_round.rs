@@ -67,6 +67,7 @@ impl Consensus {
                     );
                     new_last_notarized_round = Some(cur_round);
                     ctx.insert_notarized_block(cur_round, proposal, None)?;
+                    self.record_ts_round_notarized(cur_round);
                     cur_round = cur_round.next_expect();
                     continue;
                 }
