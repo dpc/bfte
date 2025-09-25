@@ -32,8 +32,10 @@ const LOG_TARGET: &str = "bfte::node::conn-pool";
 
 #[derive(Debug, Snafu)]
 pub enum ConnectError {
+    #[snafu(display("Failed to connect to {peer_pubkey}"))]
     IrohConnect {
         source: iroh::endpoint::ConnectError,
+        peer_pubkey: PeerPubkey,
     },
     #[snafu(transparent)]
     NodeRef {
@@ -42,11 +44,12 @@ pub enum ConnectError {
     AddressResolve {
         source: Whatever,
     },
-    #[snafu(display("Hello handshake failed"))]
+    #[snafu(display("Hello handshake failed with {peer_pubkey}"))]
     Handshake {
         source: Whatever,
+        peer_pubkey: PeerPubkey,
     },
-    #[snafu(display("Unknown peer: {peer_pubkey}"))]
+    #[snafu(display("Unknown peer {peer_pubkey}"))]
     UnknownPeer {
         peer_pubkey: PeerPubkey,
     },
@@ -283,7 +286,7 @@ impl ConnectionPool {
         let mut conn = pool
             .connect(dst_peer)
             .await
-            .whatever_context("Failed to connect")?;
+            .whatever_context("Failed to send node address gossip")?;
 
         conn.make_rpc_raw(RPC_ID_PUSH_PEER_ADDR_UPDATE, |mut w, _| async move {
             w.write_message_bincode(&update).await?;
@@ -337,7 +340,7 @@ impl ConnectionPool {
         let mut conn = pool
             .connect(peer_pubkey_to_ask)
             .await
-            .whatever_context("Failed to connect")?;
+            .whatever_context("Failed to query peer address")?;
 
         match conn.rpc_get_peer_address(peer_pubkey_to_check).await? {
             Some(update) => {
@@ -426,7 +429,7 @@ impl ConnectionPool {
             .endpoint
             .connect(node_id, ALPN_BFTE_V0)
             .await
-            .context(IrohConnectSnafu)
+            .context(IrohConnectSnafu { peer_pubkey })
         {
             Ok(conn) => conn,
             Err(err) => {
@@ -437,7 +440,7 @@ impl ConnectionPool {
 
         conn.rpc_hello(self.federation_id)
             .await
-            .context(HandshakeSnafu)?;
+            .context(HandshakeSnafu { peer_pubkey })?;
 
         trace!(target: LOG_TARGET, %peer_pubkey, "Adding new connection to the pool");
         self.iroh_connections

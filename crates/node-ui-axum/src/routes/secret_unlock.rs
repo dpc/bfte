@@ -8,13 +8,18 @@ use maud::{PreEscaped, html};
 use serde::Deserialize;
 use snafu::ResultExt as _;
 
-use crate::ROUTE_SECRET_UNLOCK;
 use crate::error::{OtherSnafu, RequestResult};
 use crate::fragments::labeled_input;
 use crate::misc::Maud;
 use crate::state::ArcUiState;
+use crate::{ROUTE_SECRET_UNLOCK, ROUTE_UI};
 
 pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
+    // If secret unlock is not needed, redirect to root
+    if !state.needs_secret_unlock() {
+        return Ok(Redirect::to(ROUTE_UI).into_response());
+    }
+
     let generated_mnemonic = DeriveableSecret::generate().reveal_display().to_string();
 
     let content = html! {

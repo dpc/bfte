@@ -12,7 +12,6 @@ use tokio::sync::watch;
 
 use crate::Node;
 use crate::handle::{NodeHandle, NodeRef};
-use crate::rpc::ClientRpcExt as _;
 
 struct NodeUiApi {
     handle: NodeHandle,
@@ -106,25 +105,13 @@ impl bfte_node_ui::INodeUiApi for NodeUiApi {
     async fn verify_peer_ok_to_add(&self, peer_pubkey: &PeerPubkey) -> WhateverResult<()> {
         let node_ref = self.node_ref()?;
 
-        // Get our federation ID to send to the peer
-        let consensus = node_ref.consensus();
-        let (our_federation_id, _) = consensus.get_init_params_hash_and_len().await;
-
         // Try to connect to the peer and make a hello RPC call
-        let mut conn = node_ref
+        let _conn = node_ref
             .connection_pool()
             .connect(*peer_pubkey)
             .await
-            .whatever_context("Failed to connect to peer")?;
+            .whatever_context("Failed to verify peer")?;
 
-        // Send a hello RPC with our federation ID
-        let response = conn.rpc_hello(our_federation_id).await?;
-
-        // Check if the peer's consensus params match ours
-        match response.status {
-            crate::rpc::HelloResponse::STATUS_MATCH => Ok(()),
-            status => Err(format!("Unknown status code from peer: {}", status))
-                .whatever_context("Invalid hello response"),
-        }
+        Ok(())
     }
 }

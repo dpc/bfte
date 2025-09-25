@@ -91,4 +91,21 @@ impl UiState {
         tx.open_table(&tables::ui_pass_hash::TABLE)?;
         Ok(())
     }
+
+    /// Check if secret unlock is needed
+    /// Returns false if we have a pending secret or if node is already initialized
+    pub(crate) fn needs_secret_unlock(&self) -> bool {
+        // If we have a pending root secret, no unlock needed
+        if self.pending_root_secret.lock().expect("Mutex poisoned").is_some() {
+            return false;
+        }
+
+        // If node is already initialized, no unlock needed
+        if self.node.get().is_some() {
+            return false;
+        }
+
+        // Otherwise, we need secret unlock
+        true
+    }
 }

@@ -72,7 +72,7 @@ impl Node {
             .connection_pool()
             .connect(peer_pubkey)
             .await
-            .whatever_context("Failed to connect to peer")?;
+            .whatever_context("Failed to query finality vote")?;
 
         let resp = conn.rpc_wait_finality_vote(peer_pubkey, prev_vote).await?;
 
