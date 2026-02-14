@@ -2,15 +2,10 @@
   description = "BFT Engine";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
     flake-utils.url = "github:numtide/flake-utils";
-    flakebox.url = "github:rustshop/flakebox?rev=2f15f65d60c198fe49d849d68c2a2c95dc771ae5";
+    flakebox.url = "github:rustshop/flakebox";
     flakebox.inputs.nixpkgs.follows = "nixpkgs";
-    flakebox.inputs.fenix.follows = "fenix";
-    fenix = {
-      url = "github:nix-community/fenix";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
   };
 
   outputs =
@@ -19,14 +14,13 @@
       nixpkgs,
       flake-utils,
       flakebox,
-      fenix,
     }:
     flake-utils.lib.eachDefaultSystem (
       system:
       let
         projectName = "bfte";
 
-        flakeboxLib = flakebox.lib.${system} {
+        flakeboxLib = flakebox.lib.mkLib pkgs {
           config = {
             github.ci.buildOutputs = [ ".#ci.${projectName}" ];
             just.importPaths = [ "justfile-bfte" ];
@@ -61,8 +55,24 @@
               }
             );
           in
-          {
-            ${projectName} = craneLib.buildPackage { };
+          rec {
+            workspaceDeps = craneLib.buildWorkspaceDepsOnly { };
+
+            workspace = craneLib.buildWorkspace {
+              cargoArtifacts = workspaceDeps;
+            };
+
+            tests = craneLib.cargoNextest {
+              cargoArtifacts = workspace;
+            };
+
+            clippy = craneLib.cargoClippy {
+              cargoArtifacts = workspaceDeps;
+            };
+
+            ${projectName} = craneLib.buildPackage {
+              cargoArtifacts = workspaceDeps;
+            };
           }
         );
       in
@@ -73,12 +83,8 @@
 
         devShells = flakeboxLib.mkShells {
           packages = [
-            (pkgs.callPackage ./nix/pkgs/wild.nix { })
+            pkgs.treefmt
           ];
-
-          shellHook = ''
-            export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=--ld-path=wild"
-          '';
         };
       }
     );
