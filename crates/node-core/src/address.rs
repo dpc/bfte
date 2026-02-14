@@ -16,17 +16,18 @@ array_type_impl_base32_str!(IrohAddress);
 array_type_impl_serde!(IrohAddress);
 array_type_impl_debug_as_display!(IrohAddress);
 
-impl From<iroh_base::NodeId> for IrohAddress {
-    fn from(value: iroh_base::NodeId) -> Self {
+impl From<iroh_base::EndpointId> for IrohAddress {
+    fn from(value: iroh_base::EndpointId) -> Self {
         Self(*value.as_bytes())
     }
 }
 
-impl TryFrom<IrohAddress> for iroh_base::NodeId {
+impl TryFrom<IrohAddress> for iroh_base::EndpointId {
     type Error = Whatever;
 
     fn try_from(value: IrohAddress) -> Result<Self, Self::Error> {
-        iroh_base::NodeId::from_bytes(&value.to_bytes()).whatever_context("Invalid iroh nodeId")
+        iroh_base::EndpointId::try_from(&value.to_bytes()[..])
+            .whatever_context("Invalid iroh EndpointId")
     }
 }
 

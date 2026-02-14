@@ -14,7 +14,7 @@ impl Node {
             None
         };
         let (federation_id, len) = consensus.get_init_params_hash_and_len().await;
-        let iroh_addr: IrohAddress = self.iroh_endpoint().await.node_id().into();
+        let iroh_addr: IrohAddress = self.iroh_endpoint().await.id().into();
 
         Ok(Invite {
             init_params: (federation_id, len),

@@ -64,7 +64,7 @@ pub struct ConnectionPool {
     db: Arc<Database>,
     endpoint: iroh::Endpoint,
     federation_id: FederationId,
-    iroh_connections: Arc<tokio::sync::Mutex<HashMap<iroh::NodeId, Connection>>>,
+    iroh_connections: Arc<tokio::sync::Mutex<HashMap<iroh::PublicKey, Connection>>>,
     peer_addr_needed: Arc<Notify>,
 
     #[allow(dead_code)] // exists for drop
@@ -77,19 +77,22 @@ impl ConnectionPool {
     pub async fn make_iroh_endpoint(
         iroh_secret: Option<iroh::SecretKey>,
     ) -> anyhow::Result<iroh::Endpoint> {
-        let builder = iroh::Endpoint::builder().discovery_n0();
+        use iroh::address_lookup::dns::DnsAddressLookup;
+        use iroh::address_lookup::pkarr::PkarrPublisher;
 
-        let endpoint = if let Some(iroh_secret) = iroh_secret {
-            builder.secret_key(iroh_secret)
-        } else {
-            builder
-        };
+        let mut builder = iroh::Endpoint::builder()
+            .address_lookup(PkarrPublisher::n0_dns())
+            .address_lookup(DnsAddressLookup::n0_dns());
 
-        let iroh_endpoint = endpoint.bind().await?;
+        if let Some(iroh_secret) = iroh_secret {
+            builder = builder.secret_key(iroh_secret);
+        }
+
+        let iroh_endpoint = builder.bind().await?;
         let iroh_addrs = iroh_endpoint.bound_sockets();
         info!(
             target: LOG_TARGET,
-            endpoint = %iroh_endpoint.node_id(),
+            endpoint = %iroh_endpoint.id(),
             bound_ipv4 = ?iroh_addrs,
             "Iroh endpoint initialized"
         );
@@ -412,7 +415,7 @@ impl ConnectionPool {
     // }
     pub(crate) async fn connect(&self, peer_pubkey: PeerPubkey) -> ConnectResult<Connection> {
         trace!(target: LOG_TARGET, %peer_pubkey, "Getting connection");
-        let node_id: iroh::NodeId = self
+        let node_id: iroh::PublicKey = self
             .get_peer_iroh_addr(peer_pubkey)
             .await
             .context(AddressResolveSnafu)?
@@ -501,20 +504,23 @@ impl ConnectionPool {
     pub async fn get_peer_iroh_addr(
         &self,
         peer_pubkey: PeerPubkey,
-    ) -> WhateverResult<Option<iroh::NodeId>> {
+    ) -> WhateverResult<Option<iroh::PublicKey>> {
         Self::get_peer_iroh_addr_static(&self.db, peer_pubkey).await
     }
 
     pub async fn get_peer_iroh_addr_static(
         db: &Database,
         peer_pubkey: PeerPubkey,
-    ) -> WhateverResult<Option<iroh::NodeId>> {
+    ) -> WhateverResult<Option<iroh::PublicKey>> {
         let Some(addr) = Self::get_peer_addr_static(db, peer_pubkey).await else {
             return Ok(None);
         };
 
         match addr.addr {
-            PeerAddress::Iroh(addr) => Ok(Some(addr.try_into()?)),
+            PeerAddress::Iroh(addr) => {
+                let endpoint_id: iroh_base::EndpointId = addr.try_into()?;
+                Ok(Some(iroh::PublicKey::from(endpoint_id)))
+            }
         }
     }
 
@@ -555,7 +561,7 @@ impl ConnectionPool {
             AddressUpdate {
                 timestamp: Timestamp::now(),
                 peer_pubkey: peer_secret.pubkey(),
-                addr: PeerAddress::Iroh(self.endpoint.node_id().into()),
+                addr: PeerAddress::Iroh(self.endpoint.id().into()),
             },
             *peer_secret,
         );
