@@ -69,6 +69,10 @@ pub struct Node {
     connection_pool: Arc<tokio::sync::RwLock<Arc<ConnectionPool>>>,
     connection_pool_is_permanent: AtomicBool,
 
+    /// When true, allows direct IP connections (exposes IP address).
+    /// When false (default), uses relay-only mode for privacy.
+    public_mode: bool,
+
     /// Block round acknowledged by the node app processing
     pub(crate) node_app_ack_rx: watch::Receiver<BlockRound>,
     pub(crate) node_app_ack_tx: watch::Sender<BlockRound>,
@@ -144,13 +148,14 @@ impl Node {
         db: Arc<Database>,
         federation_id: FederationId,
         root_secret: Option<DeriveableSecret>,
+        public_mode: bool,
     ) -> NodeInitResult<(Arc<ConnectionPool>, AtomicBool)> {
         let iroh_secret = if let Some(root_secret) = root_secret {
             Some(root_secret.get_iroh_secret()?)
         } else {
             None
         };
-        let iroh_endpoint = ConnectionPool::make_iroh_endpoint(iroh_secret.clone())
+        let iroh_endpoint = ConnectionPool::make_iroh_endpoint(iroh_secret.clone(), public_mode)
             .await
             .context(IrohEndpointSnafu)?;
         Ok((
@@ -163,13 +168,14 @@ impl Node {
         db: Arc<Database>,
         federation_id: FederationId,
         root_secret: DeriveableSecret,
+        public_mode: bool,
     ) -> WhateverResult<Arc<ConnectionPool>> {
         let iroh_secret = Some(
             root_secret
                 .get_iroh_secret()
                 .whatever_context("Failed to derive Iroh secret")?,
         );
-        let iroh_endpoint = ConnectionPool::make_iroh_endpoint(iroh_secret)
+        let iroh_endpoint = ConnectionPool::make_iroh_endpoint(iroh_secret, public_mode)
             .await
             .whatever_context("Failed to create secret-derived Iroh endpoint")?;
 
@@ -181,13 +187,22 @@ impl Node {
         consensus: Consensus,
         app_fn: Option<RunNodeAppFn>,
         root_secret: Option<DeriveableSecret>,
+        /// When true, allows direct IP connections (exposes IP address).
+        /// When false (default), uses relay-only mode for privacy.
+        #[builder(default = false)]
+        public_mode: bool,
     ) -> NodeInitResult<Arc<Self>> {
         let federation_id = consensus.get_init_params_hash_and_len().await.0;
         let db = consensus.db().clone();
         Self::init_static(&db).await;
 
-        let (connection_pool, connection_pool_is_permanent) =
-            Self::create_initial_connection_pool(db.clone(), federation_id, root_secret).await?;
+        let (connection_pool, connection_pool_is_permanent) = Self::create_initial_connection_pool(
+            db.clone(),
+            federation_id,
+            root_secret,
+            public_mode,
+        )
+        .await?;
 
         let node = Arc::new_cyclic(|weak| {
             let shared_modules = SharedModules::default();
@@ -206,6 +221,7 @@ impl Node {
                 db: db.clone(),
                 connection_pool: Arc::new(tokio::sync::RwLock::new(connection_pool)),
                 connection_pool_is_permanent,
+                public_mode,
                 unlocked: tokio::sync::OnceCell::new(),
                 consensus: Arc::new(consensus),
                 finality_tasks: Mutex::new(BTreeMap::default()),
@@ -329,8 +345,13 @@ impl Node {
                 old_pool.federation_id()
             };
 
-            let new_connection_pool =
-                Self::recreate_connection_pool(self.db.clone(), federation_id, root_secret).await?;
+            let new_connection_pool = Self::recreate_connection_pool(
+                self.db.clone(),
+                federation_id,
+                root_secret,
+                self.public_mode,
+            )
+            .await?;
 
             // Replace the connection pool with the new secret-derived one
             {

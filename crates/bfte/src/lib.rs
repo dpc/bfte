@@ -36,6 +36,7 @@ pub struct BfteBaseUiApi {
     db: Arc<Database>,
     consensus_ctrl_module_init_consensus_version: ConsensusVersion,
     modules_inits: BTreeMap<ModuleKind, DynModuleInit>,
+    public_mode: bool,
 }
 
 #[async_trait]
@@ -57,7 +58,7 @@ impl IBaseUiApi for BfteBaseUiApi {
         invite: Invite,
         root_secret: DeriveableSecret,
     ) -> WhateverResult<bfte_node_ui::NodeUiApi> {
-        let iroh_endpoint = ConnectionPool::make_iroh_endpoint(None)
+        let iroh_endpoint = ConnectionPool::make_iroh_endpoint(None, self.public_mode)
             .await
             .whatever_context("Failed to create iroh endpoint")?;
         let consensus =
@@ -100,6 +101,7 @@ impl BfteBaseUiApi {
         let node = bfte_node::Node::open()
             .consensus(consensus)
             .maybe_root_secret(root_secret)
+            .public_mode(self.public_mode)
             .app_fn(Box::new(
                 move |db, peer_pubkey, api, shared_modules, pending_transactions_tx| {
                     Box::pin({
@@ -206,7 +208,7 @@ impl Bfte {
                         .whatever_context("Failed to open database")?,
                 );
 
-                let iroh_endpoint = ConnectionPool::make_iroh_endpoint(None)
+                let iroh_endpoint = ConnectionPool::make_iroh_endpoint(None, opts.public)
                     .await
                     .whatever_context("Failed to create iroh endpoint")?;
 
@@ -256,6 +258,7 @@ impl Bfte {
             modules_inits: modules_inits.clone(),
             db: db.clone(),
             consensus_ctrl_module_init_consensus_version,
+            public_mode: opts.public,
         });
 
         bfte_node_ui_axum::run(

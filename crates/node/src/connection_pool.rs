@@ -74,8 +74,14 @@ pub struct ConnectionPool {
 }
 
 impl ConnectionPool {
+    /// Create an Iroh endpoint.
+    ///
+    /// When `public_mode` is false (default), uses relay-only mode for privacy
+    /// (no direct IP connections). When true, allows direct IP connections
+    /// which can be faster but exposes your IP address.
     pub async fn make_iroh_endpoint(
         iroh_secret: Option<iroh::SecretKey>,
+        public_mode: bool,
     ) -> anyhow::Result<iroh::Endpoint> {
         use iroh::address_lookup::dns::DnsAddressLookup;
         use iroh::address_lookup::pkarr::PkarrPublisher;
@@ -88,12 +94,19 @@ impl ConnectionPool {
             builder = builder.secret_key(iroh_secret);
         }
 
+        // By default, use relay-only mode for privacy (no direct IP connections).
+        // In public mode, allow direct IP connections.
+        if !public_mode {
+            builder = builder.clear_ip_transports();
+        }
+
         let iroh_endpoint = builder.bind().await?;
         let iroh_addrs = iroh_endpoint.bound_sockets();
         info!(
             target: LOG_TARGET,
             endpoint = %iroh_endpoint.id(),
             bound_ipv4 = ?iroh_addrs,
+            public_mode,
             "Iroh endpoint initialized"
         );
 
