@@ -26,7 +26,9 @@ pub struct CallRpcForm {
 }
 
 impl UiState {
-    pub(crate) async fn render_generic_module_page(
+    /// Render the generic module UI content (values and RPCs) without the
+    /// header. This can be appended to specialized module UIs.
+    pub(crate) async fn render_generic_module_content(
         &self,
         module_id: ModuleId,
         module: &DynModule,
@@ -34,18 +36,11 @@ impl UiState {
         let ui_values = module.get_ui_values().await;
         let ui_rpcs = module.list_ui_rpcs();
 
-        // Get module display name
-        let module_display_name = self.get_module_display_name(module_id).await;
-
         html! {
-            header {
-                h1 { (module_display_name) }
-            }
-
             @if !ui_values.is_empty() {
 
                 section {
-                    h3 { "Current Values" }
+                    h3 { "Current Configuration" }
                     @if ui_values.is_empty() {
                         p { "No values available." }
                     } @else {
@@ -100,7 +95,7 @@ impl UiState {
                 }
 
                 section {
-                    h3 { "Set Value" }
+                    h3 { "Change Configuration" }
                     @let writable_values: Vec<_> = ui_values.iter().filter(|(_, info)| info.writable).collect();
                     @if writable_values.is_empty() {
                         p { "No writable values available." }
@@ -157,7 +152,7 @@ impl UiState {
                                             disabled;
                                     }
 
-                                    input type="submit" value="Set Value";
+                                    input type="submit" value="Change Configuration";
                                 }
                             }
                         }
@@ -223,7 +218,7 @@ impl UiState {
         }
     }
 
-    async fn get_module_display_name(&self, module_id: ModuleId) -> String {
+    pub(crate) async fn get_module_display_name(&self, module_id: ModuleId) -> String {
         let modules_ids_with_kinds = self
             .node_expect()
             .modules

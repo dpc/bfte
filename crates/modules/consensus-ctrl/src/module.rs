@@ -901,6 +901,7 @@ impl ConsensusCtrlModule {
         dbtx.open_table(&tables::pending_add_module_vote::TABLE)?;
         dbtx.open_table(&tables::modules_versions_votes::TABLE)?;
         dbtx.open_table(&tables::pending_modules_versions_votes::TABLE)?;
+        dbtx.open_table(&tables::local_base_timeout_millis::TABLE)?;
 
         {
             let mut tbl = dbtx.open_table(&tables::self_version::TABLE)?;

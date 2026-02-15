@@ -144,7 +144,7 @@ impl UiState {
             return html! { "Module instance does not exist" };
         };
 
-        match module.config.kind {
+        let specialized: Option<Markup> = match module.config.kind {
             bfte_module_consensus_ctrl::KIND => {
                 let Some(consensus_module_ref) =
                     (module.inner.as_ref() as &dyn Any).downcast_ref::<ConsensusCtrlModule>()
@@ -152,8 +152,10 @@ impl UiState {
                     return html! { "Module instance is not a recognized consensus module" };
                 };
 
-                self.render_consensus_module_page(module_id, consensus_module_ref)
-                    .await
+                Some(
+                    self.render_consensus_module_page(module_id, consensus_module_ref)
+                        .await,
+                )
             }
             bfte_module_meta::KIND => {
                 let Some(meta_module_ref) =
@@ -162,12 +164,30 @@ impl UiState {
                     return html! { "Module instance is not a recognized meta module" };
                 };
 
-                self.render_meta_module_page(module_id, meta_module_ref)
-                    .await
+                Some(
+                    self.render_meta_module_page(module_id, meta_module_ref)
+                        .await,
+                )
             }
-            _kind => {
-                self.render_generic_module_page(module_id, &module.inner)
-                    .await
+            _kind => None,
+        };
+
+        let generic = self
+            .render_generic_module_content(module_id, &module.inner)
+            .await;
+
+        if let Some(specialized) = specialized {
+            html! {
+                (specialized)
+                (generic)
+            }
+        } else {
+            let module_display_name = self.get_module_display_name(module_id).await;
+            html! {
+                header {
+                    h1 { (module_display_name) }
+                }
+                (generic)
             }
         }
     }
