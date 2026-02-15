@@ -2763,6 +2763,7 @@ dependencies = [
 [[package]]
 name = "iroh-dpc-rpc"
 version = "0.1.0"
+source = "git+https://github.com/dpc/iroh-dpc-rpc?rev=acd4f987fdd770a273f348ba1004fecaa3bc5a28#acd4f987fdd770a273f348ba1004fecaa3bc5a28"
 dependencies = [
  "async-trait",
  "bao-tree",
