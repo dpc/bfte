@@ -73,6 +73,10 @@ main .main-content {
   width: 100%;
 }
 
+main .main-content section {
+  margin-bottom: 2rem;
+}
+
 main:has(.login-form),
 main:has(.init-consensus-form),
 main:has(.secret-unlock-form) {
