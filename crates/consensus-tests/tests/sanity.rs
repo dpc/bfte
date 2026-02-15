@@ -251,3 +251,350 @@ async fn two_peers_first_round() -> WhateverResult<()> {
 
     Ok(())
 }
+
+/// Tests consensus with four peers, requiring 3-of-4 threshold for
+/// notarization. With n=4, max_faulty=1, so threshold=3.
+/// This exercises proper BFT threshold voting.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn four_peers_threshold_voting() -> WhateverResult<()> {
+    let num_peers: NumPeers = 4.into();
+    let setup = Setup::bootstrap(num_peers, ConsensusVersion::new(0, 0)).await?;
+
+    // Verify threshold is 3 for 4 peers
+    assert_eq!(num_peers.max_faulty(), 1);
+    assert_eq!(num_peers.threshold(), 3);
+
+    // Find the leader for round 0
+    let leader_idx = BlockRound::ZERO.leader_idx(num_peers);
+
+    let block = BlockHeader::builder()
+        .consensus_params(&setup.cons_params)
+        .round(0.into())
+        .payload(&BlockPayloadRaw::empty())
+        .timestamp(Timestamp::ZERO)
+        .build();
+
+    // Leader proposes (vote 1)
+    setup
+        .consensus
+        .process_vote_response(
+            leader_idx,
+            WaitVoteResponse::Proposal {
+                block: Signed::new_sign(block, setup.seckeys[usize::from(leader_idx)]),
+                payload: BlockPayloadRaw::empty(),
+            },
+        )
+        .await
+        .whatever_context("Failed to process proposal")?;
+
+    // Still round 0 - need 3 votes for threshold
+    assert_eq!(
+        BlockRound::from(0),
+        setup.consensus.get_current_round().await
+    );
+
+    // Find two non-leader peers to vote
+    let mut voters: Vec<PeerIdx> = (0u8..4)
+        .map(PeerIdx::from)
+        .filter(|&idx| idx != leader_idx)
+        .take(2)
+        .collect();
+
+    // Second vote - still not enough (2 of 4)
+    let voter1 = voters.pop().unwrap();
+    setup
+        .consensus
+        .process_vote_response(
+            voter1,
+            WaitVoteResponse::Vote {
+                block: Signed::new_sign(block, setup.seckeys[usize::from(voter1)]),
+            },
+        )
+        .await
+        .whatever_context("Failed to process second vote")?;
+
+    assert_eq!(
+        BlockRound::from(0),
+        setup.consensus.get_current_round().await
+    );
+
+    // Third vote reaches threshold (3 of 4)
+    let voter2 = voters.pop().unwrap();
+    setup
+        .consensus
+        .process_vote_response(
+            voter2,
+            WaitVoteResponse::Vote {
+                block: Signed::new_sign(block, setup.seckeys[usize::from(voter2)]),
+            },
+        )
+        .await
+        .whatever_context("Failed to process third vote")?;
+
+    // Now round should advance
+    assert_eq!(
+        BlockRound::from(1),
+        setup.consensus.get_current_round().await
+    );
+
+    Ok(())
+}
+
+/// Tests that dummy votes can advance the round without producing a block.
+/// When threshold peers vote dummy, round advances but no block is notarized.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn dummy_votes_advance_round() -> WhateverResult<()> {
+    let num_peers: NumPeers = 2.into();
+    let setup = Setup::bootstrap(num_peers, ConsensusVersion::new(0, 0)).await?;
+
+    assert_eq!(
+        BlockRound::from(0),
+        setup.consensus.get_current_round().await
+    );
+
+    // Create dummy block for round 0
+    let dummy_block = BlockHeader::new_dummy(0.into(), &setup.cons_params);
+    assert!(dummy_block.is_dummy());
+
+    // Both peers vote dummy
+    for (idx, seckey) in setup.seckeys.iter().enumerate() {
+        setup
+            .consensus
+            .process_vote_response(
+                PeerIdx::from(idx as u8),
+                WaitVoteResponse::Vote {
+                    block: Signed::new_sign(dummy_block, *seckey),
+                },
+            )
+            .await
+            .whatever_context("Failed to process dummy vote")?;
+    }
+
+    // Round should advance even without a real block
+    assert_eq!(
+        BlockRound::from(1),
+        setup.consensus.get_current_round().await
+    );
+
+    // Dummy blocks don't count as notarized blocks - check no real block exists
+    // get_next_notarized_block will return None if only dummy votes exist
+    let next_block = setup.consensus.get_next_notarized_block(0.into()).await;
+    assert!(
+        next_block.is_none() || next_block.as_ref().is_some_and(|b| b.is_dummy()),
+        "Round 0 should have no real notarized block after dummy votes"
+    );
+
+    Ok(())
+}
+
+/// Tests that non-leaders cannot propose blocks.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn non_leader_proposal_rejected() -> WhateverResult<()> {
+    let num_peers: NumPeers = 3.into();
+    let setup = Setup::bootstrap(num_peers, ConsensusVersion::new(0, 0)).await?;
+
+    let leader_idx = BlockRound::ZERO.leader_idx(num_peers);
+
+    // Find a non-leader
+    let non_leader_idx = if leader_idx == PeerIdx::from(0) {
+        PeerIdx::from(1)
+    } else {
+        PeerIdx::from(0)
+    };
+
+    let block = BlockHeader::builder()
+        .consensus_params(&setup.cons_params)
+        .round(0.into())
+        .payload(&BlockPayloadRaw::empty())
+        .timestamp(Timestamp::ZERO)
+        .build();
+
+    // Non-leader tries to propose - should fail
+    let result = setup
+        .consensus
+        .process_vote_response(
+            non_leader_idx,
+            WaitVoteResponse::Proposal {
+                block: Signed::new_sign(block, setup.seckeys[usize::from(non_leader_idx)]),
+                payload: BlockPayloadRaw::empty(),
+            },
+        )
+        .await;
+
+    assert!(result.is_err(), "Non-leader proposal should be rejected");
+
+    Ok(())
+}
+
+/// Tests multi-round progression with consecutive blocks.
+/// Verifies chain extension works correctly across multiple rounds.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn multi_round_block_chain() -> WhateverResult<()> {
+    let setup = Setup::bootstrap(1.into(), ConsensusVersion::new(0, 0)).await?;
+
+    // Produce 3 consecutive blocks
+    for round in 0u64..3 {
+        let round = BlockRound::from(round);
+        assert_eq!(round, setup.consensus.get_current_round().await);
+
+        // Get the previous block for chain extension
+        let prev_block = if round == BlockRound::ZERO {
+            None
+        } else {
+            setup.consensus.get_prev_notarized_block(round).await
+        };
+
+        let block = BlockHeader::builder()
+            .consensus_params(&setup.cons_params)
+            .round(round)
+            .payload(&BlockPayloadRaw::empty())
+            .timestamp(Timestamp::ZERO)
+            .maybe_prev(prev_block)
+            .build();
+
+        setup
+            .consensus
+            .process_vote_response(
+                PeerIdx::from(0),
+                WaitVoteResponse::Proposal {
+                    block: Signed::new_sign(block, setup.seckey()),
+                    payload: BlockPayloadRaw::empty(),
+                },
+            )
+            .await
+            .whatever_context(format!("Failed to process block for round {round}"))?;
+    }
+
+    // Verify we're at round 3
+    assert_eq!(
+        BlockRound::from(3),
+        setup.consensus.get_current_round().await
+    );
+
+    // Verify all 3 blocks are notarized
+    for round in 0u64..3 {
+        let notarized = setup.consensus.get_next_notarized_block(round.into()).await;
+        assert!(
+            notarized.is_some_and(|b| b.round == BlockRound::from(round)),
+            "Block at round {round} should be notarized"
+        );
+    }
+
+    Ok(())
+}
+
+/// Tests that voting for a wrong round is rejected.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn wrong_round_vote_rejected() -> WhateverResult<()> {
+    let setup = Setup::bootstrap(1.into(), ConsensusVersion::new(0, 0)).await?;
+
+    assert_eq!(
+        BlockRound::from(0),
+        setup.consensus.get_current_round().await
+    );
+
+    // Try to vote for round 1 when we're at round 0
+    let block = BlockHeader::builder()
+        .consensus_params(&setup.cons_params)
+        .round(1.into()) // Wrong round!
+        .payload(&BlockPayloadRaw::empty())
+        .timestamp(Timestamp::ZERO)
+        .build();
+
+    let result = setup
+        .consensus
+        .process_vote_response(
+            PeerIdx::from(0),
+            WaitVoteResponse::Proposal {
+                block: Signed::new_sign(block, setup.seckey()),
+                payload: BlockPayloadRaw::empty(),
+            },
+        )
+        .await;
+
+    assert!(result.is_err(), "Vote for wrong round should be rejected");
+
+    Ok(())
+}
+
+/// Tests finality consensus progression with multiple peers.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn finality_consensus_progression() -> WhateverResult<()> {
+    let num_peers: NumPeers = 3.into();
+    let setup = Setup::bootstrap(num_peers, ConsensusVersion::new(0, 0)).await?;
+
+    // Initial finality should be 0
+    assert_eq!(
+        BlockRound::from(0),
+        *setup.consensus.finality_consensus_rx().borrow()
+    );
+
+    let leader_idx = BlockRound::ZERO.leader_idx(num_peers);
+
+    // Create and notarize block for round 0
+    let block = BlockHeader::builder()
+        .consensus_params(&setup.cons_params)
+        .round(0.into())
+        .payload(&BlockPayloadRaw::empty())
+        .timestamp(Timestamp::ZERO)
+        .build();
+
+    // Leader proposes
+    setup
+        .consensus
+        .process_vote_response(
+            leader_idx,
+            WaitVoteResponse::Proposal {
+                block: Signed::new_sign(block, setup.seckeys[usize::from(leader_idx)]),
+                payload: BlockPayloadRaw::empty(),
+            },
+        )
+        .await
+        .whatever_context("Failed to process leader proposal")?;
+
+    // Get enough votes to notarize
+    for idx in 0..num_peers.total() {
+        let idx = PeerIdx::from(idx as u8);
+        if idx == leader_idx {
+            continue; // Already voted via proposal
+        }
+        setup
+            .consensus
+            .process_vote_response(
+                idx,
+                WaitVoteResponse::Vote {
+                    block: Signed::new_sign(block, setup.seckeys[usize::from(idx)]),
+                },
+            )
+            .await
+            .whatever_context("Failed to process vote")?;
+    }
+
+    // Round should advance
+    assert_eq!(
+        BlockRound::from(1),
+        setup.consensus.get_current_round().await
+    );
+
+    // Process finality votes from peers (they report round 1 as first unnotarized)
+    for idx in 1..num_peers.total() {
+        setup
+            .consensus
+            .process_finality_vote_update_response(
+                setup.seckeys[idx].pubkey(),
+                WaitFinalityVoteResponse {
+                    update: Signed::new_sign(FinalityVoteUpdate::new(1.into()), setup.seckeys[idx]),
+                },
+            )
+            .await
+            .whatever_context("Failed to process finality vote")?;
+    }
+
+    // Finality should now be at round 1 (all rounds < 1 are final)
+    assert_eq!(
+        BlockRound::from(1),
+        *setup.consensus.finality_consensus_rx().borrow()
+    );
+
+    Ok(())
+}
