@@ -519,7 +519,7 @@ impl ConnectionPool {
         match addr.addr {
             PeerAddress::Iroh(addr) => {
                 let endpoint_id: iroh_base::EndpointId = addr.try_into()?;
-                Ok(Some(iroh::PublicKey::from(endpoint_id)))
+                Ok(Some(endpoint_id))
             }
         }
     }

@@ -147,12 +147,7 @@ impl Consensus {
                         debug_assert!(cur_round_needs_a_timeout);
                         return false;
                     }
-                    *value = (
-                        cur_round,
-                        // TODO: make the timeout duration exponential based on how many
-                        // unfinalized rounds we already have
-                        cur_round_needs_a_timeout,
-                    );
+                    *value = (cur_round, cur_round_needs_a_timeout);
                     prev != *value
                 });
             });

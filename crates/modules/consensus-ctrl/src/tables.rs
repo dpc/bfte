@@ -70,3 +70,8 @@ def_table! {
     /// Once it is processed as a consensus item, it will update `add_module_votes` table.
     pending_add_module_vote: () => (ModuleKind, ConsensusVersion)
 }
+
+def_table! {
+    /// Local node setting: base timeout for consensus rounds in milliseconds
+    local_base_timeout_millis: () => u64
+}

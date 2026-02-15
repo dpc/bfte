@@ -207,36 +207,48 @@ impl NodeApp {
         modules_configs: &mut Option<BTreeMap<ModuleId, ModuleConfig>>,
         peer_set: &mut Option<PeerSet>,
     ) -> Result<(), bfte_util_error::Whatever> {
+        let modules_read = self.modules.read().await;
+        let consensus_ctrl = Self::consensus_ctrl_module_expect_static(&modules_read);
+
+        // Sync base timeout from ConsensusCtrl to Consensus (local setting, always
+        // sync)
+        let base_timeout = consensus_ctrl.get_base_timeout_millis().await;
+        self.consensus.set_base_timeout_millis(base_timeout);
+
         if peer_set.is_none() {
-            *peer_set = Some(
-                Self::consensus_ctrl_module_expect_static(&self.modules.read().await)
-                    .get_peer_set()
-                    .await,
-            );
+            *peer_set = Some(consensus_ctrl.get_peer_set().await);
         }
+
         if modules_configs.is_none() {
-            *modules_configs = Some(
-                Self::consensus_ctrl_module_expect_static(&self.modules.read().await)
-                    .get_modules_configs()
-                    .await,
-            );
+            *modules_configs = Some(consensus_ctrl.get_modules_configs().await);
+
+            // Must release read lock before setup_modules_to acquires write lock
+            drop(modules_read);
 
             // Reload modules in case of any changes
             self.setup_modules_to(modules_configs.as_ref().expect("Must be set"))
                 .await?;
+
+            let modules_read = self.modules.read().await;
+            let consensus_ctrl = Self::consensus_ctrl_module_expect_static(&modules_read);
+            debug_assert_eq!(
+                *peer_set.as_ref().expect("Must be set"),
+                consensus_ctrl.get_peer_set().await
+            );
+            debug_assert_eq!(
+                *modules_configs.as_ref().expect("Must be set"),
+                consensus_ctrl.get_modules_configs().await
+            );
+        } else {
+            debug_assert_eq!(
+                *peer_set.as_ref().expect("Must be set"),
+                consensus_ctrl.get_peer_set().await
+            );
+            debug_assert_eq!(
+                *modules_configs.as_ref().expect("Must be set"),
+                consensus_ctrl.get_modules_configs().await
+            );
         }
-        debug_assert_eq!(
-            *peer_set.as_ref().expect("Must be set"),
-            Self::consensus_ctrl_module_expect_static(&self.modules.read().await)
-                .get_peer_set()
-                .await
-        );
-        debug_assert_eq!(
-            *modules_configs.as_ref().expect("Must be set"),
-            Self::consensus_ctrl_module_expect_static(&self.modules.read().await)
-                .get_modules_configs()
-                .await
-        );
         Ok(())
     }
 

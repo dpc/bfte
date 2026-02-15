@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use bfte_consensus_core::block::{BlockHeader, BlockPayloadHash, BlockPayloadRaw, BlockRound};
@@ -48,6 +49,14 @@ impl Consensus {
         self.new_proposal_rx.clone()
     }
 
+    pub fn set_base_timeout_millis(&self, millis: u64) {
+        self.base_timeout_millis.store(millis, Ordering::Relaxed);
+    }
+
+    pub fn get_base_timeout_millis(&self) -> u64 {
+        self.base_timeout_millis.load(Ordering::Relaxed)
+    }
+
     pub async fn get_current_round(&self) -> BlockRound {
         self.db
             .read_with_expect(|ctx| ctx.get_current_round())
@@ -67,7 +76,7 @@ impl Consensus {
             .unwrap_or_default();
 
         let multiplier = 1 << finality_lag.min(32);
-        let base_timeout_millis = 200;
+        let base_timeout_millis = self.base_timeout_millis.load(Ordering::Relaxed);
         Duration::from_millis(base_timeout_millis * multiplier)
     }
 

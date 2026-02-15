@@ -14,7 +14,7 @@ use bfte_module::module::config::ModuleConfig;
 use bfte_module::module::db::{
     DbResult, DbTxResult, ModuleDatabase, ModuleReadableTransaction, ModuleWriteTransactionCtx,
 };
-use bfte_module::module::{DynModuleInit, IModule, ModuleSupportedConsensusVersions};
+use bfte_module::module::{DynModuleInit, IModule, ModuleSupportedConsensusVersions, UiValueInfo};
 use bfte_util_db::redb_bincode::ReadableTable as _;
 use bfte_util_error::{Whatever, WhateverResult};
 use snafu::{OptionExt as _, ResultExt as _, whatever};
@@ -27,6 +27,8 @@ use crate::effects::{
     RemovePeerEffect,
 };
 use crate::{LOG_TARGET, tables};
+
+const DEFAULT_BASE_TIMEOUT_MILLIS: u64 = 200;
 
 pub struct ConsensusCtrlModule {
     #[allow(dead_code)]
@@ -260,6 +262,35 @@ impl ConsensusCtrlModule {
                     .collect()
             })
             .await
+    }
+
+    pub async fn get_base_timeout_millis(&self) -> u64 {
+        self.db
+            .read_with_expect(|dbtx| {
+                let tbl = dbtx.open_table(&tables::local_base_timeout_millis::TABLE)?;
+                Ok(tbl
+                    .get(&())?
+                    .map(|v| v.value())
+                    .unwrap_or(DEFAULT_BASE_TIMEOUT_MILLIS))
+            })
+            .await
+    }
+
+    pub async fn set_base_timeout_millis(&self, millis: u64) -> WhateverResult<()> {
+        if millis < 50 {
+            whatever!("Base timeout must be at least 50ms");
+        }
+        if 60_000 < millis {
+            whatever!("Base timeout must be at most 60000ms");
+        }
+        self.db
+            .write_with_expect(|dbtx| {
+                let mut tbl = dbtx.open_table(&tables::local_base_timeout_millis::TABLE)?;
+                tbl.insert(&(), &millis)?;
+                Ok(())
+            })
+            .await;
+        Ok(())
     }
 
     pub(crate) async fn refresh_consensus_proposals(&self) {
@@ -1010,5 +1041,29 @@ impl IModule for ConsensusCtrlModule {
         _effects: &[ModuleCItemEffect],
     ) -> DbTxResult<(), Whatever> {
         Ok(())
+    }
+
+    async fn get_ui_values(&self) -> BTreeMap<String, UiValueInfo> {
+        let mut values = BTreeMap::new();
+        values.insert(
+            "base_timeout_millis".to_string(),
+            UiValueInfo::builder()
+                .description_djot("Base timeout for consensus rounds in milliseconds. Actual timeout grows exponentially with finality lag.".to_string())
+                .value(self.get_base_timeout_millis().await.to_string())
+                .group("Local Node Settings".to_string())
+                .writable(true)
+                .build(),
+        );
+        values
+    }
+
+    async fn set_ui_value(&self, name: &str, val: &str) -> WhateverResult<()> {
+        match name {
+            "base_timeout_millis" => {
+                let millis: u64 = val.parse().or_else(|_| whatever!("Invalid number"))?;
+                self.set_base_timeout_millis(millis).await
+            }
+            _ => whatever!("Unknown setting: {}", name),
+        }
     }
 }

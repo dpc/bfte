@@ -9,6 +9,7 @@ mod timestamps;
 mod version;
 
 use std::collections::BTreeMap;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 use bfte_consensus_core::block::BlockRound;
@@ -88,4 +89,7 @@ pub struct Consensus {
     /// Timestamp tracking for the last 1000 rounds
     /// Protected by mutex for thread-safe access
     round_timestamps: Mutex<BTreeMap<BlockRound, BlockTimestamps>>,
+
+    /// Base timeout in milliseconds for round timeouts (local per-node setting)
+    base_timeout_millis: AtomicU64,
 }

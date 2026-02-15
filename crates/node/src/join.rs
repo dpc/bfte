@@ -51,7 +51,7 @@ impl Node {
         let endpoint_id: iroh_base::EndpointId =
             peer_iroh_addr.try_into().context(IrohAddressSnafu)?;
         let mut conn = iroh_endpoint
-            .connect(iroh::PublicKey::from(endpoint_id), ALPN_BFTE_V0)
+            .connect(endpoint_id, ALPN_BFTE_V0)
             .await
             .context(IrohConnectionSnafu)?;
 
