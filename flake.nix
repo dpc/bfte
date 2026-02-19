@@ -82,9 +82,7 @@
         legacyPackages = multiBuild;
 
         devShells = flakeboxLib.mkShells {
-          packages = [
-            pkgs.treefmt
-          ];
+          packages = [ ];
         };
       }
     );
