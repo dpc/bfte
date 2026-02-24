@@ -169,11 +169,11 @@
         "wild": "wild"
       },
       "locked": {
-        "lastModified": 1769541807,
-        "narHash": "sha256-mK0UDhpm8h1VuEp2UfYjRKBc2Dmv+RlYkLPHkSXVd5o=",
+        "lastModified": 1771900981,
+        "narHash": "sha256-QfkDf66ltgCWON3lKnAPYyNAA/cP7iBRjcHL++xttKo=",
         "owner": "rustshop",
         "repo": "flakebox",
-        "rev": "04a0b484dfe72937afb94e89e690cd011f0c8cde",
+        "rev": "ae1975a550bbc122bbc7e78d51c306c9e9840635",
         "type": "github"
       },
       "original": {
@@ -184,11 +184,11 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1771043024,
-        "narHash": "sha256-O1XDr7EWbRp+kHrNNgLWgIrB0/US5wvw9K6RERWAj6I=",
+        "lastModified": 1771714954,
+        "narHash": "sha256-nhZJPnBavtu40/L2aqpljrfUNb2rxmWTmSjK2c9UKds=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "3aadb7ca9eac2891d52a9dec199d9580a6e2bf44",
+        "rev": "afbbf774e2087c3d734266c22f96fca2e78d3620",
         "type": "github"
       },
       "original": {
