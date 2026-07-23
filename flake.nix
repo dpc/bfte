@@ -64,10 +64,12 @@
 
             tests = craneLib.cargoNextest {
               cargoArtifacts = workspace;
+              doInstallCargoArtifacts = false;
             };
 
             clippy = craneLib.cargoClippy {
               cargoArtifacts = workspaceDeps;
+              doInstallCargoArtifacts = false;
             };
 
             ${projectName} = craneLib.buildPackage {
