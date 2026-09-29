@@ -253,6 +253,10 @@ pub struct GetConsensusVersionRequest {
 }
 /// Wait for the peer vote on the block in the round
 #[derive(Decode, Encode, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    dead_code,
+    reason = "Retain the existing response schema during dependency refresh"
+)]
 pub struct GetConsensusVersionResponse {
     pub consensus_version: ConsensusVersion,
 }

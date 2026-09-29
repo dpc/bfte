@@ -68,12 +68,9 @@ impl Consensus {
         let cur_round = self.current_round_with_timeout_rx.borrow().0;
         let num_peers = self.get_consensus_params(cur_round).await.num_peers();
 
-        let finality_lag = cur_round
-            .to_number()
-            .checked_sub(
-                finality.to_number() + u64::try_from(num_peers.total()).expect("Can't overfolow"),
-            )
-            .unwrap_or_default();
+        let finality_lag = cur_round.to_number().saturating_sub(
+            finality.to_number() + u64::try_from(num_peers.total()).expect("Can't overfolow"),
+        );
 
         let multiplier = 1 << finality_lag.min(32);
         let base_timeout_millis = self.base_timeout_millis.load(Ordering::Relaxed);

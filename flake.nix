@@ -2,7 +2,7 @@
   description = "BFT Engine";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
     flake-utils.url = "github:numtide/flake-utils";
     flakebox.url = "github:rustshop/flakebox";
     flakebox.inputs.nixpkgs.follows = "nixpkgs";
@@ -25,6 +25,9 @@
             github.ci.buildOutputs = [ ".#ci.${projectName}" ];
             just.importPaths = [ "justfile-bfte" ];
             just.rules.watch.enable = false;
+            # Stable nixpkgs Wild does not support flakebox's debug compression flags.
+            linker.wild.enable = false;
+            linker.mold.enable = true;
           };
         };
 
@@ -36,11 +39,8 @@
           "crates"
         ];
 
-        buildSrc = flakeboxLib.filterSubPaths {
-          root = builtins.path {
-            name = projectName;
-            path = ./.;
-          };
+        buildSrc = flakeboxLib.source.fromPaths {
+          root = ./.;
           paths = buildPaths;
         };
 
@@ -64,6 +64,7 @@
 
             tests = craneLib.cargoNextest {
               cargoArtifacts = workspace;
+              cargoNextestExtraArgs = "--workspace";
               doInstallCargoArtifacts = false;
             };
 

@@ -113,7 +113,7 @@ impl IntoResponse for RequestError {
 
 pub(crate) fn login_redirect_path(redirect: Option<String>) -> String {
     if let Some(path) = redirect {
-        format!("{}?redirect={}", ROUTE_LOGIN, &urlencoding::encode(&path))
+        format!("{}?redirect={}", ROUTE_LOGIN, urlencoding::encode(&path))
     } else {
         ROUTE_LOGIN.to_string()
     }

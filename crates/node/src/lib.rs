@@ -31,8 +31,9 @@ mod ui_api;
 use std::time::Duration;
 
 use backon::FibonacciBuilder;
+pub use bfte_consensus;
+pub use iroh;
 pub use node::Node;
-pub use {bfte_consensus, iroh};
 
 const LOG_TARGET: &str = "bfte::node";
 const RPC_BACKOFF: FibonacciBuilder = FibonacciBuilder::new()

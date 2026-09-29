@@ -49,6 +49,10 @@ pub enum ProcessVoteError {
 type ProcessVoteResult<T> = Result<T, ProcessVoteError>;
 
 impl Consensus {
+    #[allow(
+        clippy::result_large_err,
+        reason = "Preserve the public error type and its full vote diagnostics"
+    )]
     pub async fn process_vote_response(
         &self,
         peer_idx: PeerIdx,
@@ -60,6 +64,10 @@ impl Consensus {
         Ok(())
     }
 
+    #[allow(
+        clippy::result_large_err,
+        reason = "Preserve the public error type and its full vote diagnostics"
+    )]
     #[instrument(skip_all,
         fields(
             peer_idx = %peer_idx,
