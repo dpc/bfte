@@ -7,6 +7,10 @@ function job_lint() {
   if ! treefmt --ci ; then
     selfci step fail
   fi
+  selfci step start "ast-grep rule tests"
+  if ! just ast-grep-test ; then
+    selfci step fail
+  fi
 }
 
 # check the things involving cargo

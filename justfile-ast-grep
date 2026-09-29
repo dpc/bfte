@@ -1,0 +1,15 @@
+# Test imported rules and their CLI/path-filter regressions without scanning BFTE
+ast-grep-test:
+  ast-grep test --config sgconfig.yml
+  bash .config/ast-grep/test-path-filters.sh
+  bash .config/ast-grep/test-debug-assert-acknowledgments.sh --fixtures-only
+  bash .config/ast-grep/test-rust-struct-field-limit.sh
+
+# Opt-in checks for the imported debug_assert acknowledgment policy
+ast-grep-debug-assert:
+  bash .config/ast-grep/test-debug-assert-acknowledgments.sh
+  ast-grep scan --rule .config/ast-grep/rules/debug-assert-expression-must-not-mutate.yml crates
+
+# Opt-in exact field-count diagnostics for tracked Rust files
+ast-grep-struct-fields:
+  python3 .config/ast-grep/check-rust-struct-field-limit.py

@@ -23,7 +23,10 @@
         flakeboxLib = flakebox.lib.mkLib pkgs {
           config = {
             github.ci.buildOutputs = [ ".#ci.${projectName}" ];
-            just.importPaths = [ "justfile-bfte" ];
+            just.importPaths = [
+              "justfile-bfte"
+              "justfile-ast-grep"
+            ];
             just.rules.watch.enable = false;
             # Stable nixpkgs Wild does not support flakebox's debug compression flags.
             linker.wild.enable = false;

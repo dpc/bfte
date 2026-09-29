@@ -63,6 +63,14 @@ Implemented:
 
 ![BFTE Web UI Screenshot](https://i.imgur.com/dboxXtC.png)
 
+## Development checks
+
+`just ast-grep-test` validates the imported structural rules and their
+regression fixtures. `just ast-grep crates` scans BFTE source on demand;
+source compliance is not yet a CI gate. See
+[the rule import notes](.config/ast-grep/README.md) for policy details and
+initial findings.
+
 ## Running
 
 BFTE is a standard Rust application. You can clone it and use `cargo` to build
