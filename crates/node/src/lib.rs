@@ -27,6 +27,8 @@ mod rpc_bincode;
 #[cfg(test)]
 mod rpc_bincode_tests;
 mod rpc_server;
+#[cfg(test)]
+mod rpc_server_tests;
 mod run_consensus;
 mod tables;
 mod ui_api;

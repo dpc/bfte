@@ -1,3 +1,4 @@
+use bfte_consensus::consensus::Consensus;
 use bfte_consensus_core::msg::{
     HistoryBlockRequest, WaitFinalityVoteRequest, WaitFinalityVoteResponse,
     WaitNotarizedBlockRequest, WaitNotarizedBlockResponse, WaitVoteRequest, WaitVoteResponse,
@@ -229,11 +230,24 @@ impl RpcServer {
             .await?;
 
         let node_ref = &self.handle.node_ref().into_boxed()?;
+        let resp = Self::wait_notarized_block(node_ref.consensus(), req).await?;
 
+        send.write_message_bounded::<WaitNotarizedBlockResponse>(&resp)
+            .await?;
+        Ok(())
+    }
+
+    /// Wait for the response predicate, including late certificates in skipped
+    /// rounds.
+    pub(super) async fn wait_notarized_block(
+        consensus: &Consensus,
+        req: WaitNotarizedBlockRequest,
+    ) -> RpcResult<WaitNotarizedBlockResponse> {
         let min_notarized_round = req.min_notarized_round;
 
-        let consensus = node_ref.consensus();
         let mut cur_round_rx = consensus.current_round_with_timeout_rx();
+        // Subscribe before querying so a commit between query and wait stays visible.
+        let mut new_votes_rx = consensus.new_votes_rx();
 
         // We can't respond with a vote until we reached or passed a given round
         cur_round_rx
@@ -241,22 +255,19 @@ impl RpcServer {
             .await
             .whatever_boxed_context("Shutting down")?;
 
-        let resp = loop {
+        loop {
             if let Some(resp) = consensus.get_notarized_block_resp(req).await {
-                break resp;
+                return Ok(resp);
             }
 
-            trace!(target: LOG_TARGET, "Waiting for more rounds");
-            cur_round_rx
-                .changed()
-                .await
-                .whatever_boxed_context("Shutting down")?;
-            trace!(target: LOG_TARGET, "Got more rounds");
-        };
-
-        send.write_message_bounded::<WaitNotarizedBlockResponse>(&resp)
-            .await?;
-        Ok(())
+            trace!(target: LOG_TARGET, "Waiting for more rounds or votes");
+            tokio::select! {
+                result = cur_round_rx.changed() => result,
+                result = new_votes_rx.changed() => result,
+            }
+            .whatever_boxed_context("Shutting down")?;
+            trace!(target: LOG_TARGET, "Got more rounds or votes");
+        }
     }
 
     #[instrument(
