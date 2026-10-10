@@ -1,5 +1,8 @@
 use maud::{Markup, html};
 
+#[cfg(test)]
+mod tests;
+
 #[bon::builder]
 pub(crate) fn labeled_input(
     name: &str,
@@ -15,7 +18,7 @@ pub(crate) fn labeled_input(
     let required = required.unwrap_or_default();
 
     html! {
-        label for=(name) { (label) }
+        label for=(id) { (label) }
         input
             type=(r#type) id=(id) name=(name) placeholder=[placeholder] required[required]
             autocomplete=[autocomplete]
@@ -36,7 +39,7 @@ pub(crate) fn labeled_textarea(
     let required = required.unwrap_or_default();
 
     html! {
-        label for=(name) { (label) }
+        label for=(id) { (label) }
         textarea
             id=(id) name=(name) placeholder=[placeholder] required[required]
             data-bind=[bind] {}
