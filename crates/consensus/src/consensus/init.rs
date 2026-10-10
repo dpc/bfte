@@ -14,8 +14,8 @@ use snafu::{ResultExt as _, Snafu};
 use super::Consensus;
 use super::ctx::{ConsensusReadDbOps as _, ConsensusWriteDbOps as _, InsertOutcome};
 use crate::tables::{
-    cons_blocks_notarized, cons_blocks_pinned, cons_blocks_proposals, cons_finality_consensus,
-    cons_finality_votes, cons_votes_block, cons_votes_dummy,
+    self, cons_blocks_notarized, cons_blocks_pinned, cons_blocks_proposals,
+    cons_finality_consensus, cons_finality_votes, cons_votes_block, cons_votes_dummy,
 };
 
 #[derive(Debug, Snafu)]
@@ -185,6 +185,16 @@ impl Consensus {
         tx.open_table(&crate::tables::cons_finality_certificate_cursor::TABLE)?;
         tx.open_table(&crate::tables::cons_finality_self_votes::TABLE)?;
         tx.open_table(&crate::tables::cons_application_frontier::TABLE)?;
+        tx.open_table(&tables::cons_history_archive::TABLE)?;
+        tx.open_table(&tables::cons_history_rounds::TABLE)?;
+        let mut ready = tx.open_table(&tables::cons_history_archive_ready::TABLE)?;
+        if ready.get(&())?.is_none() {
+            for entry in tx.open_table(&cons_blocks_notarized::TABLE)?.range(..)? {
+                let (_, block) = entry?;
+                tx.archive_notarized_block(block.value())?;
+            }
+            ready.insert(&(), &())?;
+        }
         Ok(())
     }
 }

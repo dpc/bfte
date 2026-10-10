@@ -26,6 +26,7 @@ use self::tables::{peer_addresses, peer_addresses_we_need, peer_addresses_we_tra
 use crate::handle::NodeRefError;
 use crate::peer_address::AddressUpdate;
 use crate::rpc::{ClientRpcExt as _, RPC_ID_PUSH_PEER_ADDR_UPDATE};
+use crate::rpc_bincode::WriteMessageBounded as _;
 
 pub const ALPN_BFTE_V1: &[u8] = b"bfte-p2p-v1";
 
@@ -306,7 +307,7 @@ impl ConnectionPool {
             .whatever_context("Failed to send node address gossip")?;
 
         conn.make_rpc_raw(RPC_ID_PUSH_PEER_ADDR_UPDATE, |mut w, _| async move {
-            w.write_message_bincode(&update).await?;
+            w.write_message_bounded(&update).await?;
             Ok(())
         })
         .await

@@ -3,6 +3,8 @@ mod ctx;
 mod finish_round;
 mod getters;
 mod handle_finality_vote;
+#[cfg(test)]
+mod handle_finality_vote_tests;
 mod handle_notarized_block;
 mod handle_vote;
 mod init;

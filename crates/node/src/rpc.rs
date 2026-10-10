@@ -4,8 +4,8 @@ use bfte_consensus_core::consensus_params::{
 };
 use bfte_consensus_core::federation_id::FederationId;
 use bfte_consensus_core::msg::{
-    WaitFinalityVoteRequest, WaitFinalityVoteResponse, WaitNotarizedBlockRequest,
-    WaitNotarizedBlockResponse, WaitVoteRequest, WaitVoteResponse,
+    HistoryBlockRequest, WaitFinalityVoteRequest, WaitFinalityVoteResponse,
+    WaitNotarizedBlockRequest, WaitNotarizedBlockResponse, WaitVoteRequest, WaitVoteResponse,
 };
 use bfte_consensus_core::peer::PeerPubkey;
 use bfte_consensus_core::signed::{Notarized, Signed};
@@ -13,14 +13,20 @@ use bfte_consensus_core::ver::ConsensusVersion;
 use bfte_util_error::WhateverResult;
 use bincode::{Decode, Encode};
 use iroh_dpc_rpc::RpcExt as _;
-use iroh_dpc_rpc::bincode::RpcExtBincode as _;
 use snafu::{ResultExt as _, whatever};
 
 use crate::peer_address::AddressUpdate;
+use crate::rpc_bincode::{RequestResponseBounded as _, WriteMessageBounded as _};
 
 /// Extension trait for RPC client methods on `iroh::endpoint::Connection`
 #[async_trait::async_trait]
 pub trait ClientRpcExt {
+    /// Fetch one certified target or ancestor within bounded frame/decode
+    /// limits.
+    async fn rpc_get_history_block(
+        &mut self,
+        request: HistoryBlockRequest,
+    ) -> WhateverResult<Option<WaitNotarizedBlockResponse>>;
     async fn rpc_get_block(&mut self, round: BlockRound) -> WhateverResult<Notarized<BlockHeader>>;
 
     async fn rpc_get_block_hashed(
@@ -64,6 +70,25 @@ pub trait ClientRpcExt {
 
 #[async_trait::async_trait]
 impl ClientRpcExt for iroh::endpoint::Connection {
+    async fn rpc_get_history_block(
+        &mut self,
+        request: HistoryBlockRequest,
+    ) -> WhateverResult<Option<WaitNotarizedBlockResponse>> {
+        let response: Option<WaitNotarizedBlockResponse> = self
+            .make_request_response_bincode(RPC_ID_GET_HISTORY_BLOCK, request)
+            .await
+            .whatever_context("Failed history block request")?;
+        if let Some(response) = &response {
+            let matches = match request {
+                HistoryBlockRequest::Round(round) => response.block.round == round,
+                HistoryBlockRequest::Hash(hash) => response.block.hash() == hash,
+            };
+            if !matches {
+                whatever!("History response does not match requested target or parent");
+            }
+        }
+        Ok(response)
+    }
     async fn rpc_get_block(&mut self, round: BlockRound) -> WhateverResult<Notarized<BlockHeader>> {
         let resp: Notarized<BlockHeader> = self
             .make_request_response_bincode(RPC_ID_GET_BLOCK, GetBlockRequest { round })
@@ -104,7 +129,7 @@ impl ClientRpcExt for iroh::endpoint::Connection {
         self.make_rpc_raw(
             RPC_ID_GET_CONSENSUS_PARAMS,
             move |mut w, mut r| async move {
-                w.write_message_bincode(&GetConsensusParamsRequest { round })
+                w.write_message_bounded(&GetConsensusParamsRequest { round })
                     .await?;
                 let resp = r
                     .read_message_bao(
@@ -232,6 +257,8 @@ pub const RPC_ID_PUSH_PEER_ADDR_UPDATE: u16 = 0x20;
 pub const RPC_ID_GET_PEER_ADDR_UPDATE: u16 = 0x21;
 pub const RPC_ID_GET_BLOCK: u16 = 0x23;
 pub const RPC_ID_GET_CONSENSUS_PARAMS: u16 = 0x24;
+/// Fetch a retained target or hash-addressed ancestor without waiting.
+pub const RPC_ID_GET_HISTORY_BLOCK: u16 = 0x25;
 
 /// Wait for the peer vote on the block in the round
 #[derive(Decode, Encode, Clone, Copy, PartialEq, Eq)]

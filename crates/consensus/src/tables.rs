@@ -8,6 +8,19 @@ use bfte_consensus_core::vote::SignedVote;
 use bfte_util_db::def_table;
 
 def_table! {
+    /// Certified headers remain hash-addressable after tentative suffix replacement.
+    cons_history_archive: BlockHash => Notarized<BlockHeader>
+}
+def_table! {
+    /// Find a certified target even if its tentative header was abandoned.
+    cons_history_rounds: BlockRound => BlockHash
+}
+def_table! {
+    /// One-time backfill of the hash archive from pre-existing canonical history.
+    cons_history_archive_ready: () => ()
+}
+
+def_table! {
     /// Tracks consensus database/schema version
     cons_db_version: () => u64
 }

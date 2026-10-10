@@ -1,3 +1,4 @@
+use bfte_consensus_core::bincode::{RPC_MESSAGE_BYTES_LIMIT, rpc_encoded_len};
 use bfte_consensus_core::block::BlockRound;
 use bfte_consensus_core::msg::{
     FINALITY_BATCH_LIMIT, FinalityVoteUpdate, WaitFinalityVoteRequest, WaitFinalityVoteResponse,
@@ -45,7 +46,9 @@ impl Consensus {
         peer: PeerPubkey,
         response: WaitFinalityVoteResponse,
     ) -> Result<(), DbTxError<ProcessFinalityError>> {
-        if response.updates.len() + response.certificates.len() > FINALITY_BATCH_LIMIT {
+        if response.updates.len() + response.certificates.len() > FINALITY_BATCH_LIMIT
+            || RPC_MESSAGE_BYTES_LIMIT < rpc_encoded_len(&response)
+        {
             return OversizedBatchSnafu.fail().context(TxSnafu);
         }
         let mut cursor = None;
@@ -250,18 +253,7 @@ impl Consensus {
                         }
                     }
                 }
-                let mut response = WaitFinalityVoteResponse {
-                    updates: Vec::new(),
-                    certificates: Vec::new(),
-                };
-                for (_, (vote, certificate)) in records.into_iter().take(FINALITY_BATCH_LIMIT) {
-                    if let Some(vote) = vote {
-                        response.updates.push(vote);
-                    }
-                    if let Some(certificate) = certificate {
-                        response.certificates.push(certificate);
-                    }
-                }
+                let response = bounded_response(records.into_values());
                 let missing_bridge =
                     later && response.updates.is_empty() && response.certificates.is_empty();
                 Ok((response, missing_bridge))
@@ -374,4 +366,39 @@ impl Consensus {
         }
         Ok(())
     }
+}
+
+pub(super) fn bounded_response(
+    records: impl Iterator<
+        Item = (
+            Option<Signed<FinalityVoteUpdate>>,
+            Option<Notarized<FinalityVoteUpdate>>,
+        ),
+    >,
+) -> WaitFinalityVoteResponse {
+    let mut response = WaitFinalityVoteResponse {
+        updates: Vec::new(),
+        certificates: Vec::new(),
+    };
+    // Reserve the largest possible pair of vector length prefixes.
+    let mut bytes = 18;
+    for (vote, certificate) in records {
+        let record_bytes = vote.as_ref().map_or(0, rpc_encoded_len)
+            + certificate.as_ref().map_or(0, rpc_encoded_len);
+        let count = response.updates.len()
+            + response.certificates.len()
+            + usize::from(vote.is_some())
+            + usize::from(certificate.is_some());
+        if FINALITY_BATCH_LIMIT < count || RPC_MESSAGE_BYTES_LIMIT < bytes + record_bytes {
+            break;
+        }
+        bytes += record_bytes;
+        if let Some(vote) = vote {
+            response.updates.push(vote);
+        }
+        if let Some(certificate) = certificate {
+            response.certificates.push(certificate);
+        }
+    }
+    response
 }

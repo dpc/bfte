@@ -1,7 +1,7 @@
 use bfte_consensus_core::block::{
     BlockHeader, BlockPayloadRaw, BlockRound, VerifyWithContentError,
 };
-use bfte_consensus_core::msg::WaitNotarizedBlockResponse;
+use bfte_consensus_core::msg::{HISTORY_BLOCK_LIMIT, WaitNotarizedBlockResponse};
 use bfte_consensus_core::peer::PeerIdx;
 use bfte_consensus_core::signed::{InvalidNotarizationError, Notarized, Signed};
 use bfte_db::ctx::WriteTransactionCtx;
@@ -13,10 +13,16 @@ use tracing::{Level, debug, instrument};
 use super::Consensus;
 use super::finish_round::RoundInvariantError;
 use crate::consensus::LOG_TARGET;
-use crate::consensus::ctx::{ConsensusReadDbOps as _, ConsensusWriteDbOps as _, InsertOutcome};
+use crate::consensus::ctx::{ConsensusReadDbOps, ConsensusWriteDbOps as _, InsertOutcome};
+use crate::tables;
 
 #[derive(Debug, Snafu)]
 pub enum ProcessNotarizedBlockError {
+    /// Recovery must fit the authenticated application horizon.
+    HistoryLimit,
+    /// Only a retained, authenticated finality proof can select a recovery
+    /// target.
+    MissingCertificate,
     /// Membership history does not yet authenticate this certificate.
     UnauthenticatedRound,
     /// A certified replacement would remove an activated finalized block.
@@ -76,36 +82,7 @@ impl Consensus {
         WaitNotarizedBlockResponse { block, payload }: WaitNotarizedBlockResponse,
     ) -> Result<(), DbTxError<ProcessNotarizedBlockError>> {
         let cur_round = ctx.get_current_round()?;
-        if !ctx.is_round_authenticated(block.round)? {
-            return UnauthenticatedRoundSnafu.fail().context(TxSnafu);
-        }
-
-        let block_round_consensus_params = ctx.get_consensus_params(block.round)?;
-        let block_round_consensus_params_hash = block_round_consensus_params.hash();
-        let block_round_consensus_params_len = block_round_consensus_params.len();
-
-        if block
-            .sigs
-            .keys()
-            .any(|idx| idx.as_usize() >= block_round_consensus_params.peers.len())
-        {
-            return Err(InvalidNotarizationError::NotEnoughSignatures)
-                .context(InvalidSignaturesSnafu)
-                .context(TxSnafu);
-        }
-        block
-            .verify_sigs(&block_round_consensus_params)
-            .context(InvalidSignaturesSnafu)
-            .context(TxSnafu)?;
-
-        block
-            .verify_with_content(
-                block_round_consensus_params_hash,
-                block_round_consensus_params_len,
-                &payload,
-            )
-            .context(InvalidNotarizedContentSnafu)
-            .context(TxSnafu)?;
+        verify_block(ctx, &block, &payload)?;
 
         if block.is_dummy() {
             // We only accept notarized dummy blocks for the current round
@@ -217,6 +194,106 @@ impl Consensus {
         Ok(())
     }
 
+    /// Authenticate one fetched ancestor before retaining it in a transient
+    /// stage. Installation rechecks authentication and all ancestry in its
+    /// transaction.
+    pub async fn verify_history_block(
+        &self,
+        response: &WaitNotarizedBlockResponse,
+    ) -> ProcessNotarizedBlockResult<()> {
+        self.db
+            .read_with_expect_falliable(|ctx| {
+                if response.block.is_dummy() {
+                    return WrongParentSnafu.fail().context(TxSnafu);
+                }
+                verify_block(ctx, &response.block, &response.payload)
+            })
+            .await
+    }
+
+    /// Atomically replace the tentative suffix with oldest-first certified
+    /// history connecting the activated anchor to a retained finality proof.
+    /// Failed or stale fetches never partially rewrite canonical history.
+    pub async fn install_finality_history(
+        &self,
+        history: Vec<WaitNotarizedBlockResponse>,
+    ) -> ProcessNotarizedBlockResult<()> {
+        if history.is_empty() || HISTORY_BLOCK_LIMIT < history.len() {
+            return HistoryLimitSnafu.fail();
+        }
+        self.db
+            .write_with_expect_falliable(|ctx| {
+                let target = history.last().expect("Nonempty").block.round;
+                let boundary = ctx.get_finality_consensus()?.unwrap_or_default();
+                if target < boundary {
+                    return Ok(());
+                }
+                if ctx
+                    .open_table(&tables::cons_finality_certificates::TABLE)?
+                    .get(&target)?
+                    .is_none()
+                {
+                    return MissingCertificateSnafu.fail().context(TxSnafu);
+                }
+                let mut previous = ctx.get_prev_notarized_block(boundary)?;
+                for response in &history {
+                    let block = response.block.inner;
+                    if block.round < boundary || block.is_dummy() {
+                        return FinalizedConflictSnafu.fail().context(TxSnafu);
+                    }
+                    verify_block(ctx, &response.block, &response.payload)?;
+                    if !block.does_directly_extend(previous) {
+                        return WrongParentSnafu.fail().context(TxSnafu);
+                    }
+                    previous = Some(block);
+                }
+                for entry in ctx
+                    .open_table(&tables::cons_blocks_pinned::TABLE)?
+                    .range(boundary..=target)?
+                {
+                    let (round, hash) = entry?;
+                    if !history.iter().any(|response| {
+                        response.block.round == round.value()
+                            && response.block.hash() == hash.value()
+                    }) {
+                        return Err(ProcessNotarizedBlockError::RoundInvariant {
+                            source: RoundInvariantError::PinnedMismatch,
+                        })
+                        .context(TxSnafu);
+                    }
+                }
+                let retain_descendants = ctx
+                    .get_next_notarized_block(target.next_expect())?
+                    .is_some_and(|block| block.does_directly_extend(previous));
+                let rounds = ctx
+                    .open_table(&tables::cons_blocks_notarized::TABLE)?
+                    .range(boundary..)?
+                    .map(|entry| entry.map(|(round, _)| round.value()))
+                    .collect::<Result<Vec<_>, _>>()?;
+                for round in rounds {
+                    if target < round {
+                        if retain_descendants {
+                            continue;
+                        }
+                        if ctx.get_pinned_block(round)?.is_some() {
+                            return Err(ProcessNotarizedBlockError::RoundInvariant {
+                                source: RoundInvariantError::PinnedMismatch,
+                            })
+                            .context(TxSnafu);
+                        }
+                    }
+                    ctx.delete_notarized_block(round)?;
+                }
+                for response in history {
+                    self.insert_notarized_block(ctx, response.block, response.payload)?;
+                }
+                self.check_round_end(ctx, ctx.get_current_round()?)
+                    .map_err(DbTxError::tx_into)?;
+                Ok(())
+            })
+            .await
+    }
+
     fn insert_notarized_block(
         &self,
         ctx: &WriteTransactionCtx,
@@ -240,7 +317,37 @@ impl Consensus {
                 },
             )?;
         }
+        ctx.archive_notarized_block(block.inner)?;
         self.notify_new_votes(ctx);
         Ok(())
     }
+}
+
+fn verify_block(
+    ctx: &impl ConsensusReadDbOps,
+    block: &Notarized<BlockHeader>,
+    payload: &BlockPayloadRaw,
+) -> Result<(), DbTxError<ProcessNotarizedBlockError>> {
+    if !ctx.is_round_authenticated(block.round)? {
+        return UnauthenticatedRoundSnafu.fail().context(TxSnafu);
+    }
+    let params = ctx.get_consensus_params(block.round)?;
+    if block
+        .sigs
+        .keys()
+        .any(|idx| idx.as_usize() >= params.peers.len())
+    {
+        return Err(InvalidNotarizationError::NotEnoughSignatures)
+            .context(InvalidSignaturesSnafu)
+            .context(TxSnafu);
+    }
+    block
+        .verify_sigs(&params)
+        .context(InvalidSignaturesSnafu)
+        .context(TxSnafu)?;
+    block
+        .verify_with_content(params.hash(), params.len(), payload)
+        .context(InvalidNotarizedContentSnafu)
+        .context(TxSnafu)?;
+    Ok(())
 }

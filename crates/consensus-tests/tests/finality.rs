@@ -4,8 +4,9 @@ use bfte_consensus::consensus::Consensus;
 use bfte_consensus_core::block::{BlockHeader, BlockPayloadRaw, BlockRound};
 use bfte_consensus_core::consensus_params::ConsensusParams;
 use bfte_consensus_core::msg::{
-    FINALITY_BATCH_LIMIT, FinalityVoteUpdate, WaitFinalityVoteRequest, WaitFinalityVoteResponse,
-    WaitNotarizedBlockRequest, WaitNotarizedBlockResponse, WaitVoteResponse,
+    FINALITY_BATCH_LIMIT, FinalityVoteUpdate, HISTORY_BLOCK_LIMIT, HistoryBlockRequest,
+    WaitFinalityVoteRequest, WaitFinalityVoteResponse, WaitNotarizedBlockRequest,
+    WaitNotarizedBlockResponse, WaitVoteResponse,
 };
 use bfte_consensus_core::peer::{PeerIdx, PeerSeckey};
 use bfte_consensus_core::signed::{Notarized, Signable as _, Signed};
@@ -136,6 +137,271 @@ async fn notarize(node: &Consensus, keys: &[PeerSeckey]) -> BoxedErrorResult<Blo
     )
     .await?;
     Ok(block)
+}
+
+/// Missing, corrupt and over-budget suffixes leave canonical history untouched;
+/// the full authenticated horizon still installs in one transaction.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn bounded_atomic_history_recovery() -> BoxedErrorResult<()> {
+    let fixture = Fixture::new(1);
+    let server = fixture.node(None).await?;
+    let client = fixture.node(None).await?;
+    let mut history = Vec::new();
+    for _ in 0..HISTORY_BLOCK_LIMIT {
+        let block = notarize(&server, &fixture.keys).await?;
+        history.push(
+            server
+                .get_history_block(HistoryBlockRequest::Hash(block.hash()))
+                .await
+                .unwrap(),
+        );
+    }
+    let target = history.last().unwrap().block.round;
+    assert!(
+        client
+            .install_finality_history(history.clone())
+            .await
+            .is_err()
+    );
+    client
+        .process_finality_vote_update_response(
+            fixture.keys[0].pubkey(),
+            proof(fixture.certificate(target)),
+        )
+        .await?;
+    let mut oversized = history.clone();
+    oversized.push(history.last().unwrap().clone());
+    assert!(client.install_finality_history(oversized).await.is_err());
+    assert!(client.install_finality_history(Vec::new()).await.is_err());
+    assert!(
+        client
+            .install_finality_history(history[1..].to_vec())
+            .await
+            .is_err()
+    );
+    let mut corrupt = history.clone();
+    corrupt[HISTORY_BLOCK_LIMIT / 2].block.sigs.clear();
+    assert!(client.install_finality_history(corrupt).await.is_err());
+    let mut reversed = history.clone();
+    reversed.reverse();
+    assert!(client.install_finality_history(reversed).await.is_err());
+    assert!(
+        client
+            .get_prev_notarized_block(BlockRound::MAX)
+            .await
+            .is_none()
+    );
+    assert!(
+        client
+            .get_next_finalized_block(BlockRound::ZERO)
+            .await
+            .is_none()
+    );
+    assert_eq!(client.get_current_round().await, BlockRound::ZERO);
+    assert_eq!(client.pending_finality_history_target().await, Some(target));
+    client.install_finality_history(history.clone()).await?;
+    assert_eq!(
+        client.get_finality_consensus().await,
+        Some(target.next_expect())
+    );
+    for expected in &history {
+        let actual = client
+            .get_next_finalized_block(expected.block.round)
+            .await
+            .unwrap();
+        assert_eq!(actual.block.inner, expected.block.inner);
+    }
+    assert!(
+        client
+            .get_next_finalized_block(target.next_expect())
+            .await
+            .is_none()
+    );
+    // A duplicate stage fetched before activation is harmless.
+    client.install_finality_history(history).await?;
+    let future = BlockHeader::builder()
+        .consensus_params(&fixture.params)
+        .round(target.next_expect())
+        .payload(&BlockPayloadRaw::empty())
+        .timestamp(Timestamp::ZERO)
+        .build();
+    let future = WaitNotarizedBlockResponse {
+        block: Notarized::new(future, [(PeerIdx::MIN, future.sign_with(fixture.keys[0]))]),
+        payload: BlockPayloadRaw::empty(),
+    };
+    assert!(client.verify_history_block(&future).await.is_err());
+    Ok(())
+}
+
+/// A stale or malicious suffix cannot cross an activated anchor, even when its
+/// injected signatures pass cryptographic verification.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn recovery_rechecks_activated_anchor_and_pins() -> BoxedErrorResult<()> {
+    let fixture = Fixture::new(1);
+    let server = fixture.node(None).await?;
+    let first = notarize(&server, &fixture.keys).await?;
+    let second = notarize(&server, &fixture.keys).await?;
+    let client = Consensus::init(
+        &fixture.params,
+        Database::new_in_memory().await?.into(),
+        Some((BlockRound::ZERO, first.hash())),
+    )
+    .await?;
+    let detached = BlockHeader::builder()
+        .consensus_params(&fixture.params)
+        .round(second.round)
+        .payload(&BlockPayloadRaw::empty())
+        .timestamp(Timestamp::ZERO)
+        .build();
+    let detached = WaitNotarizedBlockResponse {
+        block: Notarized::new(
+            detached,
+            [(PeerIdx::MIN, detached.sign_with(fixture.keys[0]))],
+        ),
+        payload: BlockPayloadRaw::empty(),
+    };
+    client
+        .process_finality_vote_update_response(
+            fixture.keys[0].pubkey(),
+            proof(fixture.certificate(second.round)),
+        )
+        .await?;
+    assert!(
+        client
+            .install_finality_history(vec![detached.clone()])
+            .await
+            .is_err()
+    );
+    assert!(
+        client
+            .get_prev_notarized_block(BlockRound::MAX)
+            .await
+            .is_none()
+    );
+    client
+        .process_notarized_block_response(
+            PeerIdx::MIN,
+            server
+                .get_history_block(HistoryBlockRequest::Hash(first.hash()))
+                .await
+                .unwrap(),
+        )
+        .await?;
+    client
+        .process_finality_vote_update_response(
+            fixture.keys[0].pubkey(),
+            proof(fixture.certificate(first.round)),
+        )
+        .await?;
+    assert_eq!(client.finalized_history_anchor().await, Some(first));
+    assert!(
+        client
+            .install_finality_history(vec![detached])
+            .await
+            .is_err()
+    );
+    client
+        .install_finality_history(vec![
+            server
+                .get_history_block(HistoryBlockRequest::Hash(second.hash()))
+                .await
+                .unwrap(),
+        ])
+        .await?;
+    assert_eq!(client.finalized_history_anchor().await, Some(second));
+    assert_eq!(
+        client
+            .get_next_finalized_block(BlockRound::ZERO)
+            .await
+            .unwrap()
+            .block
+            .inner,
+        first
+    );
+    Ok(())
+}
+
+/// Tentative pins survive failed replacement, and concurrent normal history
+/// progress is preserved when an older fetched stage finally arrives.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn recovery_preserves_pinned_and_newer_tails() -> BoxedErrorResult<()> {
+    let fixture = Fixture::new(1);
+    let node = fixture.node(None).await?;
+    let first = notarize(&node, &fixture.keys).await?;
+    let dummy = BlockHeader::new_dummy(1.into(), &fixture.params);
+    node.process_notarized_block_response(
+        PeerIdx::MIN,
+        WaitNotarizedBlockResponse {
+            block: Notarized::new(dummy, [(PeerIdx::MIN, dummy.sign_with(fixture.keys[0]))]),
+            payload: BlockPayloadRaw::empty(),
+        },
+    )
+    .await?;
+    let tail = notarize(&node, &fixture.keys).await?;
+    let db = node.db().clone();
+    drop(node);
+    let node = Consensus::init(&fixture.params, db, Some((tail.round, tail.hash()))).await?;
+    let replacement = BlockHeader::builder()
+        .consensus_params(&fixture.params)
+        .round(1.into())
+        .payload(&BlockPayloadRaw::empty())
+        .timestamp(Timestamp::ZERO)
+        .build();
+    node.process_finality_vote_update_response(
+        fixture.keys[0].pubkey(),
+        proof(fixture.certificate(replacement.round)),
+    )
+    .await?;
+    assert!(
+        node.install_finality_history(vec![WaitNotarizedBlockResponse {
+            block: Notarized::new(
+                replacement,
+                [(PeerIdx::MIN, replacement.sign_with(fixture.keys[0]))]
+            ),
+            payload: BlockPayloadRaw::empty(),
+        }])
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        node.get_prev_notarized_block(BlockRound::MAX).await,
+        Some(tail)
+    );
+    assert_eq!(
+        node.get_next_notarized_block(BlockRound::ZERO).await,
+        Some(first)
+    );
+    assert!(
+        node.get_next_finalized_block(BlockRound::ZERO)
+            .await
+            .is_none()
+    );
+
+    let server = fixture.node(None).await?;
+    let first = notarize(&server, &fixture.keys).await?;
+    let first_response = server
+        .get_history_block(HistoryBlockRequest::Hash(first.hash()))
+        .await
+        .unwrap();
+    let client = fixture.node(None).await?;
+    client
+        .process_finality_vote_update_response(
+            fixture.keys[0].pubkey(),
+            proof(fixture.certificate(first.round)),
+        )
+        .await?;
+    let staged = vec![first_response.clone()];
+    client
+        .process_notarized_block_response(PeerIdx::MIN, first_response)
+        .await?;
+    let newer = notarize(&client, &fixture.keys).await?;
+    client.install_finality_history(staged).await?;
+    assert_eq!(
+        client.get_prev_notarized_block(BlockRound::MAX).await,
+        Some(newer)
+    );
+    assert_eq!(client.finalized_history_anchor().await, Some(first));
+    Ok(())
 }
 
 /// Dummy release and finality authorization remain exclusive across restart,
@@ -387,11 +653,12 @@ async fn bounded_archive_catchup_after_pruning_and_restart() -> BoxedErrorResult
             next.into()
         );
         while next <= last {
-            let request = client.pending_finality_history_request().await.unwrap();
-            let block = server.get_notarized_block_resp(request).await.unwrap();
-            client
-                .process_notarized_block_response(PeerIdx::MIN, block)
-                .await?;
+            let target = client.pending_finality_history_target().await.unwrap();
+            let block = server
+                .get_history_block(HistoryBlockRequest::Round(target))
+                .await
+                .unwrap();
+            client.install_finality_history(vec![block]).await?;
             next += 1;
         }
         apply(&client, next.into()).await;

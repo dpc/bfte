@@ -4,7 +4,7 @@ use bfte_consensus_core::block::{
 };
 use bfte_consensus_core::consensus_params::{ConsensusParams, ConsensusParamsHash};
 use bfte_consensus_core::peer::{PeerIdx, PeerPubkey};
-use bfte_consensus_core::signed::Signed;
+use bfte_consensus_core::signed::{Notarized, Signed};
 use bfte_consensus_core::vote::SignedVote;
 use bfte_db::ctx::WriteTransactionCtx;
 use bfte_db::error::DbResult;
@@ -59,6 +59,7 @@ pub(crate) trait ConsensusReadDbOps {
 }
 
 pub(crate) trait ConsensusWriteDbOps {
+    fn archive_notarized_block(&self, block: BlockHeader) -> DbResult<()>;
     fn insert_consensus_params(
         &self,
         round: BlockRound,
@@ -339,6 +340,14 @@ impl_consensus_read_db_ops!(ReadTransaction);
 impl_consensus_read_db_ops!(WriteTransactionCtx);
 
 impl ConsensusWriteDbOps for WriteTransactionCtx {
+    fn archive_notarized_block(&self, block: BlockHeader) -> DbResult<()> {
+        let certified = Notarized::new(block, self.get_votes_proposal(block.round)?);
+        self.open_table(&tables::cons_history_archive::TABLE)?
+            .insert(&block.hash(), &certified)?;
+        self.open_table(&tables::cons_history_rounds::TABLE)?
+            .insert(&block.round, &block.hash())?;
+        Ok(())
+    }
     fn insert_consensus_params(
         &self,
         round: BlockRound,

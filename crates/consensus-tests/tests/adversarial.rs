@@ -2,7 +2,9 @@ mod support;
 
 use bfte_consensus_core::block::{BlockHeader, BlockRound};
 use bfte_consensus_core::consensus_params::ConsensusParams;
-use bfte_consensus_core::msg::{FinalityVoteUpdate, WaitFinalityVoteResponse, WaitVoteResponse};
+use bfte_consensus_core::msg::{
+    FinalityVoteUpdate, HistoryBlockRequest, WaitFinalityVoteResponse, WaitVoteResponse,
+};
 use bfte_consensus_core::peer::PeerIdx;
 use bfte_consensus_core::signed::Signed;
 use bfte_util_error::BoxedErrorResult;
@@ -54,13 +56,77 @@ async fn reliable_round(
     Ok(block)
 }
 
+/// Let two honest peers and the selectively helpful Byzantine peer make
+/// progress while the third honest peer remains partitioned.
+async fn partitioned_round(
+    h: &mut Harness,
+    peers: [usize; 2],
+    round: u64,
+    parent: BlockHeader,
+) -> BoxedErrorResult<Option<BlockHeader>> {
+    let d = h.byzantine;
+    let leader = h.params.leader_idx(round.into()).as_usize();
+    if leader != d && !peers.contains(&leader) {
+        let dummy = BlockHeader::new_dummy(round.into(), &h.params);
+        let mut votes = Vec::new();
+        for from in [peers[0], peers[1], d] {
+            votes.push((from, h.release(from, dummy, false).await?));
+        }
+        for to in peers {
+            for (from, vote) in &votes {
+                if *from != to {
+                    h.send(*from, to, vote.clone()).await?;
+                }
+            }
+        }
+        return Ok(None);
+    }
+    let block = h.block(round, Some(parent));
+    let proposal = h.release(leader, block, true).await?;
+    for to in peers {
+        if to != leader {
+            h.send(leader, to, proposal.clone()).await?;
+        }
+    }
+    let mut votes = Vec::new();
+    for from in [peers[0], peers[1], d] {
+        votes.push((from, h.release(from, block, false).await?));
+    }
+    for to in peers {
+        for (from, vote) in &votes {
+            if *from != to && h.node(to).get_current_round().await == round.into() {
+                h.send(*from, to, vote.clone()).await?;
+            }
+        }
+    }
+    let mut proofs = Vec::new();
+    for from in peers {
+        proofs.push((from, h.sign_finality(from).await?));
+    }
+    proofs.push((
+        d,
+        Message::Finality(WaitFinalityVoteResponse {
+            updates: vec![Signed::new_sign(FinalityVoteUpdate(block.round), h.keys[d])],
+            certificates: Vec::new(),
+        }),
+    ));
+    for to in peers {
+        for (from, proof) in &proofs {
+            if *from != to {
+                h.send(*from, to, proof.clone()).await?;
+            }
+        }
+    }
+    Ok(Some(block))
+}
+
 /// Encode the original legal timeout fork, then vary restart/delivery
 /// boundaries. The faulty leader reveals just enough signatures to notarize X
 /// at A, while B/C time out and notarize parentless Y. Only Y can obtain exact
 /// finality.
 #[test_log::test(tokio::test(flavor = "multi_thread"))]
 async fn selective_revelation_restart_and_reliable_recovery() -> BoxedErrorResult<()> {
-    for schedule in 0..6 {
+    for schedule in 0..7 {
         let mut h = Harness::new().await?;
         let d = h.byzantine;
         let next_leader = h.params.leader_idx(1.into()).as_usize();
@@ -118,6 +184,51 @@ async fn selective_revelation_restart_and_reliable_recovery() -> BoxedErrorResul
         h.send(d, c, dy).await?;
         assert!(h.outputs[a].is_empty());
         assert_eq!(h.outputs[b], vec![y]);
+
+        if schedule == 6 {
+            let mut parent = y;
+            let mut round = 2;
+            while h.outputs[b].len() < 4 {
+                if let Some(block) = partitioned_round(&mut h, [b, c], round, parent).await? {
+                    parent = block;
+                }
+                round += 1;
+            }
+            let Message::Finality(mut proof) = h.evidence(b).await else {
+                unreachable!()
+            };
+            proof.updates.clear();
+            proof
+                .certificates
+                .retain(|certificate| certificate.inner.0 == parent.round);
+            h.send(b, a, Message::Finality(proof)).await?;
+            assert!(h.outputs[a].is_empty());
+            // A still has X; the certified target has three missing ancestors.
+            // A single ordinary tip import cannot connect this history.
+            let Message::History(target) = h.history(b, parent.round.to_number()).await else {
+                unreachable!()
+            };
+            assert!(
+                h.node(a)
+                    .process_notarized_block_response(PeerIdx::new(b.try_into()?), target)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(h.recover_history(b, a, true).await?, 4);
+            h.restart(a).await?;
+            let abandoned = h
+                .node(a)
+                .get_history_block(HistoryBlockRequest::Hash(x.hash()))
+                .await
+                .unwrap();
+            assert_eq!(abandoned.block.inner, x);
+            assert_eq!(h.outputs[a], h.outputs[b]);
+            for _ in 0..3 {
+                parent = reliable_round(&mut h, round, parent, 0).await?;
+                round += 1;
+            }
+            continue;
+        }
 
         let proof = h.evidence(b).await;
         let history = h.history(b, 1).await;
@@ -190,7 +301,7 @@ async fn dummy_only_bootstrap_stops_at_existing_horizon() -> BoxedErrorResult<()
         assert!(h.outputs[peer].is_empty());
         assert!(
             h.node(peer)
-                .pending_finality_history_request()
+                .pending_finality_history_target()
                 .await
                 .is_none()
         );

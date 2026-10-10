@@ -2,13 +2,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use backon::Retryable as _;
-use bfte_consensus_core::msg::WaitFinalityVoteRequest;
-use bfte_consensus_core::peer::{PeerIdx, PeerPubkey};
+use bfte_consensus_core::block::BlockRound;
+use bfte_consensus_core::msg::{
+    HISTORY_BLOCK_LIMIT, HistoryBlockRequest, WaitFinalityVoteRequest, WaitNotarizedBlockResponse,
+};
+use bfte_consensus_core::peer::PeerPubkey;
 use bfte_consensus_core::signed::Signed;
 use bfte_util_error::fmt::FmtCompact as _;
 use bfte_util_error::{Whatever, WhateverResult};
 use n0_future::task::AbortOnDropHandle;
-use snafu::ResultExt as _;
+use snafu::{OptionExt as _, ResultExt as _, whatever};
 use tracing::{debug, instrument};
 
 use crate::rpc::ClientRpcExt as _;
@@ -91,18 +94,12 @@ impl Node {
             .await
             .whatever_context("Failed to query finality vote")?;
 
-        if let Some(request) = self.consensus().pending_finality_history_request().await {
-            let response = tokio::select! {
-                response = conn.rpc_wait_notarized_block(request.cur_round, request.min_notarized_round) => response?,
-                _ = changed.changed() => return Ok(()),
-            };
-            // The transport peer need not belong to this historical committee;
-            // the core verifies every signature against the block's own round.
-            self.consensus()
-                .process_notarized_block_response(PeerIdx::MIN, response)
-                .await
-                .whatever_context("Failed to install finality certificate history")?;
-            return Ok(());
+        {
+            let _recovery = self.history_recovery.lock().await;
+            if let Some(target) = self.consensus().pending_finality_history_target().await {
+                self.recover_finality_history(&mut conn, target).await?;
+                return Ok(());
+            }
         }
 
         let resp = tokio::select! {
@@ -113,7 +110,7 @@ impl Node {
                 loop {
                     if changed.changed().await.is_err() { std::future::pending::<()>().await; }
                     if self.consensus().authenticated_round_limit().await != before
-                        || self.consensus().pending_finality_history_request().await.is_some()
+                        || self.consensus().pending_finality_history_target().await.is_some()
                     { break; }
                 }
             } => return Ok(()),
@@ -130,5 +127,54 @@ impl Node {
             .await
             .whatever_context("Failed to process finality vote update")?;
         Ok(())
+    }
+
+    async fn recover_finality_history(
+        &self,
+        conn: &mut iroh::endpoint::Connection,
+        target: BlockRound,
+    ) -> WhateverResult<()> {
+        let anchor = self.consensus().finalized_history_anchor().await;
+        let mut request = HistoryBlockRequest::Round(target);
+        let mut history: Vec<WaitNotarizedBlockResponse> = Vec::new();
+        loop {
+            if history.len() == HISTORY_BLOCK_LIMIT {
+                whatever!("History exceeds authenticated suffix limit");
+            }
+            // Bound each request rather than imposing a shorter whole-suffix
+            // deadline on larger valid histories. At most 32 requests hold the
+            // shared stage; failed peers release it before retry backoff.
+            let response =
+                tokio::time::timeout(Duration::from_secs(30), conn.rpc_get_history_block(request))
+                    .await
+                    .whatever_context("History request timed out")??
+                    .whatever_context("Peer does not retain the requested history")?;
+            // The transport peer need not belong to the historical committee.
+            // Authenticate before following any remotely supplied parent hash.
+            self.consensus()
+                .verify_history_block(&response)
+                .await
+                .whatever_context("Invalid certified ancestor")?;
+            let block = response.block.inner;
+            if target < block.round || anchor.is_some_and(|anchor| block.round <= anchor.round) {
+                whatever!("History does not descend toward the activated anchor");
+            }
+            if let Some(child) = history.last() {
+                if !child.block.does_directly_extend(Some(block)) {
+                    whatever!("Disconnected certified ancestor");
+                }
+            }
+            let connected = block.does_directly_extend(anchor);
+            request = HistoryBlockRequest::Hash(block.prev_block_hash);
+            history.push(response);
+            if connected {
+                history.reverse();
+                self.consensus()
+                    .install_finality_history(history)
+                    .await
+                    .whatever_context("Failed to install certified suffix")?;
+                return Ok(());
+            }
+        }
     }
 }

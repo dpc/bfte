@@ -111,6 +111,41 @@ history and payloads remain available for catch-up. All complete finality
 certificates are currently retained, including bridges across committee changes;
 this is not constant-space history storage.
 
+Pending history recovery starts from the earliest authenticated finality
+certificate's **round**, not the tentative tip. The source returns that round's
+QC/header/payload, then serves each missing parent by hash. The receiver verifies
+each round's committee, signatures, content and parent link before retaining it.
+Only an entire suffix connected to the activated anchor can replace tentative
+history, in one transaction that rechecks the anchor, finality proof and pins.
+Interrupted or invalid fetches do not change canonical history. Abandoned
+certified headers/QCs and payloads remain retrievable by hash, including after
+restart; the round index also preserves abandoned certified targets.
+
+The node serializes ancestry recovery across peer tasks. One transient stage
+holds at most 32 responses, derived from the existing authenticated application
+horizon, not an additional ahead-of-frontier restriction. Each response uses the
+RPC library's existing 1,000,000-byte frame limit and a node-owned 2,000,000-byte
+decoder allocation-claim limit. The pinned library's default typed decoder
+incorrectly allowed 4 GiB claims; node RPCs now bypass it using the same wire
+encoding with the tighter budget. Outgoing typed messages are size-checked
+before allocating the encode buffer. A stage holds at most 32 bounded responses,
+plus temporary decode/transport overhead. A per-request 30-second deadline releases stalled
+peer work; failures discard the stage and let other peers retry. The source of
+an installed target retains its whole ancestry. Recovery assumes such a source
+is reachable and individual requests complete within this deadline. Finality
+evidence has both a 64-record combined limit and byte-aware pagination below
+the frame limit, preserving certificate/vote cursor order even for large committees.
+Pending unauthenticated votes/proofs are rejected by the existing round horizon.
+There is deliberately no total bound on certified archives or bridge proofs.
+
+Application consumption uses one activated-history API returning a block and
+payload from the same snapshot, rather than combining an arbitrary notarized
+getter with a separately observed finality scalar. A new archive index is
+backfilled once from existing canonical version-1 history on open; this cannot
+recreate headers already discarded before the index existed. Old software
+cannot serve the new history RPC. Recovery requires an upgraded history source;
+there is no new signature domain or membership trust assumption.
+
 The application mirrors its completed-effects frontier transactionally into
 core consensus. Given frontier `a` (all rounds before `a` processed), committee
 extrapolation is accepted only for `R < a + 32`, using the existing minimum
@@ -152,4 +187,3 @@ To avoid producing round and blocks without any activity, the round timeout
 is delayed until either the peer itself has pending consensus items,
 or enough dummy votes from other peers, or just the leader itself were
 already collected.
-

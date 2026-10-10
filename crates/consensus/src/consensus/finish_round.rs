@@ -74,6 +74,7 @@ impl Consensus {
                         "Round produced a block"
                     );
                     ctx.insert_notarized_block(cur_round, proposal, None)?;
+                    ctx.archive_notarized_block(proposal)?;
                     if cur_round == cur_round_start {
                         self.authorize_finality_tx(ctx, cur_round)?;
                     }

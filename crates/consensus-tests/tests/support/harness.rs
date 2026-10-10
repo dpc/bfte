@@ -5,8 +5,8 @@ use bfte_consensus::consensus::Consensus;
 use bfte_consensus_core::block::{BlockHeader, BlockPayloadRaw, BlockRound};
 use bfte_consensus_core::consensus_params::ConsensusParams;
 use bfte_consensus_core::msg::{
-    WaitFinalityVoteRequest, WaitFinalityVoteResponse, WaitNotarizedBlockRequest,
-    WaitNotarizedBlockResponse, WaitVoteResponse,
+    HISTORY_BLOCK_LIMIT, HistoryBlockRequest, WaitFinalityVoteRequest, WaitFinalityVoteResponse,
+    WaitNotarizedBlockRequest, WaitNotarizedBlockResponse, WaitVoteResponse,
 };
 use bfte_consensus_core::peer::{PeerIdx, PeerSeckey};
 use bfte_consensus_core::signed::Signed;
@@ -199,6 +199,66 @@ impl Harness {
         )
     }
 
+    /// Fetch a certified target backwards, dropping one incomplete stage across
+    /// a real receiver restart before retrying. No partial history is
+    /// installed.
+    pub async fn recover_history(
+        &mut self,
+        from: usize,
+        to: usize,
+        restart: bool,
+    ) -> BoxedErrorResult<usize> {
+        let target = self
+            .node(to)
+            .pending_finality_history_target()
+            .await
+            .unwrap();
+        let anchor = self.node(to).finalized_history_anchor().await;
+        let before = self
+            .node(to)
+            .get_prev_notarized_block(BlockRound::MAX)
+            .await;
+        if restart {
+            let response = self
+                .node(from)
+                .get_history_block(HistoryBlockRequest::Round(target))
+                .await
+                .unwrap();
+            self.node(to).verify_history_block(&response).await?;
+            assert_eq!(
+                self.node(to)
+                    .get_prev_notarized_block(BlockRound::MAX)
+                    .await,
+                before
+            );
+            self.restart(to).await?;
+        }
+        let mut request = HistoryBlockRequest::Round(target);
+        let mut history = Vec::new();
+        loop {
+            assert!(history.len() < HISTORY_BLOCK_LIMIT);
+            let response = self.node(from).get_history_block(request).await.unwrap();
+            self.node(to).verify_history_block(&response).await?;
+            let connected = response.block.does_directly_extend(anchor);
+            request = HistoryBlockRequest::Hash(response.block.prev_block_hash);
+            history.push(response);
+            assert_eq!(
+                self.node(to)
+                    .get_prev_notarized_block(BlockRound::MAX)
+                    .await,
+                before
+            );
+            if connected {
+                break;
+            }
+        }
+        let count = history.len();
+        history.reverse();
+        self.node(to).install_finality_history(history).await?;
+        self.observe().await;
+        Ok(count)
+    }
+
     /// Delay a packet; removal shifts the indices of subsequent queued packets.
     pub fn enqueue(&mut self, from: usize, to: usize, message: Message) -> usize {
         let index = self.packets.len();
@@ -287,10 +347,10 @@ impl Harness {
                 .last()
                 .map_or(0, |block| block.round.to_number() + 1);
             for round in start..end {
-                if let Some(block) = self.node(peer).get_finalized_block(round.into()).await
-                    && block.round == round.into()
+                if let Some(block) = self.node(peer).get_next_finalized_block(round.into()).await
+                    && block.block.round == round.into()
                 {
-                    self.outputs[peer].push(block.inner);
+                    self.outputs[peer].push(block.block.inner);
                 }
             }
             if end != 0 {

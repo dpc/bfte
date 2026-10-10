@@ -1,5 +1,26 @@
 use bincode::config;
 
+/// Ordinary frames accepted by the pinned RPC transport, in bytes.
+pub const RPC_MESSAGE_BYTES_LIMIT: usize = 1_000_000;
+/// Bound decoder container claims as well as the separately bounded wire frame.
+pub const RPC_DECODE_BYTES_LIMIT: usize = 2 * RPC_MESSAGE_BYTES_LIMIT;
+/// Preserve the transport's encoding while correcting its excessive decode
+/// limit.
+pub const RPC_BINCODE_CONFIG: config::Configuration<
+    config::BigEndian,
+    config::Varint,
+    config::Limit<RPC_DECODE_BYTES_LIMIT>,
+> = config::standard()
+    .with_big_endian()
+    .with_variable_int_encoding()
+    .with_limit::<RPC_DECODE_BYTES_LIMIT>();
+
+/// Count encoded bytes without allocating a message buffer.
+pub fn rpc_encoded_len<T: bincode::Encode>(message: &T) -> usize {
+    bincode::encode_into_std_write(message, &mut std::io::sink(), RPC_BINCODE_CONFIG)
+        .expect("Encoding in-memory messages into an infallible sink")
+}
+
 pub const STANDARD_LIMIT_16M: usize = 0x1_0000_0000;
 pub const CONSENSUS_BINCODE_CONFIG: config::Configuration<
     config::BigEndian,

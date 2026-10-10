@@ -47,32 +47,14 @@ impl INodeAppApi for NodeAppApi {
 
         let consensus = node_ref.consensus();
 
-        let mut finality_consensus_rx = consensus.finality_consensus_rx();
         assert!(
             req_round <= consensus.application_processed_frontier().await,
             "application acknowledgement must not outrun committed effects"
         );
         node_ref.node_app_ack_tx.send_replace(req_round);
-        let Ok(cur_finality_consensus) = finality_consensus_rx
-            .wait_for(|finality| req_round < *finality)
-            .await
-            .map(|f| *f)
-        else {
-            future::pending().await
-        };
-        let block = consensus
-            .get_next_notarized_block(req_round)
-            .await
-            .expect("Activated finality has a connected available block");
-        assert!(
-            block.round < cur_finality_consensus,
-            "Application output must remain within the activated prefix"
-        );
-
-        let block_payload = consensus
-            .get_block_payload(block.payload_hash)
-            .await
-            .expect("Must have notarized block payload");
+        let finalized = consensus.wait_next_finalized_block(req_round).await;
+        let block = finalized.block.inner;
+        let block_payload = finalized.payload;
 
         let params = consensus.get_consensus_params(block.round).await;
 

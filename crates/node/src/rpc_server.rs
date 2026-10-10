@@ -1,6 +1,6 @@
 use bfte_consensus_core::msg::{
-    WaitFinalityVoteRequest, WaitFinalityVoteResponse, WaitNotarizedBlockRequest,
-    WaitNotarizedBlockResponse, WaitVoteRequest, WaitVoteResponse,
+    HistoryBlockRequest, WaitFinalityVoteRequest, WaitFinalityVoteResponse,
+    WaitNotarizedBlockRequest, WaitNotarizedBlockResponse, WaitVoteRequest, WaitVoteResponse,
 };
 use bfte_consensus_core::signed::Signed;
 use bfte_util_error::{ResultExt as _, Whatever, whatever2};
@@ -13,10 +13,11 @@ use crate::peer_address::AddressUpdate;
 use crate::rpc::{
     GetBlockRequest, GetBlockResponse, GetConsensusVersionRequest, GetPeerAddressRequest,
     GetPeerAddressResponse, HelloRequest, HelloResponse, RPC_ID_GET_BLOCK,
-    RPC_ID_GET_CONSENSUS_PARAMS, RPC_ID_GET_PEER_ADDR_UPDATE, RPC_ID_HELLO,
-    RPC_ID_PUSH_PEER_ADDR_UPDATE, RPC_ID_WAIT_FINALITY_VOTE, RPC_ID_WAIT_NOTARIZED_BLOCK,
-    RPC_ID_WAIT_VOTE,
+    RPC_ID_GET_CONSENSUS_PARAMS, RPC_ID_GET_HISTORY_BLOCK, RPC_ID_GET_PEER_ADDR_UPDATE,
+    RPC_ID_HELLO, RPC_ID_PUSH_PEER_ADDR_UPDATE, RPC_ID_WAIT_FINALITY_VOTE,
+    RPC_ID_WAIT_NOTARIZED_BLOCK, RPC_ID_WAIT_VOTE,
 };
+use crate::rpc_bincode::{ReadMessageBounded as _, WriteMessageBounded as _};
 
 const LOG_TARGET: &str = "bfte::node::rpc::server";
 
@@ -53,7 +54,20 @@ impl RpcServer {
                 Self::handle_get_consensus_params,
             )
             .handler(RPC_ID_GET_BLOCK, Self::handle_get_block)
+            .handler(RPC_ID_GET_HISTORY_BLOCK, Self::handle_get_history_block)
             .build()
+    }
+
+    async fn handle_get_history_block(
+        self,
+        mut send: RpcWrite,
+        mut recv: RpcRead,
+    ) -> RpcResult<()> {
+        let request: HistoryBlockRequest = recv.read_message_bounded().await?;
+        let node_ref = self.handle.node_ref().into_boxed()?;
+        let response = node_ref.consensus().get_history_block(request).await;
+        send.write_message_bounded(&response).await?;
+        Ok(())
     }
 
     async fn handle_hello(self, send: RpcWrite, recv: RpcRead) -> RpcResult<()> {
@@ -65,7 +79,7 @@ impl RpcServer {
         mut send: RpcWrite,
         mut recv: RpcRead,
     ) -> RpcResult<HelloOutcome> {
-        let req: HelloRequest = recv.read_message_bincode().await?;
+        let req: HelloRequest = recv.read_message_bounded().await?;
 
         let node_ref = &self.handle.node_ref().into_boxed()?;
 
@@ -81,7 +95,7 @@ impl RpcServer {
         let response = HelloResponse {
             status: HelloResponse::STATUS_MATCH,
         };
-        send.write_message_bincode(&response).await?;
+        send.write_message_bounded(&response).await?;
         Ok(HelloOutcome::Promote)
     }
 
@@ -91,7 +105,7 @@ impl RpcServer {
         ret(level = Level::TRACE)
     )]
     async fn handle_wait_vote(self, mut send: RpcWrite, mut recv: RpcRead) -> RpcResult<()> {
-        let req = recv.read_message_bincode::<WaitVoteRequest>().await?;
+        let req = recv.read_message_bounded::<WaitVoteRequest>().await?;
 
         let req_round = req.round;
         let node_ref = &self.handle.node_ref().into_boxed()?;
@@ -154,7 +168,7 @@ impl RpcServer {
             trace!(target: LOG_TARGET, "Got more votes");
         };
 
-        send.write_message_bincode::<WaitVoteResponse>(&resp)
+        send.write_message_bounded::<WaitVoteResponse>(&resp)
             .await?;
         Ok(())
     }
@@ -170,7 +184,7 @@ impl RpcServer {
         mut recv: RpcRead,
     ) -> RpcResult<()> {
         let req = recv
-            .read_message_bincode::<WaitFinalityVoteRequest>()
+            .read_message_bounded::<WaitFinalityVoteRequest>()
             .await?;
 
         let node_ref = &self.handle.node_ref().into_boxed()?;
@@ -179,7 +193,7 @@ impl RpcServer {
         loop {
             let (response, missing_bridge) = consensus.finality_evidence(req).await;
             if !response.updates.is_empty() || !response.certificates.is_empty() {
-                send.write_message_bincode::<WaitFinalityVoteResponse>(&response)
+                send.write_message_bounded::<WaitFinalityVoteResponse>(&response)
                     .await?;
                 break;
             }
@@ -211,7 +225,7 @@ impl RpcServer {
         mut recv: RpcRead,
     ) -> RpcResult<()> {
         let req = recv
-            .read_message_bincode::<WaitNotarizedBlockRequest>()
+            .read_message_bounded::<WaitNotarizedBlockRequest>()
             .await?;
 
         let node_ref = &self.handle.node_ref().into_boxed()?;
@@ -240,7 +254,7 @@ impl RpcServer {
             trace!(target: LOG_TARGET, "Got more rounds");
         };
 
-        send.write_message_bincode::<WaitNotarizedBlockResponse>(&resp)
+        send.write_message_bounded::<WaitNotarizedBlockResponse>(&resp)
             .await?;
         Ok(())
     }
@@ -255,7 +269,7 @@ impl RpcServer {
         _send: RpcWrite,
         mut recv: RpcRead,
     ) -> RpcResult<()> {
-        let update: Signed<AddressUpdate> = recv.read_message_bincode().await?;
+        let update: Signed<AddressUpdate> = recv.read_message_bounded().await?;
 
         let node_ref = &self.handle.node_ref().into_boxed()?;
 
@@ -275,7 +289,7 @@ impl RpcServer {
         mut send: RpcWrite,
         mut recv: RpcRead,
     ) -> RpcResult<()> {
-        let req: GetPeerAddressRequest = recv.read_message_bincode().await?;
+        let req: GetPeerAddressRequest = recv.read_message_bounded().await?;
 
         let node_ref = &self.handle.node_ref().into_boxed()?;
 
@@ -285,7 +299,7 @@ impl RpcServer {
         )
         .await;
 
-        send.write_message_bincode(&GetPeerAddressResponse { update })
+        send.write_message_bounded(&GetPeerAddressResponse { update })
             .await?;
 
         Ok(())
@@ -301,7 +315,7 @@ impl RpcServer {
         mut send: RpcWrite,
         mut recv: RpcRead,
     ) -> RpcResult<()> {
-        let req: GetConsensusVersionRequest = recv.read_message_bincode().await?;
+        let req: GetConsensusVersionRequest = recv.read_message_bounded().await?;
 
         let node_ref = &self.handle.node_ref().into_boxed()?;
 
@@ -322,13 +336,13 @@ impl RpcServer {
         ret(level = Level::TRACE)
     )]
     async fn handle_get_block(self, mut send: RpcWrite, mut recv: RpcRead) -> RpcResult<()> {
-        let req = recv.read_message_bincode::<GetBlockRequest>().await?;
+        let req = recv.read_message_bounded::<GetBlockRequest>().await?;
 
         let node_ref = &self.handle.node_ref().into_boxed()?;
 
         let consensus = node_ref.consensus();
         if let Some(block) = consensus.get_finalized_block(req.round).await {
-            send.write_message_bincode::<GetBlockResponse>(&GetBlockResponse { block })
+            send.write_message_bounded::<GetBlockResponse>(&GetBlockResponse { block })
                 .await?;
         }
 

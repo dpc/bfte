@@ -2,11 +2,13 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use bfte_consensus_core::block::{BlockHeader, BlockPayloadHash, BlockPayloadRaw, BlockRound};
+use bfte_consensus_core::block::{
+    BlockHash, BlockHeader, BlockPayloadHash, BlockPayloadRaw, BlockRound,
+};
 use bfte_consensus_core::consensus_params::{ConsensusParams, ConsensusParamsLen};
 use bfte_consensus_core::federation_id::FederationId;
 use bfte_consensus_core::msg::{
-    WaitNotarizedBlockRequest, WaitNotarizedBlockResponse, WaitVoteResponse,
+    HistoryBlockRequest, WaitNotarizedBlockRequest, WaitNotarizedBlockResponse, WaitVoteResponse,
 };
 use bfte_consensus_core::peer::{PeerIdx, PeerPubkey};
 use bfte_consensus_core::peer_set::PeerSet;
@@ -22,7 +24,7 @@ use super::Consensus;
 use super::ctx::ConsensusReadDbOps as _;
 use crate::consensus::LOG_TARGET;
 use crate::consensus::ctx::ConsensusWriteDbOps as _;
-use crate::tables::{cons_blocks_notarized, cons_blocks_payloads};
+use crate::tables::{self, cons_blocks_notarized, cons_blocks_payloads};
 use crate::vote_set::VoteSet;
 
 impl Consensus {
@@ -132,31 +134,108 @@ impl Consensus {
             .await
     }
 
-    /// Request the next history block needed by the earliest pending
-    /// certificate. This pull can run while the round driver waits for
-    /// application progress.
-    pub async fn pending_finality_history_request(&self) -> Option<WaitNotarizedBlockRequest> {
+    /// Select the earliest pending certified target, independently of the
+    /// tentative tip. Recovery walks backwards from this target by parent hash.
+    pub async fn pending_finality_history_target(&self) -> Option<BlockRound> {
         self.db
             .read_with_expect(|ctx| {
                 let boundary = ctx.get_finality_consensus()?.unwrap_or_default();
-                let Some(round) = ctx
+                Ok(ctx
                     .open_table(&crate::tables::cons_finality_certificates::TABLE)?
                     .range(boundary..)?
                     .next()
                     .transpose()?
-                    .map(|(round, _)| round.value())
+                    .map(|(round, _)| round.value()))
+            })
+            .await
+    }
+
+    /// Read the activated anchor used to terminate a parent-directed fetch.
+    /// Installation rechecks the anchor transactionally against concurrent
+    /// progress.
+    pub async fn finalized_history_anchor(&self) -> Option<BlockHeader> {
+        self.db
+            .read_with_expect(|ctx| {
+                ctx.get_prev_notarized_block(ctx.get_finality_consensus()?.unwrap_or_default())
+            })
+            .await
+    }
+
+    /// Retrieve retained certified history without scanning the archive.
+    pub async fn get_history_block(
+        &self,
+        request: HistoryBlockRequest,
+    ) -> Option<WaitNotarizedBlockResponse> {
+        self.db
+            .read_with_expect(|ctx| {
+                let hash: BlockHash = match request {
+                    HistoryBlockRequest::Round(round) => {
+                        let Some(hash) = ctx
+                            .open_table(&tables::cons_history_rounds::TABLE)?
+                            .get(&round)?
+                            .map(|v| v.value())
+                        else {
+                            return Ok(None);
+                        };
+                        hash
+                    }
+                    HistoryBlockRequest::Hash(hash) => hash,
+                };
+                let Some(block) = ctx
+                    .open_table(&tables::cons_history_archive::TABLE)?
+                    .get(&hash)?
+                    .map(|v| v.value())
                 else {
                     return Ok(None);
                 };
-                let next = ctx
-                    .get_prev_notarized_block(BlockRound::MAX)?
-                    .map_or(BlockRound::ZERO, |block| block.round.next_expect());
-                Ok(Some(WaitNotarizedBlockRequest {
-                    min_notarized_round: next,
-                    cur_round: round,
-                }))
+                let payload = ctx
+                    .get_block_payload(block.payload_hash)?
+                    .expect("Archived notarization must retain its payload");
+                Ok(Some(WaitNotarizedBlockResponse { block, payload }))
             })
             .await
+    }
+
+    /// Read the first activated block at or after `round`, with its payload,
+    /// from one snapshot. Tentative or disconnected history is never returned.
+    pub async fn get_next_finalized_block(
+        &self,
+        round: BlockRound,
+    ) -> Option<WaitNotarizedBlockResponse> {
+        self.db
+            .read_with_expect(|ctx| {
+                let boundary = ctx.get_finality_consensus()?.unwrap_or_default();
+                let Some(block) = ctx.get_next_notarized_block(round)? else {
+                    return Ok(None);
+                };
+                if boundary <= block.round {
+                    return Ok(None);
+                }
+                let payload = ctx
+                    .get_block_payload(block.payload_hash)?
+                    .expect("Activated history retains its payload");
+                let block = ctx
+                    .open_table(&tables::cons_history_archive::TABLE)?
+                    .get(&block.hash())?
+                    .expect("Activated history retains its QC")
+                    .value();
+                Ok(Some(WaitNotarizedBlockResponse { block, payload }))
+            })
+            .await
+    }
+
+    /// Wait for activated history without exposing a scalar/getter race to
+    /// callers.
+    pub async fn wait_next_finalized_block(&self, round: BlockRound) -> WaitNotarizedBlockResponse {
+        let mut changed = self.finality_consensus_rx();
+        loop {
+            if let Some(block) = self.get_next_finalized_block(round).await {
+                return block;
+            }
+            if changed.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
     }
 
     /// This is very much tied to semantics of [`WaitNotarizedBlockRequest`]

@@ -1,7 +1,7 @@
 use bincode::{Decode, Encode};
 use derive_more::From;
 
-use crate::block::{BlockHeader, BlockPayloadRaw, BlockRound};
+use crate::block::{BlockHash, BlockHeader, BlockPayloadRaw, BlockRound};
 use crate::signed::{Hashable, Notarized, Signable, Signed};
 
 /// Wait for the peer vote on the block in the round
@@ -68,6 +68,15 @@ pub struct WaitNotarizedBlockResponse {
     pub payload: BlockPayloadRaw,
 }
 
+/// Select one retained certified block, including abandoned ancestors by hash.
+#[derive(Decode, Encode, Clone, Copy, Debug)]
+pub enum HistoryBlockRequest {
+    /// Discover the unique notarized block at a certified target round.
+    Round(BlockRound),
+    /// Retrieve exactly the parent committed to by a verified child.
+    Hash(BlockHash),
+}
+
 /// Retrieve retained exact-round evidence within an authenticated committee
 /// horizon.
 #[derive(Decode, Encode, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +101,11 @@ pub struct WaitFinalityVoteResponse {
 
 /// Maximum combined number of evidence records in one response.
 pub const FINALITY_BATCH_LIMIT: usize = 64;
+
+/// An authenticated suffix cannot span more rounds than the application
+/// horizon.
+pub const HISTORY_BLOCK_LIMIT: usize =
+    crate::consensus_params::ConsensusParams::CONSENSUS_PARAMS_CORE_APPLY_DELAY_BASE as usize;
 
 /// Finalize exactly this round, never an implied interval of earlier rounds.
 #[derive(Clone, Copy, Encode, Decode, Debug, From)]

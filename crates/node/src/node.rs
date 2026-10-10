@@ -82,6 +82,8 @@ pub struct Node {
 
     /// Tasks querying peers for finality votes
     pub(crate) finality_tasks: Mutex<BTreeMap<PeerPubkey, AbortOnDropHandle<()>>>,
+    /// Serialize bounded ancestry fetches across all peer query tasks.
+    pub(crate) history_recovery: Mutex<()>,
 
     /// `take()`n after node-app is started
     app_fn: std::sync::Mutex<Option<RunNodeAppFn>>,
@@ -225,6 +227,7 @@ impl Node {
                 unlocked: tokio::sync::OnceCell::new(),
                 consensus: Arc::new(consensus),
                 finality_tasks: Mutex::new(BTreeMap::default()),
+                history_recovery: Mutex::new(()),
                 app_fn: std::sync::Mutex::new(app_fn),
                 weak_shared_modules: shared_modules.downgrade(),
                 shared_modules: std::sync::Mutex::new(Some(shared_modules)),

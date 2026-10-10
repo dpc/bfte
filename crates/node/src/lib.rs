@@ -23,6 +23,9 @@ mod join;
 mod node;
 mod peer_address;
 pub(crate) mod rpc;
+mod rpc_bincode;
+#[cfg(test)]
+mod rpc_bincode_tests;
 mod rpc_server;
 mod run_consensus;
 mod tables;
