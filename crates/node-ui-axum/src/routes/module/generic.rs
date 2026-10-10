@@ -112,7 +112,7 @@ impl UiState {
                                 "x-target.back"="_top"
                                 action=(format!("/ui/module/{}/set_ui_value", module_id))
                             {
-                                fieldset role="group" {
+                                fieldset role="group" class="configuration-fields" {
                                     select name="name" x-model="selectedField" required {
                                         option value="" { "Select value to set..." }
                                         @for (name, _info) in &writable_values {
@@ -152,7 +152,7 @@ impl UiState {
                                             disabled;
                                     }
 
-                                    input type="submit" value="Change Configuration";
+                                    input type="submit" value="Set";
                                 }
                             }
                         }

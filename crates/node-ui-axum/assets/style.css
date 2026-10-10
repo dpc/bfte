@@ -126,6 +126,11 @@ input[type="submit"] {
   width: auto;
 }
 
+.configuration-fields > input[type="submit"] {
+  flex: 0 0 auto;
+  min-width: max-content;
+}
+
 #error-response {
   color: red;
 }
