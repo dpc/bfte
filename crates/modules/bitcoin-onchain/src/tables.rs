@@ -3,7 +3,6 @@ use bfte_consensus_core::ver::ConsensusVersion;
 use bfte_util_db::def_table;
 
 use crate::module::{BlockHeightHash, UserConfig};
-use crate::{BitcoinBlockHash, BitcoinHeight};
 
 def_table! {
     /// Own current consensus version
@@ -14,7 +13,10 @@ def_table! {
 }
 
 def_table! {
-    /// Votes of each peer on the next block (height and hash)
+    /// Latest current-tip vote of each peer, including votes for the agreed tip.
+    ///
+    /// Retaining accepted votes lets a peer replace its previous opinion rather
+    /// than leaving stale dissent behind when it returns to the agreed tip.
     blocks_votes: PeerPubkey  => BlockHeightHash
 }
 
@@ -25,11 +27,11 @@ def_table! {
 }
 
 def_table! {
-    /// Consensus on the block hash for each block height
+    /// The single current Bitcoin tip agreed by a quorum.
     ///
-    /// After consensus on the first block is established, every new block
-    /// added to this table must be contiguous.
-    consensus_blocks: BitcoinHeight => BitcoinBlockHash
+    /// A new quorum may skip heights, replace the hash at the same height, or
+    /// move to a lower height. This is not block history or an ancestry proof.
+    consensus_tip: () => BlockHeightHash
 }
 
 def_table! {

@@ -3,6 +3,8 @@ pub mod init;
 pub mod module;
 mod monitoring_task;
 mod tables;
+#[cfg(test)]
+mod tests;
 
 // Re-export from bitcoin-common for convenience
 use bfte_consensus_core::ver::{ConsensusVersionMajor, ConsensusVersionMinor};

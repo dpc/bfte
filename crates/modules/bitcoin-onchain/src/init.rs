@@ -97,7 +97,7 @@ impl BitcoinOnchainModuleInit {
     ) -> DbResult<()> {
         dbtx.open_table(&tables::blocks_votes::TABLE)?;
         dbtx.open_table(&tables::pending_block_proposal::TABLE)?;
-        dbtx.open_table(&tables::consensus_blocks::TABLE)?;
+        dbtx.open_table(&tables::consensus_tip::TABLE)?;
         dbtx.open_table(&tables::user_config::TABLE)?;
 
         {

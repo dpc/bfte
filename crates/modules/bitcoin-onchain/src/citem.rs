@@ -10,7 +10,7 @@ use crate::{BitcoinBlockHash, BitcoinHeight};
 
 #[derive(Debug, Clone, Encode, Decode, Serialize, Deserialize)]
 pub enum BitcoinOnchainCitem {
-    /// A peer votes for a specific block (height and hash)
+    /// Replace a peer's current-tip vote with this height and hash.
     VoteBlock {
         height: BitcoinHeight,
         block_hash: BitcoinBlockHash,

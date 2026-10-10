@@ -122,36 +122,29 @@ impl BitcoinOnchainModule {
         Ok(BlockHeightHash::new(current_height, current_hash))
     }
 
-    /// Record the current block as a pending vote if it differs from our
-    /// existing vote and is not already established as consensus.
-    /// Returns true if a pending vote was recorded (indicating consensus
-    /// refresh is needed).
+    /// Reconcile the pending proposal with the latest backend observation.
+    /// Returns whether proposal publication needs refreshing.
     pub(crate) async fn record_current_pending_vote(&self, block_info: BlockHeightHash) -> bool {
-        self.db.write_with_expect(|dbtx| {
-            // Check if this block is already established as consensus
-            let consensus_tbl = dbtx.open_table(&tables::consensus_blocks::TABLE)?;
-            if let Some(consensus_hash) = consensus_tbl.get(&block_info.height)? {
-                if consensus_hash.value() == block_info.hash {
-                    // This block is already consensus, no need to propose
+        self.db
+            .write_with_expect(|dbtx| {
+                let pending = self
+                    .should_vote_for_tip(dbtx, block_info)?
+                    .then_some(block_info);
+                let mut pending_tbl = dbtx.open_table(&tables::pending_block_proposal::TABLE)?;
+                let previous = pending_tbl.get(&())?.map(|v| v.value());
+                if previous == pending {
                     return Ok(false);
                 }
-            }
-
-            // Check our current vote in the database
-            let votes_tbl = dbtx.open_table(&tables::blocks_votes::TABLE)?;
-            let current_vote = votes_tbl.get(&self.peer_pubkey)?.map(|v| v.value());
-
-            // Compare with the new block info
-            let should_refresh_proposals = current_vote != Some(block_info);
-
-            if should_refresh_proposals {
-                // Update pending proposal
-                let mut pending_tbl = dbtx.open_table(&tables::pending_block_proposal::TABLE)?;
-                pending_tbl.insert(&(), &block_info)?;
-                debug!(target: LOG_TARGET, "Updated pending block proposal due to block change");
-            }
-
-            Ok(should_refresh_proposals)
-        }).await
+                match pending {
+                    Some(tip) => {
+                        pending_tbl.insert(&(), &tip)?;
+                    }
+                    None => {
+                        pending_tbl.remove(&())?;
+                    }
+                }
+                Ok(true)
+            })
+            .await
     }
 }
