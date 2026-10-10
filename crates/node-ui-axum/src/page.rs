@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "page_tests.rs"]
+mod tests;
+
 use bfte_consensus_core::module::ModuleId;
 use maud::{DOCTYPE, Markup, html};
 
@@ -52,84 +56,115 @@ impl UiState {
     }
 
     async fn render_page_navbar(&self, active_nabvar: NavbarSelector) -> Markup {
-        html! {
-            aside {
-                nav
-                    data-signals__ifmissing="{ nav: { openTabs: {
-                        general: true,
-                        modules: false,
-                    }}}"
-                    data-persist="$nav.openTabs.*"
-                {
-                    h1 {
-                        a
-                            href="https://app.radicle.xyz/nodes/radicle.dpc.pw/rad:zii8qFzZhN3vigh8BuxGCuEEp6z4"
-                            target="_blank"
-                        { "BFTE" }
-                    }
-                    div {
-                        details
-                            data-attr="{ open: $nav.openTabs.general}"
+        let mut modules = Vec::new();
+        for (module_id, kind) in self
+            .node_expect()
+            .modules
+            .get_modules_ids_with_kinds()
+            .await
+        {
+            let name = self
+                .modules_inits
+                .get(&kind)
+                .expect("Missing module init for the module?!")
+                .display_name();
+            modules.push((module_id, name));
+        }
+        render_page_navbar(active_nabvar, modules)
+    }
+}
+
+/// Render navigation separately from module discovery so fixtures use the real
+/// markup.
+fn render_page_navbar<'a>(
+    active_nabvar: NavbarSelector,
+    modules: impl IntoIterator<Item = (ModuleId, &'a str)>,
+) -> Markup {
+    html! {
+        aside {
+            nav {
+                h1 {
+                    a
+                        href="https://app.radicle.xyz/nodes/radicle.dpc.pw/rad:zii8qFzZhN3vigh8BuxGCuEEp6z4"
+                        target="_blank"
+                    { "BFTE" }
+                }
+                div {
+                    details
+                        id="bfte-nav-general"
+                        open
+                        x-data="{}"
+                        x-init=(RESTORE_NAV_GROUP)
+                        x-on:toggle=(SAVE_NAV_GROUP)
+                    {
+                        summary
+                            aria-current=[active_nabvar.is_general().then_some("true")]
                         {
-                            summary
-                                aria-current=[active_nabvar.is_general().then_some("true")]
-                                data-on-click__prevent="$nav.openTabs.general = !$nav.openTabs.general"
-                            {
-                                "Consensus"
+                            "Consensus"
+                        }
+                        ul {
+                            li {
+                                a ."secondary"
+                                    data-discover="true"
+                                    href=(ROUTE_UI)
+                                    aria-current=[active_nabvar.is_general().then_some("page")]
+                                {
+                                    "Overview"
+                                }
                             }
-                            ul {
-                                li {
-                                    a ."secondary"
-                                        data-discover="true"
-                                        href=(ROUTE_UI)
-                                        aria-current=[active_nabvar.is_general().then_some("page")]
-                                    {
-                                        "Overview"
-                                    }
-                                }
-                                li {
-                                    a ."secondary" data-discover="true" href=(ROUTE_INVITE) { "Invite Code" }
-                                }
-                                li {
-                                    a ."secondary"
-                                        data-discover="true"
-                                        href=(ROUTE_EXPLORER)
-                                        aria-current=[active_nabvar.is_explorer().then_some("page")]
-                                    { "Explorer" }
-                                }
+                            li {
+                                a ."secondary" data-discover="true" href=(ROUTE_INVITE) { "Invite Code" }
+                            }
+                            li {
+                                a ."secondary"
+                                    data-discover="true"
+                                    href=(ROUTE_EXPLORER)
+                                    aria-current=[active_nabvar.is_explorer().then_some("page")]
+                                { "Explorer" }
                             }
                         }
+                    }
 
-                        details
-                            data-attr="{ open: $nav.openTabs.modules }"
+                    details
+                        id="bfte-nav-modules"
+                        x-data="{}"
+                        x-init=(RESTORE_NAV_GROUP)
+                        x-on:toggle=(SAVE_NAV_GROUP)
+                    {
+                        summary
+                            aria-current=[active_nabvar.is_module().then_some("true")]
                         {
-                            summary
-                                data-on-click__prevent="$nav.openTabs.modules = !$nav.openTabs.modules"
-                                aria-current=[active_nabvar.is_module().then_some("true")]
-                            {
-                                "Modules"
-                            }
-                            ul {
-                                @for (module_id, kind) in self.node_expect().modules.get_modules_ids_with_kinds().await {
-                                    @let name = self.modules_inits.get(&kind)
-                                        .expect("Missing module init for the module?!")
-                                        .display_name();
-                                    li {
-                                        a ."secondary"
-                                        data-discover="true"
-                                        aria-current=[active_nabvar.is_module_id(module_id).then_some("true")]
-                                        href=(format!("/ui/module/{module_id}")) { (format!("{module_id}. {name}")) }
-                                    }
+                            "Modules"
+                        }
+                        ul {
+                            @for (module_id, name) in modules {
+                                li {
+                                    a ."secondary"
+                                    data-discover="true"
+                                    aria-current=[active_nabvar.is_module_id(module_id).then_some("true")]
+                                    href=(format!("/ui/module/{module_id}")) { (format!("{module_id}. {name}")) }
                                 }
                             }
                         }
                     }
                 }
             }
-
         }
+
     }
 }
+
+// Only explicit boolean preferences override the native defaults. Storage can
+// be denied by the browser; in that case details/summary still work normally.
+const RESTORE_NAV_GROUP: &str = "(() => {
+    try {
+        const saved = localStorage.getItem($el.id);
+        if (saved === 'true' || saved === 'false') $el.open = saved === 'true';
+    } catch (_) {}
+})()";
+const SAVE_NAV_GROUP: &str = "(() => {
+    try { localStorage.setItem($el.id, String($el.open)); } catch (_) {}
+})()";
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub(crate) enum NavbarSelector {
