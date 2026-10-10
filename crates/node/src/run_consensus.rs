@@ -47,6 +47,7 @@ impl Node {
     /// produce [`RoundEvent`]s, then delivers them to the [`Self::consensus`]
     /// in a loop until the round is finished.
     pub(crate) async fn run_consensus_round(self: &Arc<Self>) -> WhateverResult<()> {
+        self.publish_finality_votes().await?;
         let (round, params) = self.consensus().get_current_round_and_params().await;
 
         self.run_consensus_round_inner(round, params).await
@@ -62,7 +63,7 @@ impl Node {
     pub(crate) async fn run_consensus_round_inner(
         self: &Arc<Self>,
         round: BlockRound,
-        params: ConsensusParams,
+        _params: ConsensusParams,
     ) -> WhateverResult<()> {
         // Do not race too much ahead over what node-app was able to process.
         let Ok(_) = self
@@ -80,6 +81,7 @@ impl Node {
         };
 
         let consensus = self.consensus();
+        let params = consensus.get_round_params(round).await;
 
         // Set of all the tasks specific for this round.
         //

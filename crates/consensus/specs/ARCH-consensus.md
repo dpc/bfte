@@ -22,10 +22,9 @@ letting the transport directly manipulate protocol tables.
 
 ## Application seam
 
-Notarized-block availability and the reported finality boundary are distinct:
-a finality notification does not itself mean every corresponding block
-payload is present locally. The node combines consensus state with block
-availability before exposing blocks to the
+Notarization and finality are distinct. Core consensus activates a finality
+certificate only after its anchored, parent-linked history and payloads are
+available locally. The node exposes only that activated prefix to the
 [application](../../node-app/specs/ARCH-application-modules.md).
 Application interpretation and module effects remain outside core vote
 processing.
@@ -34,7 +33,11 @@ Consensus parameters are indexed by round. The application can schedule
 parameter changes through consensus-control effects, while the core and
 round driver consult the parameters for the relevant round. This separation
 connects agreed configuration changes to protocol execution without moving
-module lifecycle into the consensus crate.
+module lifecycle into the consensus crate. Application completion also mirrors
+its durable processed frontier into consensus in the same transaction. Core
+uses that frontier and the existing minimum activation delay to bound which
+round committees it can authenticate; synchronization retains historical
+certificate bridges rather than trusting an arbitrary latest committee.
 
 The [crate README](../README.md) explains protocol terminology and design
 intent. This record describes ownership and interfaces only; it does not

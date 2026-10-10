@@ -12,6 +12,7 @@ use crate::consensus::ctx::ConsensusWriteDbOps as _;
 #[derive(Snafu, Debug)]
 pub enum RoundInvariantError {
     PinnedMismatch,
+    DisconnectedProposal,
 }
 
 impl Consensus {
@@ -21,7 +22,6 @@ impl Consensus {
         mut cur_round: BlockRound,
     ) -> DbTxResult<(), RoundInvariantError> {
         let cur_round_start = cur_round;
-        let mut new_last_notarized_round = None;
 
         let highest_notarized_block = ctx.get_prev_notarized_block(BlockRound::MAX)?;
 
@@ -35,6 +35,9 @@ impl Consensus {
                     }
                 }
             }
+            if !ctx.is_round_authenticated(cur_round)? {
+                break false;
+            }
             // Notarized blocks have highest priority, so if we have
             // one for this round or higher, we automatically advance
             if highest_notarized_block.is_some_and(|highest| cur_round <= highest.round) {
@@ -43,7 +46,9 @@ impl Consensus {
                     round = %cur_round,
                     "Already have notarized block for the current or later round"
                 );
-                new_last_notarized_round = Some(cur_round);
+                if cur_round == cur_round_start && ctx.get_notarized_block(cur_round)?.is_some() {
+                    self.authorize_finality_tx(ctx, cur_round)?;
+                }
                 cur_round = cur_round.next_expect();
                 continue;
             }
@@ -59,14 +64,19 @@ impl Consensus {
                 needs_a_timeout |= true;
                 let num_votes_proposal = ctx.get_num_votes_proposal(cur_round)?;
                 if threshold <= num_votes_proposal {
+                    if !proposal.does_directly_extend(ctx.get_prev_notarized_block(cur_round)?) {
+                        return DisconnectedProposalSnafu.fail().context(TxSnafu);
+                    }
                     info!(
                         target: LOG_TARGET,
                         round = %cur_round,
                         %num_votes_proposal,
                         "Round produced a block"
                     );
-                    new_last_notarized_round = Some(cur_round);
                     ctx.insert_notarized_block(cur_round, proposal, None)?;
+                    if cur_round == cur_round_start {
+                        self.authorize_finality_tx(ctx, cur_round)?;
+                    }
                     self.record_ts_round_notarized(cur_round);
                     cur_round = cur_round.next_expect();
                     continue;
@@ -116,23 +126,12 @@ impl Consensus {
             ctx.set_current_round(cur_round)?;
         }
 
-        if let Some(new_last_notarized_round) = new_last_notarized_round {
-            let finality_self_vote = new_last_notarized_round.next_expect();
-            let finality_self_vote_tx = self.finality_self_vote_tx.clone();
+        self.activate_finality_tx(ctx)?;
+        if let Some(block) = ctx.get_prev_notarized_block(cur_round)? {
+            let tx = self.finality_self_vote_tx.clone();
             ctx.on_commit(move || {
-                finality_self_vote_tx.send_replace(finality_self_vote);
+                tx.send_replace(block.round.next_expect());
             });
-
-            if let Some(our_peer_pubkey) = self.our_peer_pubkey.get() {
-                // Since we don't query ourselves for own finality vote, we
-                // update it here.
-                self.update_peer_finality_vote_round(
-                    ctx,
-                    cur_round,
-                    *our_peer_pubkey,
-                    finality_self_vote,
-                )?;
-            }
         }
 
         // Similarly, we only need to update notification if the round

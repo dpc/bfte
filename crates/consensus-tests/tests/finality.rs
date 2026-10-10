@@ -1,0 +1,615 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use bfte_consensus::consensus::Consensus;
+use bfte_consensus_core::block::{BlockHeader, BlockPayloadRaw, BlockRound};
+use bfte_consensus_core::consensus_params::ConsensusParams;
+use bfte_consensus_core::msg::{
+    FINALITY_BATCH_LIMIT, FinalityVoteUpdate, WaitFinalityVoteRequest, WaitFinalityVoteResponse,
+    WaitNotarizedBlockRequest, WaitNotarizedBlockResponse, WaitVoteResponse,
+};
+use bfte_consensus_core::peer::{PeerIdx, PeerSeckey};
+use bfte_consensus_core::signed::{Notarized, Signable as _, Signed};
+use bfte_consensus_core::timestamp::Timestamp;
+use bfte_consensus_core::ver::ConsensusVersion;
+use bfte_db::Database;
+use bfte_util_error::BoxedErrorResult;
+
+/// Independent nodes use the same ordered committee.
+struct Fixture {
+    /// Round-zero authenticated parameters.
+    params: ConsensusParams,
+    /// Secrets indexed by committee position.
+    keys: Vec<PeerSeckey>,
+}
+
+impl Fixture {
+    fn new(count: usize) -> Self {
+        let mut keys: Vec<_> = (0..count).map(|_| PeerSeckey::generate()).collect();
+        keys.sort_by_key(|key| key.pubkey());
+        Self {
+            params: ConsensusParams {
+                prev_mid_block: None,
+                peers: keys.iter().map(|key| key.pubkey()).collect(),
+                consensus_params_format_version: ConsensusParams::FORMAT_VERSION,
+                init_core_module_cons_version: ConsensusVersion::new(1, 0),
+                timestamp: Timestamp::ZERO,
+                schedule_round: BlockRound::ZERO,
+                apply_round: BlockRound::ZERO,
+            },
+            keys,
+        }
+    }
+
+    async fn node(&self, own: Option<usize>) -> BoxedErrorResult<Consensus> {
+        let node =
+            Consensus::init(&self.params, Database::new_in_memory().await?.into(), None).await?;
+        if let Some(own) = own {
+            node.set_peer_pubkey(self.keys[own].pubkey()).await?;
+        }
+        Ok(node)
+    }
+
+    fn certificate(&self, round: BlockRound) -> Notarized<FinalityVoteUpdate> {
+        let vote = FinalityVoteUpdate(round);
+        Notarized::new(
+            vote,
+            self.keys
+                .iter()
+                .enumerate()
+                .take(self.params.num_peers().threshold())
+                .map(|(idx, key)| {
+                    (
+                        PeerIdx::new(u8::try_from(idx).unwrap()),
+                        vote.sign_with(*key),
+                    )
+                }),
+        )
+    }
+}
+
+fn request(
+    after: Option<BlockRound>,
+    certificates_after: Option<BlockRound>,
+    before: u64,
+) -> WaitFinalityVoteRequest {
+    WaitFinalityVoteRequest {
+        after,
+        certificates_after,
+        before: before.into(),
+    }
+}
+
+fn vote(round: u64, key: PeerSeckey) -> WaitFinalityVoteResponse {
+    WaitFinalityVoteResponse {
+        updates: vec![Signed::new_sign(FinalityVoteUpdate(round.into()), key)],
+        certificates: Vec::new(),
+    }
+}
+
+fn proof(certificate: Notarized<FinalityVoteUpdate>) -> WaitFinalityVoteResponse {
+    WaitFinalityVoteResponse {
+        updates: Vec::new(),
+        certificates: vec![certificate],
+    }
+}
+
+async fn sign(node: &Consensus, key: PeerSeckey) -> BoxedErrorResult<()> {
+    node.sign_finality_votes(|vote| Signed::new_sign(vote, key))
+        .await?;
+    Ok(())
+}
+
+async fn apply(node: &Consensus, frontier: BlockRound) {
+    node.db()
+        .write_with_expect(|ctx| node.application_processed_tx(ctx, frontier))
+        .await;
+}
+
+async fn notarize(node: &Consensus, keys: &[PeerSeckey]) -> BoxedErrorResult<BlockHeader> {
+    let (round, params) = node.get_current_round_and_params().await;
+    let payload = BlockPayloadRaw::empty();
+    let previous = node.get_prev_notarized_block(round).await;
+    let builder = BlockHeader::builder()
+        .consensus_params(&params)
+        .round(round)
+        .payload(&payload)
+        .timestamp(Timestamp::ZERO);
+    let block = builder.maybe_prev(previous).build();
+    let certificate = Notarized::new(
+        block,
+        keys.iter()
+            .enumerate()
+            .take(params.num_peers().threshold())
+            .map(|(idx, key)| {
+                (
+                    PeerIdx::new(u8::try_from(idx).unwrap()),
+                    block.sign_with(*key),
+                )
+            }),
+    );
+    node.process_notarized_block_response(
+        PeerIdx::MIN,
+        WaitNotarizedBlockResponse {
+            block: certificate,
+            payload,
+        },
+    )
+    .await?;
+    Ok(block)
+}
+
+/// Dummy release and finality authorization remain exclusive across restart,
+/// late certificates, and queued timeout delivery.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn durable_timeout_exclusion_and_queued_timeout() -> BoxedErrorResult<()> {
+    let fixture = Fixture::new(1);
+    let node = fixture.node(Some(0)).await?;
+    let dummy = BlockHeader::new_dummy(BlockRound::ZERO, &fixture.params);
+    node.process_vote_response(
+        PeerIdx::MIN,
+        WaitVoteResponse::Vote {
+            block: Signed::new_sign(dummy, fixture.keys[0]),
+        },
+    )
+    .await?;
+    let db = node.db().clone();
+    drop(node);
+    let node = Consensus::open(db).await?;
+    node.set_peer_pubkey(fixture.keys[0].pubkey()).await?;
+    let block = BlockHeader::builder()
+        .consensus_params(&fixture.params)
+        .round(BlockRound::ZERO)
+        .payload(&BlockPayloadRaw::empty())
+        .timestamp(Timestamp::ZERO)
+        .build();
+    node.process_notarized_block_response(
+        PeerIdx::MIN,
+        WaitNotarizedBlockResponse {
+            block: Notarized::new(block, [(PeerIdx::MIN, block.sign_with(fixture.keys[0]))]),
+            payload: BlockPayloadRaw::empty(),
+        },
+    )
+    .await?;
+    let signed = AtomicUsize::new(0);
+    node.sign_finality_votes(|vote| {
+        signed.fetch_add(1, Ordering::Relaxed);
+        Signed::new_sign(vote, fixture.keys[0])
+    })
+    .await?;
+    assert_eq!(signed.load(Ordering::Relaxed), 0);
+    assert!(node.get_finalized_block(BlockRound::ZERO).await.is_none());
+
+    let node = fixture.node(Some(0)).await?;
+    notarize(&node, &fixture.keys).await?;
+    let db = node.db().clone();
+    drop(node);
+    let node = Consensus::open(db).await?;
+    node.set_peer_pubkey(fixture.keys[0].pubkey()).await?;
+    assert!(
+        node.process_vote_response(
+            PeerIdx::MIN,
+            WaitVoteResponse::Vote {
+                block: Signed::new_sign(dummy, fixture.keys[0]),
+            }
+        )
+        .await
+        .is_err()
+    );
+    sign(&node, fixture.keys[0]).await?;
+    assert!(node.get_finalized_block(BlockRound::ZERO).await.is_some());
+    let db = node.db().clone();
+    drop(node);
+    let node = Consensus::open(db).await?;
+    node.set_peer_pubkey(fixture.keys[0].pubkey()).await?;
+    node.sign_finality_votes(|_| panic!("pruned finalized decisions must never be signed again"))
+        .await?;
+    assert!(node.get_finalized_block(BlockRound::ZERO).await.is_some());
+    Ok(())
+}
+
+/// Equality buckets, member validation and deduplication replace scalar
+/// ordering.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn exact_round_quorum_and_invalid_members() -> BoxedErrorResult<()> {
+    let fixture = Fixture::new(4);
+    let node = fixture.node(None).await?;
+    for idx in 0..3 {
+        node.process_finality_vote_update_response(
+            fixture.keys[idx].pubkey(),
+            vote(u64::try_from(idx).unwrap(), fixture.keys[idx]),
+        )
+        .await?;
+    }
+    assert!(
+        node.finality_evidence(request(None, None, 32))
+            .await
+            .0
+            .certificates
+            .is_empty()
+    );
+    for _ in 0..3 {
+        node.process_finality_vote_update_response(
+            fixture.keys[0].pubkey(),
+            vote(0, fixture.keys[0]),
+        )
+        .await?;
+    }
+    assert!(
+        node.finality_evidence(request(None, None, 32))
+            .await
+            .0
+            .certificates
+            .is_empty()
+    );
+    for idx in 1..3 {
+        node.process_finality_vote_update_response(
+            fixture.keys[idx].pubkey(),
+            vote(0, fixture.keys[idx]),
+        )
+        .await?;
+    }
+    assert_eq!(
+        node.finality_evidence(request(None, None, 32))
+            .await
+            .0
+            .certificates
+            .len(),
+        1
+    );
+    assert!(node.get_finalized_block(BlockRound::ZERO).await.is_none());
+    let outsider = PeerSeckey::generate();
+    assert!(
+        node.process_finality_vote_update_response(outsider.pubkey(), vote(0, outsider))
+            .await
+            .is_err()
+    );
+    let mut malformed = fixture.certificate(BlockRound::ZERO);
+    malformed.sigs.insert(
+        PeerIdx::MAX,
+        FinalityVoteUpdate(BlockRound::ZERO).sign_with(outsider),
+    );
+    assert!(
+        node.process_finality_vote_update_response(outsider.pubkey(), proof(malformed))
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+/// A later local vote must not hide a lower certificate discovered afterward.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn delayed_certificate_has_independent_cursor() -> BoxedErrorResult<()> {
+    let fixture = Fixture::new(4);
+    let server = fixture.node(Some(0)).await?;
+    for _ in 0..2 {
+        notarize(&server, &fixture.keys).await?;
+        sign(&server, fixture.keys[0]).await?;
+    }
+    let client = fixture.node(None).await?;
+    let (page, _) = server.finality_evidence(request(None, None, 32)).await;
+    assert_eq!(page.updates.len(), 2);
+    client
+        .process_finality_vote_update_response(fixture.keys[0].pubkey(), page)
+        .await?;
+    assert_eq!(
+        client.get_finality_vote(fixture.keys[0].pubkey()).await,
+        Some(1.into())
+    );
+    server
+        .process_finality_vote_update_response(
+            fixture.keys[1].pubkey(),
+            proof(fixture.certificate(BlockRound::ZERO)),
+        )
+        .await?;
+    let (page, _) = server
+        .finality_evidence(request(
+            client.get_finality_vote(fixture.keys[0].pubkey()).await,
+            client
+                .get_finality_certificate_cursor(fixture.keys[0].pubkey())
+                .await,
+            32,
+        ))
+        .await;
+    assert_eq!(page.certificates[0].inner.0, BlockRound::ZERO);
+    client
+        .process_finality_vote_update_response(fixture.keys[0].pubkey(), page)
+        .await?;
+    let block = server
+        .get_notarized_block_resp(WaitNotarizedBlockRequest {
+            min_notarized_round: BlockRound::ZERO,
+            cur_round: BlockRound::ZERO,
+        })
+        .await
+        .unwrap();
+    client
+        .process_notarized_block_response(PeerIdx::MIN, block)
+        .await?;
+    assert!(client.get_finalized_block(BlockRound::ZERO).await.is_some());
+    Ok(())
+}
+
+/// Archived certificates and their retained notarizations support bounded
+/// catch-up after individual evidence is pruned, without running new consensus
+/// rounds.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn bounded_archive_catchup_after_pruning_and_restart() -> BoxedErrorResult<()> {
+    let fixture = Fixture::new(1);
+    let server = fixture.node(Some(0)).await?;
+    for round in 0..70_u64 {
+        notarize(&server, &fixture.keys).await?;
+        sign(&server, fixture.keys[0]).await?;
+        apply(&server, (round + 1).into()).await;
+    }
+    let (page, _) = server.finality_evidence(request(None, None, 100)).await;
+    assert_eq!(page.certificates.len(), FINALITY_BATCH_LIMIT);
+    assert!(page.updates.is_empty());
+    let (tail, _) = server
+        .finality_evidence(request(None, Some(63.into()), 100))
+        .await;
+    assert_eq!(tail.certificates.len(), 6);
+    let (missing_page, missing_bridge) = server
+        .finality_evidence(request(None, Some(31.into()), 32))
+        .await;
+    assert!(missing_page.certificates.is_empty());
+    assert!(missing_bridge);
+    let client = fixture.node(None).await?;
+    assert!(
+        client
+            .process_finality_vote_update_response(fixture.keys[0].pubkey(), page)
+            .await
+            .is_err()
+    );
+    assert!(
+        client
+            .get_finality_certificate_cursor(fixture.keys[0].pubkey())
+            .await
+            .is_none()
+    );
+    let mut next = 0_u64;
+    while next < 70 {
+        let limit = client.authenticated_round_limit().await;
+        let (page, missing) = server
+            .finality_evidence(WaitFinalityVoteRequest {
+                after: None,
+                certificates_after: client
+                    .get_finality_certificate_cursor(fixture.keys[0].pubkey())
+                    .await,
+                before: limit,
+            })
+            .await;
+        assert!(!missing);
+        let last = page.certificates.last().unwrap().inner.0.to_number();
+        client
+            .process_finality_vote_update_response(fixture.keys[0].pubkey(), page)
+            .await?;
+        assert_eq!(
+            client.get_finality_consensus().await.unwrap_or_default(),
+            next.into()
+        );
+        while next <= last {
+            let request = client.pending_finality_history_request().await.unwrap();
+            let block = server.get_notarized_block_resp(request).await.unwrap();
+            client
+                .process_notarized_block_response(PeerIdx::MIN, block)
+                .await?;
+            next += 1;
+        }
+        apply(&client, next.into()).await;
+    }
+    let db = client.db().clone();
+    drop(client);
+    let client = Consensus::open(db).await?;
+    assert_eq!(client.application_processed_frontier().await, 70.into());
+    assert_eq!(client.get_finality_consensus().await, Some(70.into()));
+    assert_eq!(
+        client.get_finalized_block(69.into()).await.unwrap().round,
+        69.into()
+    );
+    Ok(())
+}
+
+/// Transaction ordering, not task cancellation, decides the timeout/finalize
+/// race.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn concurrent_notarization_and_timeout_are_exclusive() -> BoxedErrorResult<()> {
+    let fixture = Fixture::new(1);
+    for _ in 0..12 {
+        let node = std::sync::Arc::new(fixture.node(Some(0)).await?);
+        let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+        let timeout = {
+            let node = node.clone();
+            let barrier = barrier.clone();
+            let signed = Signed::new_sign(
+                BlockHeader::new_dummy(BlockRound::ZERO, &fixture.params),
+                fixture.keys[0],
+            );
+            tokio::spawn(async move {
+                barrier.wait().await;
+                node.process_vote_response(PeerIdx::MIN, WaitVoteResponse::Vote { block: signed })
+                    .await
+            })
+        };
+        let notarization = {
+            let node = node.clone();
+            let keys = fixture.keys.clone();
+            tokio::spawn(async move {
+                barrier.wait().await;
+                // Capture round zero even if the timeout wins the transaction.
+                let params = node.get_round_params(BlockRound::ZERO).await;
+                let block = BlockHeader::builder()
+                    .consensus_params(&params)
+                    .round(BlockRound::ZERO)
+                    .payload(&BlockPayloadRaw::empty())
+                    .timestamp(Timestamp::ZERO)
+                    .build();
+                node.process_notarized_block_response(
+                    PeerIdx::MIN,
+                    WaitNotarizedBlockResponse {
+                        block: Notarized::new(block, [(PeerIdx::MIN, block.sign_with(keys[0]))]),
+                        payload: BlockPayloadRaw::empty(),
+                    },
+                )
+                .await
+            })
+        };
+        let timed_out = timeout.await?.is_ok();
+        notarization.await??;
+        sign(&node, fixture.keys[0]).await?;
+        assert_eq!(
+            node.get_finalized_block(BlockRound::ZERO).await.is_none(),
+            timed_out
+        );
+    }
+    Ok(())
+}
+
+/// Activation protects the application prefix even against an injected
+/// conflicting QC.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn activated_prefix_rejects_certified_replacement() -> BoxedErrorResult<()> {
+    let fixture = Fixture::new(1);
+    let node = fixture.node(Some(0)).await?;
+    let original = notarize(&node, &fixture.keys).await?;
+    sign(&node, fixture.keys[0]).await?;
+    let conflicting = BlockHeader::builder()
+        .consensus_params(&fixture.params)
+        .round(1.into())
+        .payload(&BlockPayloadRaw::empty())
+        .timestamp(Timestamp::ZERO)
+        .build();
+    let error = node
+        .process_notarized_block_response(
+            PeerIdx::MIN,
+            WaitNotarizedBlockResponse {
+                block: Notarized::new(
+                    conflicting,
+                    [(PeerIdx::MIN, conflicting.sign_with(fixture.keys[0]))],
+                ),
+                payload: BlockPayloadRaw::empty(),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(error.is_fatal());
+    assert_eq!(
+        node.get_finalized_block(BlockRound::ZERO)
+            .await
+            .unwrap()
+            .inner,
+        original
+    );
+    Ok(())
+}
+
+/// Frontier notifications include queued commits without replaying every old
+/// vote when an independent history query subscribes again.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn durable_frontier_and_queued_catchup_wakeups() -> BoxedErrorResult<()> {
+    let fixture = Fixture::new(1);
+    let node = fixture.node(Some(0)).await?;
+    notarize(&node, &fixture.keys).await?;
+    sign(&node, fixture.keys[0]).await?;
+    let mut changed = node.new_votes_rx();
+    changed.mark_unchanged();
+    assert!(!changed.has_changed()?);
+    assert_eq!(
+        node.application_processed_frontier().await,
+        BlockRound::ZERO
+    );
+    apply(&node, 1.into()).await;
+    assert!(changed.has_changed()?);
+    changed.changed().await?;
+    assert_eq!(node.application_processed_frontier().await, 1.into());
+    assert_eq!(node.authenticated_round_limit().await, 33.into());
+    let db = node.db().clone();
+    drop(node);
+    let node = Consensus::open(db).await?;
+    assert_eq!(node.application_processed_frontier().await, 1.into());
+    assert_eq!(node.authenticated_round_limit().await, 33.into());
+    Ok(())
+}
+
+/// Signing authorization, finalized anchors and application acknowledgement
+/// survive closing and reopening the backing database, not just the handle.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn finality_survives_database_reopen() -> BoxedErrorResult<()> {
+    let fixture = Fixture::new(1);
+    let path =
+        std::env::temp_dir().join(format!("bfte-finality-{}.redb", fixture.keys[0].pubkey()));
+    let node = Consensus::init(&fixture.params, Database::open(&path).await?.into(), None).await?;
+    node.set_peer_pubkey(fixture.keys[0].pubkey()).await?;
+    notarize(&node, &fixture.keys).await?;
+    drop(node);
+    let node = Consensus::open(Database::open(&path).await?.into()).await?;
+    node.set_peer_pubkey(fixture.keys[0].pubkey()).await?;
+    sign(&node, fixture.keys[0]).await?;
+    apply(&node, 1.into()).await;
+    drop(node);
+    let node = Consensus::open(Database::open(&path).await?.into()).await?;
+    node.set_peer_pubkey(fixture.keys[0].pubkey()).await?;
+    node.sign_finality_votes(|_| panic!("restart must not authorize old signing"))
+        .await?;
+    assert_eq!(node.get_finality_consensus().await, Some(1.into()));
+    assert_eq!(node.application_processed_frontier().await, 1.into());
+    assert_eq!(
+        node.finality_evidence(request(None, None, 32))
+            .await
+            .0
+            .certificates
+            .len(),
+        1
+    );
+    drop(node);
+    tokio::fs::remove_file(path).await?;
+    Ok(())
+}
+
+/// A historical round keeps its old committee even after a scheduled
+/// replacement.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn certificates_use_round_specific_authenticated_membership() -> BoxedErrorResult<()> {
+    let fixture = Fixture::new(1);
+    let node = fixture.node(Some(0)).await?;
+    notarize(&node, &fixture.keys).await?;
+    sign(&node, fixture.keys[0]).await?;
+    let replacement = PeerSeckey::generate();
+    node.db()
+        .write_with_expect(|ctx| {
+            node.consensus_params_change_tx(
+                ctx,
+                BlockRound::ZERO,
+                Timestamp::ZERO,
+                [replacement.pubkey()].into_iter().collect(),
+            )?;
+            node.application_processed_tx(ctx, 1.into())
+        })
+        .await;
+    for round in 1..33_u64 {
+        notarize(&node, &fixture.keys).await?;
+        sign(&node, fixture.keys[0]).await?;
+        apply(&node, (round + 1).into()).await;
+    }
+    assert_eq!(
+        node.get_round_params(33.into()).await.peers[0],
+        replacement.pubkey()
+    );
+    node.process_finality_vote_update_response(
+        replacement.pubkey(),
+        proof(fixture.certificate(BlockRound::ZERO)),
+    )
+    .await?;
+    assert!(
+        node.process_finality_vote_update_response(
+            fixture.keys[0].pubkey(),
+            vote(33, fixture.keys[0])
+        )
+        .await
+        .is_err()
+    );
+    node.process_finality_vote_update_response(replacement.pubkey(), vote(33, replacement))
+        .await?;
+    assert!(node.get_finalized_block(33.into()).await.is_none());
+    notarize(&node, &[replacement]).await?;
+    assert!(node.get_finalized_block(33.into()).await.is_some());
+    Ok(())
+}

@@ -80,6 +80,147 @@ pub(crate) async fn temp_consensus(
     Ok(consensus)
 }
 
+/// Reproduces a legal timeout fork without forging a notarization: A learns X,
+/// B times out after voting X, and B/C subsequently notarize Y without X.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn timeout_fork_must_not_finalize_incompatible_prefixes() -> BoxedErrorResult<()> {
+    let setup = Setup::bootstrap(4.into(), ConsensusVersion::new(0, 0)).await?;
+    let params = &setup.cons_params;
+    let keys = &setup.seckeys;
+    let r = BlockRound::ZERO;
+    let d = params.leader_idx(r);
+    let next_leader = params.leader_idx(r.next_expect());
+    let a = (0..4)
+        .map(PeerIdx::new)
+        .find(|i| *i != d && *i != next_leader)
+        .unwrap();
+    let mut others = (0..4).map(PeerIdx::new).filter(|i| *i != a && *i != d);
+    let b = others.next().unwrap();
+    let c = others.next().unwrap();
+    let ca = temp_consensus(params, Some(keys[a.as_usize()].pubkey())).await?;
+    let cb = temp_consensus(params, Some(keys[b.as_usize()].pubkey())).await?;
+    let cc = temp_consensus(params, Some(keys[c.as_usize()].pubkey())).await?;
+    let payload = BlockPayloadRaw::empty();
+    let x = BlockHeader::builder()
+        .consensus_params(params)
+        .round(r)
+        .payload(&payload)
+        .timestamp(Timestamp::ZERO)
+        .build();
+    for peer in [&ca, &cb] {
+        peer.process_vote_response(
+            d,
+            WaitVoteResponse::Proposal {
+                block: Signed::new_sign(x, keys[d.as_usize()]),
+                payload: payload.clone(),
+            },
+        )
+        .await?;
+    }
+    // B releases its X vote, but receives no third vote before its timeout.
+    cb.process_vote_response(
+        b,
+        WaitVoteResponse::Vote {
+            block: Signed::new_sign(x, keys[b.as_usize()]),
+        },
+    )
+    .await?;
+    for voter in [a, b] {
+        ca.process_vote_response(
+            voter,
+            WaitVoteResponse::Vote {
+                block: Signed::new_sign(x, keys[voter.as_usize()]),
+            },
+        )
+        .await?;
+    }
+    assert_eq!(ca.get_current_round().await, r.next_expect());
+    assert_eq!(cb.get_current_round().await, r);
+    let dummy = BlockHeader::new_dummy(r, params);
+    for peer in [&cb, &cc] {
+        for voter in [b, c, d] {
+            peer.process_vote_response(
+                voter,
+                WaitVoteResponse::Vote {
+                    block: Signed::new_sign(dummy, keys[voter.as_usize()]),
+                },
+            )
+            .await?;
+        }
+    }
+    let y = BlockHeader::builder()
+        .consensus_params(params)
+        .round(r.next_expect())
+        .payload(&payload)
+        .timestamp(Timestamp::ZERO)
+        .build();
+    for peer in [&cb, &cc] {
+        peer.process_vote_response(
+            next_leader,
+            WaitVoteResponse::Proposal {
+                block: Signed::new_sign(y, keys[next_leader.as_usize()]),
+                payload: payload.clone(),
+            },
+        )
+        .await?;
+        for voter in [b, c, d].into_iter().filter(|i| *i != next_leader) {
+            peer.process_vote_response(
+                voter,
+                WaitVoteResponse::Vote {
+                    block: Signed::new_sign(y, keys[voter.as_usize()]),
+                },
+            )
+            .await?;
+        }
+    }
+    for (voter, peer) in [(a, &ca), (b, &cb), (c, &cc)] {
+        peer.sign_finality_votes(|vote| Signed::new_sign(vote, keys[voter.as_usize()]))
+            .await?;
+    }
+    for voter in [c, d] {
+        cb.process_finality_vote_update_response(
+            keys[voter.as_usize()].pubkey(),
+            WaitFinalityVoteResponse {
+                updates: vec![Signed::new_sign(
+                    FinalityVoteUpdate(y.round),
+                    keys[voter.as_usize()],
+                )],
+                certificates: Vec::new(),
+            },
+        )
+        .await?;
+    }
+    let (proof, _) = cb
+        .finality_evidence(bfte_consensus_core::msg::WaitFinalityVoteRequest {
+            after: None,
+            certificates_after: None,
+            before: 32.into(),
+        })
+        .await;
+    assert_eq!(proof.certificates.len(), 1);
+    assert!(proof.updates.is_empty(), "duplicate votes should be pruned");
+    ca.process_finality_vote_update_response(keys[b.as_usize()].pubkey(), proof)
+        .await?;
+    assert_eq!(cb.get_finalized_block(y.round).await.unwrap().inner, y);
+    assert!(
+        ca.get_finalized_block(x.round).await.is_none(),
+        "A must not expose X while B exposes the incompatible successor Y"
+    );
+    ca.process_notarized_block_response(
+        b,
+        WaitNotarizedBlockResponse {
+            block: Notarized::new(
+                y,
+                [b, c, d].map(|idx| (idx, y.sign_with(keys[idx.as_usize()]))),
+            ),
+            payload,
+        },
+    )
+    .await?;
+    assert_eq!(ca.get_finalized_block(y.round).await.unwrap().inner, y);
+    Ok(())
+}
+
 /// Tests the basic consensus workflow with a single peer creating the first
 /// block via vote. Verifies that:
 /// - Initial round is 0
@@ -118,6 +259,10 @@ async fn starting_consensus_and_generating_first_block_via_vote() -> BoxedErrorR
         setup.consensus.get_current_round().await
     );
 
+    setup
+        .consensus
+        .sign_finality_votes(|vote| Signed::new_sign(vote, setup.seckey()))
+        .await?;
     assert_eq!(
         BlockRound::from(1),
         *setup.consensus.finality_consensus_rx().borrow()
@@ -165,6 +310,10 @@ async fn starting_consensus_and_generating_first_block_via_notarization() -> Box
         setup.consensus.get_current_round().await
     );
 
+    setup
+        .consensus
+        .sign_finality_votes(|vote| Signed::new_sign(vote, setup.seckey()))
+        .await?;
     assert_eq!(
         BlockRound::from(1),
         *setup.consensus.finality_consensus_rx().borrow()
@@ -243,7 +392,11 @@ async fn two_peers_first_round() -> WhateverResult<()> {
         .process_finality_vote_update_response(
             setup.seckeys[1].pubkey(),
             WaitFinalityVoteResponse {
-                update: Signed::new_sign(FinalityVoteUpdate::new(1.into()), setup.seckeys[1]),
+                updates: vec![Signed::new_sign(
+                    FinalityVoteUpdate::new(0.into()),
+                    setup.seckeys[1],
+                )],
+                certificates: Vec::new(),
             },
         )
         .await
@@ -576,14 +729,23 @@ async fn finality_consensus_progression() -> WhateverResult<()> {
         setup.consensus.get_current_round().await
     );
 
-    // Process finality votes from peers (they report round 1 as first unnotarized)
+    setup
+        .consensus
+        .sign_finality_votes(|vote| Signed::new_sign(vote, setup.seckey()))
+        .await
+        .whatever_context("Failed to sign local finality")?;
+    // Collect attestations for exactly round zero.
     for idx in 1..num_peers.total() {
         setup
             .consensus
             .process_finality_vote_update_response(
                 setup.seckeys[idx].pubkey(),
                 WaitFinalityVoteResponse {
-                    update: Signed::new_sign(FinalityVoteUpdate::new(1.into()), setup.seckeys[idx]),
+                    updates: vec![Signed::new_sign(
+                        FinalityVoteUpdate::new(0.into()),
+                        setup.seckeys[idx],
+                    )],
+                    certificates: Vec::new(),
                 },
             )
             .await

@@ -27,7 +27,7 @@ use crate::handle::NodeRefError;
 use crate::peer_address::AddressUpdate;
 use crate::rpc::{ClientRpcExt as _, RPC_ID_PUSH_PEER_ADDR_UPDATE};
 
-pub const ALPN_BFTE_V0: &[u8] = b"bfte-p2p-v0";
+pub const ALPN_BFTE_V1: &[u8] = b"bfte-p2p-v1";
 
 const LOG_TARGET: &str = "bfte::node::conn-pool";
 
@@ -445,7 +445,7 @@ impl ConnectionPool {
         trace!(target: LOG_TARGET, %peer_pubkey, "Trying to make a new connection");
         let mut conn = match self
             .endpoint
-            .connect(node_id, ALPN_BFTE_V0)
+            .connect(node_id, ALPN_BFTE_V1)
             .await
             .context(IrohConnectSnafu { peer_pubkey })
         {

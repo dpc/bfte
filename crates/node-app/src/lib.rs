@@ -191,7 +191,9 @@ impl NodeApp {
             );
             self.db
                 .write_with_expect(|dbtx| {
-                    Self::save_cur_round_and_idx_dbtx(dbtx, cur_round_idx.0, cur_round_idx.1)
+                    Self::save_cur_round_and_idx_dbtx(dbtx, cur_round_idx.0, cur_round_idx.1)?;
+                    self.consensus
+                        .application_processed_tx(dbtx, cur_round_idx.0)
                 })
                 .await;
         }

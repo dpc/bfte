@@ -16,6 +16,10 @@ use crate::consensus::ctx::{ConsensusReadDbOps as _, ConsensusWriteDbOps as _, I
 
 #[derive(Debug, Snafu)]
 pub enum ProcessVoteError {
+    /// Committee history has not been applied far enough to verify this round.
+    UnauthenticatedRound,
+    /// A committed finality decision excludes publication of our dummy vote.
+    FinalityAlreadyAuthorized,
     #[snafu(display("Invalid Round - expected: {expected}, received: {received}"))]
     InvalidRound {
         expected: BlockRound,
@@ -83,6 +87,9 @@ impl Consensus {
         resp: WaitVoteResponse,
     ) -> Result<(), DbTxError<ProcessVoteError>> {
         let cur_round = ctx.get_current_round()?;
+        if !ctx.is_round_authenticated(resp.block().round)? {
+            return UnauthenticatedRoundSnafu.fail().context(TxSnafu);
+        }
 
         debug_assert!(
             ctx.get_notarized_block(cur_round)?.is_none(),
@@ -166,6 +173,18 @@ impl Consensus {
             .context(TxSnafu)?;
 
         let vote_insert_outcome = if vote.inner.is_dummy() {
+            if self.our_peer_pubkey.get() == consensus_params.peers.get(peer_idx.as_usize()) {
+                if ctx
+                    .open_table(&crate::tables::cons_local_finality::TABLE)?
+                    .get(&cur_round)?
+                    .is_some()
+                    || cur_round < ctx.get_finality_consensus()?.unwrap_or_default()
+                {
+                    return FinalityAlreadyAuthorizedSnafu.fail().context(TxSnafu);
+                }
+                ctx.open_table(&crate::tables::cons_local_dummy::TABLE)?
+                    .insert(&cur_round, &())?;
+            }
             vote.inner
                 .verify_with_content(
                     consensus_params_hash,

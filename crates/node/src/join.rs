@@ -11,7 +11,7 @@ use iroh::endpoint::Connection;
 use snafu::{ResultExt as _, Snafu};
 use tracing::{debug, warn};
 
-use crate::connection_pool::{ALPN_BFTE_V0, ConnectionPool};
+use crate::connection_pool::{ALPN_BFTE_V1, ConnectionPool};
 use crate::rpc::ClientRpcExt as _;
 use crate::{LOG_TARGET, Node};
 
@@ -51,7 +51,7 @@ impl Node {
         let endpoint_id: iroh_base::EndpointId =
             peer_iroh_addr.try_into().context(IrohAddressSnafu)?;
         let mut conn = iroh_endpoint
-            .connect(endpoint_id, ALPN_BFTE_V0)
+            .connect(endpoint_id, ALPN_BFTE_V1)
             .await
             .context(IrohConnectionSnafu)?;
 

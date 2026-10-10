@@ -1,6 +1,6 @@
 use bfte_consensus_core::msg::{
-    FinalityVoteUpdate, WaitFinalityVoteRequest, WaitFinalityVoteResponse,
-    WaitNotarizedBlockRequest, WaitNotarizedBlockResponse, WaitVoteRequest, WaitVoteResponse,
+    WaitFinalityVoteRequest, WaitFinalityVoteResponse, WaitNotarizedBlockRequest,
+    WaitNotarizedBlockResponse, WaitVoteRequest, WaitVoteResponse,
 };
 use bfte_consensus_core::signed::Signed;
 use bfte_util_error::{ResultExt as _, Whatever, whatever2};
@@ -173,31 +173,29 @@ impl RpcServer {
             .read_message_bincode::<WaitFinalityVoteRequest>()
             .await?;
 
-        let req_round = req.round;
-
         let node_ref = &self.handle.node_ref().into_boxed()?;
-
-        let Some(_peer_pubkey) = node_ref.peer_pubkey() else {
-            return whatever2!("We have no peer pubkey")
+        let consensus = node_ref.consensus();
+        let mut changed = consensus.new_votes_rx();
+        loop {
+            let (response, missing_bridge) = consensus.finality_evidence(req).await;
+            if !response.updates.is_empty() || !response.certificates.is_empty() {
+                send.write_message_bincode::<WaitFinalityVoteResponse>(&response)
+                    .await?;
+                break;
+            }
+            if missing_bridge {
+                return whatever2!(
+                    "Missing finality bridge within authenticated membership horizon"
+                )
                 .boxed()
                 .map_err(Into::into);
-        };
-
-        let seckey = node_ref.get_peer_secret_expect();
-
-        let consensus = node_ref.consensus();
-        let mut finality_self_vote_rx = consensus.finality_self_vote_rx();
-
-        let finality_self_vote = *finality_self_vote_rx
-            .wait_for(|finality_self_vote| req_round < *finality_self_vote)
-            .await
-            .whatever_context::<_, Whatever>("Shutting down")
-            .boxed()?;
-
-        send.write_message_bincode::<WaitFinalityVoteResponse>(&WaitFinalityVoteResponse {
-            update: Signed::new_sign(FinalityVoteUpdate(finality_self_vote), seckey),
-        })
-        .await?;
+            }
+            changed
+                .changed()
+                .await
+                .whatever_context::<_, Whatever>("Shutting down")
+                .boxed()?;
+        }
         Ok(())
     }
 

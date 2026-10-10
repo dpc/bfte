@@ -24,7 +24,7 @@ use bfte_node_shared_modules::{SharedModules, WeakSharedModules};
 use bfte_util_error::fmt::FmtCompact as _;
 use bfte_util_error::{Whatever, WhateverResult};
 use bfte_util_fmt_opt::AsFmtOption as _;
-use connection_pool::{ALPN_BFTE_V0, ConnectionPool};
+use connection_pool::{ALPN_BFTE_V1, ConnectionPool};
 use derive_secret_ext::DeriveSecretExt as _;
 use handle::NodeHandle;
 use iroh::protocol::Router;
@@ -411,7 +411,7 @@ impl Node {
         let rpc = rpc_server::RpcServer::new(handle.clone()).into_iroh_protocol_handler();
 
         Router::builder(iroh_endpoint)
-            .accept(ALPN_BFTE_V0, rpc)
+            .accept(ALPN_BFTE_V1, rpc)
             .spawn()
     }
 

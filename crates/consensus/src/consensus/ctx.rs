@@ -14,6 +14,14 @@ use crate::tables;
 use crate::vote_set::VoteSet;
 
 pub(crate) trait ConsensusReadDbOps {
+    fn get_application_frontier(&self) -> DbResult<BlockRound>;
+    fn is_round_authenticated(&self, round: BlockRound) -> DbResult<bool> {
+        Ok(round
+            < self
+                .get_application_frontier()?
+                .checked_add(ConsensusParams::CONSENSUS_PARAMS_CORE_APPLY_DELAY_BASE)
+                .unwrap_or(BlockRound::MAX))
+    }
     fn get_current_round(&self) -> DbResult<BlockRound>;
     fn get_consensus_params(&self, round: BlockRound) -> DbResult<ConsensusParams> {
         Ok(self
@@ -80,12 +88,6 @@ pub(crate) trait ConsensusWriteDbOps {
         hash: BlockHash,
     ) -> DbResult<InsertOutcome<BlockHash>>;
 
-    fn update_finality_vote(
-        &self,
-        peer_pubkey: PeerPubkey,
-        round: BlockRound,
-    ) -> DbResult<Option<BlockRound>>;
-
     fn update_finality_consensus(&self, round: BlockRound) -> DbResult<Option<BlockRound>>;
     fn prune_dummy_votes(&self, round: BlockRound) -> DbResult<()>;
 
@@ -125,6 +127,13 @@ impl<T> InsertOutcome<T> {
 macro_rules! impl_consensus_read_db_ops {
     ($t:ty) => {
         impl ConsensusReadDbOps for $t {
+            fn get_application_frontier(&self) -> DbResult<BlockRound> {
+                Ok(self
+                    .open_table(&tables::cons_application_frontier::TABLE)?
+                    .get(&())?
+                    .map(|v| v.value())
+                    .unwrap_or_default())
+            }
             fn get_current_round(&self) -> DbResult<BlockRound> {
                 let tbl = self.open_table(&tables::cons_current_round::TABLE)?;
 
@@ -214,7 +223,7 @@ macro_rules! impl_consensus_read_db_ops {
             }
 
             fn get_finality_vote(&self, peer_pubkey: PeerPubkey) -> DbResult<Option<BlockRound>> {
-                let tbl = self.open_table(&tables::cons_finality_votes::TABLE)?;
+                let tbl = self.open_table(&tables::cons_finality_cursor::TABLE)?;
 
                 Ok(tbl.get(&peer_pubkey)?.map(|g| g.value()))
             }
@@ -399,17 +408,6 @@ impl ConsensusWriteDbOps for WriteTransactionCtx {
 
         Ok(())
     }
-    fn update_finality_vote(
-        &self,
-        peer_pubkey: PeerPubkey,
-        round: BlockRound,
-    ) -> DbResult<Option<BlockRound>> {
-        let mut tbl = self.open_table(&tables::cons_finality_votes::TABLE)?;
-        let prev = tbl.get(&peer_pubkey)?.map(|x| x.value());
-        tbl.insert(&peer_pubkey, &round)?;
-
-        Ok(prev)
-    }
 
     fn insert_notarized_block(
         &self,
@@ -464,6 +462,10 @@ impl ConsensusWriteDbOps for WriteTransactionCtx {
     }
 
     fn delete_notarized_block(&self, round: BlockRound) -> DbResult<()> {
+        assert!(
+            self.get_finality_consensus()?.unwrap_or_default() <= round,
+            "attempt to remove an activated finalized prefix"
+        );
         let mut tbl_blocks = self.open_table(&tables::cons_blocks_notarized::TABLE)?;
 
         tbl_blocks.remove(&round)?;

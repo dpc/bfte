@@ -1,7 +1,9 @@
 use bfte_consensus_core::Signature;
 use bfte_consensus_core::block::{BlockHash, BlockHeader, BlockPayloadRaw, BlockRound};
 use bfte_consensus_core::consensus_params::{ConsensusParams, ConsensusParamsHash};
+use bfte_consensus_core::msg::FinalityVoteUpdate;
 use bfte_consensus_core::peer::{PeerIdx, PeerPubkey};
+use bfte_consensus_core::signed::{Notarized, Signed};
 use bfte_consensus_core::vote::SignedVote;
 use bfte_util_db::def_table;
 
@@ -28,16 +30,42 @@ def_table! {
 }
 
 def_table! {
-    /// Current count of notarized rounds, as reported by a given peer
-    ///
-    /// Since peers can change between rounds we track them by pubkey.
-    ///
-    /// Once `threshold` of peers for the current [`cons_finality_threshold`],
-    ///
-    /// NOTE: Unlike in the original paper this is open-ended bound,
-    /// so `N` means all the rounds *less* than `N` are finalized, but
-    /// not `N`. This is so that `0` means "no blocks finalized yet".
-    cons_finality_votes: PeerPubkey => BlockRound
+    /// Exact-round signed evidence, keyed by identity across committee changes.
+    /// Collection duplicates are pruned only after their prefix is activated.
+    cons_finality_votes: (BlockRound, PeerPubkey) => Signed<FinalityVoteUpdate>
+}
+
+def_table! {
+    /// Complete proofs remain available even after duplicate collection records are pruned.
+    cons_finality_certificates: BlockRound => Notarized<FinalityVoteUpdate>
+}
+def_table! {
+    /// Durable authorization to sign an exact-round finality vote.
+    cons_local_finality: BlockRound => ()
+}
+def_table! {
+    /// Durable record that our timeout vote was released, excluding finality.
+    cons_local_dummy: BlockRound => ()
+}
+def_table! {
+    /// Connected finalized prefix; its boundary also prohibits all old local signing.
+    cons_finality_anchor: () => (BlockRound, BlockHash)
+}
+def_table! {
+    /// Per-server retained-evidence cursor, not a finality statement.
+    cons_finality_cursor: PeerPubkey => BlockRound
+}
+def_table! {
+    /// Certificate discovery is independent of a peer's own vote stream.
+    cons_finality_certificate_cursor: PeerPubkey => BlockRound
+}
+def_table! {
+    /// Round index of our signed votes for bounded evidence pagination.
+    cons_finality_self_votes: BlockRound => Signed<FinalityVoteUpdate>
+}
+def_table! {
+    /// All rounds before this frontier have had their application effects committed.
+    cons_application_frontier: () => BlockRound
 }
 
 def_table! {

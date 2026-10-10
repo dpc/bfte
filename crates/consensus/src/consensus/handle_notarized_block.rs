@@ -17,6 +17,10 @@ use crate::consensus::ctx::{ConsensusReadDbOps as _, ConsensusWriteDbOps as _, I
 
 #[derive(Debug, Snafu)]
 pub enum ProcessNotarizedBlockError {
+    /// Membership history does not yet authenticate this certificate.
+    UnauthenticatedRound,
+    /// A certified replacement would remove an activated finalized block.
+    FinalizedConflict,
     InvalidSignatures {
         source: InvalidNotarizationError,
     },
@@ -40,7 +44,8 @@ impl ProcessNotarizedBlockError {
         match self {
             // Invalid notarized content means the whole
             // federation messed up (or we did), very badly.
-            ProcessNotarizedBlockError::InvalidNotarizedContent { source: _ } => true,
+            ProcessNotarizedBlockError::InvalidNotarizedContent { source: _ }
+            | ProcessNotarizedBlockError::FinalizedConflict => true,
             _ => false,
         }
     }
@@ -71,11 +76,23 @@ impl Consensus {
         WaitNotarizedBlockResponse { block, payload }: WaitNotarizedBlockResponse,
     ) -> Result<(), DbTxError<ProcessNotarizedBlockError>> {
         let cur_round = ctx.get_current_round()?;
+        if !ctx.is_round_authenticated(block.round)? {
+            return UnauthenticatedRoundSnafu.fail().context(TxSnafu);
+        }
 
         let block_round_consensus_params = ctx.get_consensus_params(block.round)?;
         let block_round_consensus_params_hash = block_round_consensus_params.hash();
         let block_round_consensus_params_len = block_round_consensus_params.len();
 
+        if block
+            .sigs
+            .keys()
+            .any(|idx| idx.as_usize() >= block_round_consensus_params.peers.len())
+        {
+            return Err(InvalidNotarizationError::NotEnoughSignatures)
+                .context(InvalidSignaturesSnafu)
+                .context(TxSnafu);
+        }
         block
             .verify_sigs(&block_round_consensus_params)
             .context(InvalidSignaturesSnafu)
@@ -157,9 +174,11 @@ impl Consensus {
             //
             // If we received a notarized block and it does not extend our latest notarized
             // block, then we *MUST* have previous block, or something is very wrong.
-            let our_latest_notarized_block_round = our_latest_notarized_block
-                .map(|b| b.round)
-                .expect("Must have latest notarized");
+            let Some(our_latest_notarized_block_round) =
+                our_latest_notarized_block.map(|b| b.round)
+            else {
+                return WrongParentSnafu.fail().context(TxSnafu);
+            };
 
             // Deleting one notarized block should always be enough
             // because we can't have multiple notarized block without
@@ -183,6 +202,10 @@ impl Consensus {
                 WrongParentSnafu.fail().context(TxSnafu)?;
             }
 
+            if our_latest_notarized_block_round < ctx.get_finality_consensus()?.unwrap_or_default()
+            {
+                return FinalizedConflictSnafu.fail().context(TxSnafu);
+            }
             ctx.delete_notarized_block(our_latest_notarized_block_round)?;
 
             self.insert_notarized_block(ctx, block, payload)?;

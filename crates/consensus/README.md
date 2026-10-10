@@ -93,12 +93,39 @@ If a peer is unable to collect a notarization for the proposal before timeout
 passes, they vote dummy. Once a peer collects a notarized block or a notarized
 dummy, they consider the round finished and move to the next one.
 
-At all times (even between rounds) a peer queries other peers for finalization
-vote. Finalization vote is basically round past highest notarized block known
-to the peer. Once at least a `threshold` amount of peers votes that certain round,
-it is considered final, as there can be no alternative blocks produced that
-would not strictly extend it, making it irreversible. Once a block is finalized
-it can be made available to the application layer.
+At all times (even between rounds) a peer queries other peers for finality
+evidence. A finality vote attests to **exactly one round**, not every preceding
+round or the sender's latest notarization. Local finality authorization and
+dummy-vote publication exclude one another durably, including after restart.
+A quorum from that round's committee produces a certificate. The certificate
+remains pending until its non-dummy block and connected history/payloads are
+available. Only that activated prefix is exposed to the application, and it
+cannot subsequently be replaced.
+
+Evidence is pulled in bounded batches. Separate vote and certificate cursors
+allow a server to discover an older certificate after publishing a newer vote.
+Activated finality permits pruning duplicate vote/timeout collection records
+and local decisions; its persisted boundary forbids new signing in those old
+rounds. Complete finality certificates, notarization signatures, parent-linked
+history and payloads remain available for catch-up. All complete finality
+certificates are currently retained, including bridges across committee changes;
+this is not constant-space history storage.
+
+The application mirrors its completed-effects frontier transactionally into
+core consensus. Given frontier `a` (all rounds before `a` processed), committee
+extrapolation is accepted only for `R < a + 32`, using the existing minimum
+membership-activation delay. Catch-up retrieves in-horizon certificates and
+history, processes their finalized prefix, then retries with the enlarged
+horizon. A later certificate is not a substitute for unauthenticated membership
+history. Missing bridge evidence fails closed; no general reconfiguration or
+liveness proof is claimed. This also intentionally defers far-ahead evidence
+that the old code accepted by unchecked committee extrapolation.
+
+Exact-round finality uses the `fin1` signature domain, consensus major version
+1, database version 1 and transport ALPN `bfte-p2p-v1`. Legacy databases and
+mixed-version federations are not supported. Start a fresh federation; scalar
+observations are not migrated into certificates, and already-divergent
+application state cannot be repaired by changing its database version.
 
 ## Improvements
 
@@ -106,18 +133,23 @@ BFTE implements some improvements to Simplex consensus.
 
 Peer member set can change via application level voting. This is achieved
 by delaying changes to the consensus a fixed amount of rounds and maintaining
-a "schedule". This ensures that consensus changes are final for all the peers
-before they are applied.
+a "schedule". Verification must still authenticate the relevant application
+history before using that schedule.
 
-As an additional layer of protection, round timeouts are increased exponentially
-proportional to the number of rounds not yet finalized. This ensures that
-in case of networking issues etc. the consensus slows down, giving peers more
-time to request data from each other, and avoids exceeding the delay used
-in the consensus change schedule.
+Round timeouts intentionally apply exponential finality-lag backpressure:
+`lag = max(0, current_round - finality_boundary - committee_size)`, and
+`timeout = base_timeout * 2^min(lag, 32)`. This gives peers more wall-clock time
+to synchronize before reaching rounds affected by delayed membership changes.
+It slows timeout-driven dummy advances; successful notarizations still advance
+immediately. Preserve this distinction: replacing it with an unconditional
+delay would slow healthy consensus, while removing it would let missing-history
+peers race toward committee transitions. Timeout arithmetic is pacing, not
+proof of a committee or finalized history. The existing application-ack round
+wait remains separate; certificate catch-up does not depend on producing a new
+round. Long dummy-only runs can still wait for finality/application progress.
 
 To avoid producing round and blocks without any activity, the round timeout
 is delayed until either the peer itself has pending consensus items,
 or enough dummy votes from other peers, or just the leader itself were
 already collected.
-
 

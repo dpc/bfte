@@ -41,59 +41,32 @@ impl INodeAppApi for NodeAppApi {
 
     async fn ack_and_wait_next_block<'f>(
         &self,
-        mut req_round: BlockRound,
+        req_round: BlockRound,
     ) -> (BlockHeader, PeerPubkey, Arc<[CItem]>) {
         let node_ref = self.node_ref_wait().await;
 
         let consensus = node_ref.consensus();
 
         let mut finality_consensus_rx = consensus.finality_consensus_rx();
-        let mut finality_self_vote_rx = consensus.finality_self_vote_rx();
-
-        let block = loop {
-            node_ref.node_app_ack_tx.send_replace(req_round);
-
-            // Wait for finality to reach the requested block
-            let Ok(cur_finality_consensus) = finality_consensus_rx
-                .wait_for(|finality| req_round < *finality)
-                .await
-                .map(|f| *f)
-            else {
-                future::pending().await
-            };
-            let Ok(cur_finality_self_vote) = finality_self_vote_rx
-                .wait_for(|finality| req_round < *finality)
-                .await
-                .map(|f| *f)
-            else {
-                future::pending().await
-            };
-
-            let block = consensus
-                .get_next_notarized_block(req_round)
-                .await
-                .expect("Must have a notarized block since own finality is past this height");
-
-            if block.round < cur_finality_consensus && block.round < cur_finality_self_vote {
-                break block;
-            }
-
-            req_round = block.round;
-        };
-
-        debug_assert!(
-            block.round < *finality_consensus_rx.borrow(),
-            "{} block < {} consensus; req_round: {}",
-            block.round,
-            *finality_consensus_rx.borrow(),
-            req_round
+        assert!(
+            req_round <= consensus.application_processed_frontier().await,
+            "application acknowledgement must not outrun committed effects"
         );
-        debug_assert!(
-            block.round < *finality_self_vote_rx.borrow(),
-            "{} block < {} vote; req_round: {}",
-            block.round,
-            *finality_self_vote_rx.borrow(),
-            req_round
+        node_ref.node_app_ack_tx.send_replace(req_round);
+        let Ok(cur_finality_consensus) = finality_consensus_rx
+            .wait_for(|finality| req_round < *finality)
+            .await
+            .map(|f| *f)
+        else {
+            future::pending().await
+        };
+        let block = consensus
+            .get_next_notarized_block(req_round)
+            .await
+            .expect("Activated finality has a connected available block");
+        assert!(
+            block.round < cur_finality_consensus,
+            "Application output must remain within the activated prefix"
         );
 
         let block_payload = consensus

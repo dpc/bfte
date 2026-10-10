@@ -21,6 +21,7 @@ use crate::tables::{
 #[derive(Debug, Snafu)]
 pub enum InitError {
     AlreadyInitialized,
+    UnsupportedInitDatabase,
 }
 
 type InitResult<T> = Result<T, InitError>;
@@ -28,6 +29,7 @@ type InitResult<T> = Result<T, InitError>;
 #[derive(Debug, Snafu)]
 pub enum OpenError {
     NotInitialized,
+    UnsupportedOpenDatabase,
 }
 type OpenResult<T> = Result<T, OpenError>;
 
@@ -99,7 +101,7 @@ impl Consensus {
         // This will mostly calculate a correct timeout again, based on the state
         // of the database.
         self.db
-            .write_with_expect_falliable(|ctx| {
+            .write_with_expect_falliable(|_ctx| {
                 if self.our_peer_pubkey.set(peer_pubkey).is_err() {
                     let existing = self.our_peer_pubkey.get().expect("Just checked it's set");
                     if peer_pubkey == *existing {
@@ -107,14 +109,6 @@ impl Consensus {
                     }
                     whatever2!("Already initialized").context(TxSnafu)?;
                 }
-                // It is possible, that we were not writing our finality vote, e.g. because we
-                // were running without a key. Make sure to write it out.
-                self.update_peer_finality_vote_round(
-                    ctx,
-                    self.current_round_with_timeout_rx.borrow().0,
-                    peer_pubkey,
-                    *self.finality_self_vote_rx.borrow(),
-                )?;
                 Ok(())
             })
             .await
@@ -128,6 +122,15 @@ impl Consensus {
         params: &ConsensusParams,
         pinned: Option<(BlockRound, BlockHash)>,
     ) -> Result<BlockRound, DbTxError<InitError>> {
+        if ctx.get_consensus_params_opt(BlockRound::ZERO)?.is_some()
+            && ctx
+                .open_table(&crate::tables::cons_db_version::TABLE)?
+                .get(&())?
+                .map(|v| v.value())
+                != Some(1)
+        {
+            return Err(InitError::UnsupportedInitDatabase).context(TxSnafu);
+        }
         if let InsertOutcome::AlreadyPresent(existing) =
             ctx.insert_consensus_params(BlockRound::ZERO, params)?
         {
@@ -143,6 +146,8 @@ impl Consensus {
         }
 
         Self::init_tables_tx(ctx)?;
+        ctx.open_table(&crate::tables::cons_db_version::TABLE)?
+            .insert(&(), &1)?;
 
         Ok(ctx.get_current_round()?)
     }
@@ -151,6 +156,14 @@ impl Consensus {
         let Some(_) = ctx.get_consensus_params_opt(BlockRound::ZERO)? else {
             return NotInitializedSnafu.fail().context(TxSnafu);
         };
+        if ctx
+            .open_table(&crate::tables::cons_db_version::TABLE)?
+            .get(&())?
+            .map(|v| v.value())
+            != Some(1)
+        {
+            return Err(OpenError::UnsupportedOpenDatabase).context(TxSnafu);
+        }
 
         Self::init_tables_tx(ctx)?;
 
@@ -164,6 +177,14 @@ impl Consensus {
         tx.open_table(&cons_votes_block::TABLE)?;
         tx.open_table(&cons_finality_consensus::TABLE)?;
         tx.open_table(&cons_finality_votes::TABLE)?;
+        tx.open_table(&crate::tables::cons_finality_certificates::TABLE)?;
+        tx.open_table(&crate::tables::cons_local_finality::TABLE)?;
+        tx.open_table(&crate::tables::cons_local_dummy::TABLE)?;
+        tx.open_table(&crate::tables::cons_finality_anchor::TABLE)?;
+        tx.open_table(&crate::tables::cons_finality_cursor::TABLE)?;
+        tx.open_table(&crate::tables::cons_finality_certificate_cursor::TABLE)?;
+        tx.open_table(&crate::tables::cons_finality_self_votes::TABLE)?;
+        tx.open_table(&crate::tables::cons_application_frontier::TABLE)?;
         Ok(())
     }
 }

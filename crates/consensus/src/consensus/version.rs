@@ -4,5 +4,5 @@ use super::Consensus;
 
 impl Consensus {
     pub const VERSION: ConsensusVersion =
-        ConsensusVersion::new_const(ConsensusVersionMajor::new(0), ConsensusVersionMinor::new(0));
+        ConsensusVersion::new_const(ConsensusVersionMajor::new(1), ConsensusVersionMinor::new(0));
 }

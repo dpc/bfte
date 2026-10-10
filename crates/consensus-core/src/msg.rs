@@ -68,23 +68,33 @@ pub struct WaitNotarizedBlockResponse {
     pub payload: BlockPayloadRaw,
 }
 
-/// Wait for the first unnotarized non-dummy block round on the peer to change
-///
-/// `prev` contains previous known value
+/// Retrieve retained exact-round evidence within an authenticated committee
+/// horizon.
 #[derive(Decode, Encode, Clone, Copy, PartialEq, Eq)]
 pub struct WaitFinalityVoteRequest {
-    pub round: BlockRound,
+    /// Exclusive evidence cursor; `None` includes round zero.
+    pub after: Option<BlockRound>,
+    /// Independent certificate cursor: a lower certificate can arrive after a
+    /// vote.
+    pub certificates_after: Option<BlockRound>,
+    /// Exclusive round limit whose committees the requester can authenticate.
+    pub before: BlockRound,
 }
 
-/// Response to [`WaitFinalityVoteUpdateRequest`]
-///
-/// `round` with an update (higher than `prev` in the request)
+/// Bounded exact-round evidence, including archived certificates after pruning.
 #[derive(Decode, Encode, Clone, Debug)]
 pub struct WaitFinalityVoteResponse {
-    pub update: Signed<FinalityVoteUpdate>,
+    /// Individual attestations made by the responding peer.
+    pub updates: Vec<Signed<FinalityVoteUpdate>>,
+    /// Complete certificates, retained to bridge historical committee changes.
+    pub certificates: Vec<Notarized<FinalityVoteUpdate>>,
 }
 
-#[derive(Clone, Encode, Decode, Debug, From)]
+/// Maximum combined number of evidence records in one response.
+pub const FINALITY_BATCH_LIMIT: usize = 64;
+
+/// Finalize exactly this round, never an implied interval of earlier rounds.
+#[derive(Clone, Copy, Encode, Decode, Debug, From)]
 pub struct FinalityVoteUpdate(pub BlockRound);
 
 impl FinalityVoteUpdate {
@@ -95,5 +105,5 @@ impl FinalityVoteUpdate {
 
 impl Hashable for FinalityVoteUpdate {}
 impl Signable for FinalityVoteUpdate {
-    const TAG: [u8; 4] = *b"furu";
+    const TAG: [u8; 4] = *b"fin1";
 }

@@ -1,3 +1,4 @@
+mod application_frontier;
 mod ctx;
 mod finish_round;
 mod getters;
@@ -69,12 +70,13 @@ pub struct Consensus {
 
     /// The consensus on the finality height
     ///
-    /// Notably: does not mean that current peer actually has all the blocks up
-    /// this point yet.
+    /// Derived only from an activated certificate and connected available
+    /// history.
     finality_consensus_tx: watch::Sender<BlockRound>,
     finality_consensus_rx: watch::Receiver<BlockRound>,
 
-    /// Block round past last notarized block
+    /// Availability observation only: one past the last notarized block.
+    /// This is never a finality attestation or signing authorization.
     finality_self_vote_tx: watch::Sender<BlockRound>,
     finality_self_vote_rx: watch::Receiver<BlockRound>,
 

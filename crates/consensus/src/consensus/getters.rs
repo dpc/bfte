@@ -63,6 +63,10 @@ impl Consensus {
             .await
     }
 
+    /// Exponential finality-lag backpressure gives history synchronization time
+    /// before delayed membership changes take effect. It slows timeout-driven
+    /// dummy rounds, not successful notarizations; it does not authenticate a
+    /// committee or replace certificate/history validation.
     pub async fn get_current_round_timeout(&self) -> Duration {
         let finality = *self.finality_consensus_rx.borrow();
         let cur_round = self.current_round_with_timeout_rx.borrow().0;
@@ -112,6 +116,46 @@ impl Consensus {
     pub async fn get_finality_vote(&self, peer_pubkey: PeerPubkey) -> Option<BlockRound> {
         self.db
             .read_with_expect(|ctx| ctx.get_finality_vote(peer_pubkey))
+            .await
+    }
+
+    /// Last certificate consumed from a server, independently of its vote
+    /// cursor.
+    pub async fn get_finality_certificate_cursor(&self, peer: PeerPubkey) -> Option<BlockRound> {
+        self.db
+            .read_with_expect(|ctx| {
+                Ok(ctx
+                    .open_table(&crate::tables::cons_finality_certificate_cursor::TABLE)?
+                    .get(&peer)?
+                    .map(|v| v.value()))
+            })
+            .await
+    }
+
+    /// Request the next history block needed by the earliest pending
+    /// certificate. This pull can run while the round driver waits for
+    /// application progress.
+    pub async fn pending_finality_history_request(&self) -> Option<WaitNotarizedBlockRequest> {
+        self.db
+            .read_with_expect(|ctx| {
+                let boundary = ctx.get_finality_consensus()?.unwrap_or_default();
+                let Some(round) = ctx
+                    .open_table(&crate::tables::cons_finality_certificates::TABLE)?
+                    .range(boundary..)?
+                    .next()
+                    .transpose()?
+                    .map(|(round, _)| round.value())
+                else {
+                    return Ok(None);
+                };
+                let next = ctx
+                    .get_prev_notarized_block(BlockRound::MAX)?
+                    .map_or(BlockRound::ZERO, |block| block.round.next_expect());
+                Ok(Some(WaitNotarizedBlockRequest {
+                    min_notarized_round: next,
+                    cur_round: round,
+                }))
+            })
             .await
     }
 
@@ -264,14 +308,14 @@ impl Consensus {
             .await
     }
     pub async fn get_finalized_block(&self, round: BlockRound) -> Option<Notarized<BlockHeader>> {
-        if *self.finality_consensus_tx.borrow() <= round {
-            return None;
-        }
         let round_next = round.next()?;
 
         let block = self
             .db
             .read_with_expect(|ctx| {
+                if ctx.get_finality_consensus()?.unwrap_or_default() <= round {
+                    return Ok(None);
+                }
                 let Some(block) = ctx.get_prev_notarized_block(round_next)? else {
                     return Ok(None);
                 };
