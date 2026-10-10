@@ -9,6 +9,8 @@ mod db;
 mod init;
 mod process_citem;
 mod tables;
+#[cfg(test)]
+mod tests;
 
 use std::any::Any;
 use std::collections::BTreeMap;
@@ -17,6 +19,7 @@ use std::sync::Arc;
 use std::{mem, ops};
 
 use bfte_consensus::consensus::Consensus;
+use bfte_consensus_core::block::BlockRound;
 use bfte_consensus_core::citem::transaction::Transaction;
 use bfte_consensus_core::consensus_params::ConsensusParams;
 use bfte_consensus_core::module::{ModuleId, ModuleKind};
@@ -166,37 +169,39 @@ impl NodeApp {
                 self.node_api.ack_and_wait_next_block(cur_round_idx.0).await;
             debug!(target: LOG_TARGET, round = %block_header.round, "Processing new block…");
 
-            for (idx, citem) in citems.iter().enumerate() {
-                let idx = BlockCItemIdx::from(u32::try_from(idx).expect("Can't fail"));
-                if cur_round_idx.1 <= idx {
-                    self.process_citem(
-                        cur_round_idx,
-                        &block_header,
-                        peer_pubkey,
-                        &mut peer_set,
-                        &mut modules_configs,
-                        citem,
-                    )
-                    .await;
+            for (idx, citem) in cur_round_idx.1.pending_items(&citems) {
+                self.process_citem(
+                    (cur_round_idx.0, idx),
+                    &block_header,
+                    peer_pubkey,
+                    &mut peer_set,
+                    &mut modules_configs,
+                    citem,
+                )
+                .await;
+                cur_round_idx.1 = idx.next();
 
-                    self.reload_modules_and_configs(&mut modules_configs, &mut peer_set)
-                        .await?;
-                }
-                cur_round_idx.1 = idx;
+                self.reload_modules_and_configs(&mut modules_configs, &mut peer_set)
+                    .await?;
             }
 
-            cur_round_idx = (
-                block_header.round.next().expect("Can't fail"),
-                BlockCItemIdx::new(0),
-            );
-            self.db
-                .write_with_expect(|dbtx| {
-                    Self::save_cur_round_and_idx_dbtx(dbtx, cur_round_idx.0, cur_round_idx.1)?;
-                    self.consensus
-                        .application_processed_tx(dbtx, cur_round_idx.0)
-                })
-                .await;
+            cur_round_idx = self.complete_block(block_header.round).await;
         }
+    }
+
+    /// Commit the completed prefix together with the next block's cursor.
+    async fn complete_block(&self, block_round: BlockRound) -> (BlockRound, BlockCItemIdx) {
+        let next = (
+            block_round.next().expect("Can't fail"),
+            BlockCItemIdx::new(0),
+        );
+        self.db
+            .write_with_expect(|dbtx| {
+                Self::save_cur_round_and_idx_dbtx(dbtx, next.0, next.1)?;
+                self.consensus.application_processed_tx(dbtx, next.0)
+            })
+            .await;
+        next
     }
 
     /// Reload modules and their configs

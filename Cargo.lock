@@ -788,6 +788,7 @@ dependencies = [
 name = "bfte-node-app"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "bfte-consensus",
  "bfte-consensus-core",
  "bfte-db",

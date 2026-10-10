@@ -19,3 +19,6 @@ derive_more = { workspace = true, features = ["from", "into", "display"] }
 snafu = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
+
+[dev-dependencies]
+async-trait = { workspace = true }

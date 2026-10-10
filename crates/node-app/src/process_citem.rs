@@ -51,7 +51,7 @@ pub type ProcessCItemResult<T> = Result<T, ProcessCItemError>;
 impl NodeApp {
     pub(crate) async fn process_citem(
         &self,
-        (cur_round, cur_citem_idx): (BlockRound, BlockCItemIdx),
+        (request_round, cur_citem_idx): (BlockRound, BlockCItemIdx),
         block_header: &BlockHeader,
         peer_pubkey: PeerPubkey,
         peer_set: &mut Option<PeerSet>,
@@ -60,7 +60,7 @@ impl NodeApp {
     ) {
         if let Err(err) = self
             .process_citem_try(
-                (cur_round, cur_citem_idx),
+                (request_round, cur_citem_idx),
                 block_header.round,
                 block_header.timestamp,
                 peer_pubkey,
@@ -70,7 +70,7 @@ impl NodeApp {
             )
             .await
         {
-            debug!(target: LOG_TARGET, err = %err.fmt_compact(), %cur_round, %cur_citem_idx, "Invalid consensus item" );
+            debug!(target: LOG_TARGET, err = %err.fmt_compact(), %request_round, %cur_citem_idx, "Invalid consensus item" );
             // If processing failed, we need to reset peer_set and module_configs, as they
             // might have been altered, while the changes to consensus were
             // rolled back
@@ -81,7 +81,7 @@ impl NodeApp {
             // dbtx, as the existing one was rolled back.
             self.db
                 .write_with_expect(|dbtx| {
-                    Self::save_cur_round_and_idx_dbtx(dbtx, cur_round, cur_citem_idx.next())
+                    Self::save_cur_round_and_idx_dbtx(dbtx, request_round, cur_citem_idx.next())
                 })
                 .await;
         }
@@ -90,7 +90,7 @@ impl NodeApp {
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn process_citem_try(
         &self,
-        (cur_round, cur_citem_idx): (BlockRound, BlockCItemIdx),
+        (request_round, cur_citem_idx): (BlockRound, BlockCItemIdx),
         block_round: BlockRound,
         block_timestamp: Timestamp,
         peer_pubkey: PeerPubkey,
@@ -100,7 +100,7 @@ impl NodeApp {
     ) -> ProcessCItemResult<()> {
         let modules = self.modules.read().await;
 
-        // First, collect all effects with a read-only transaction
+        // Dispatch, effects and next-unprocessed position share one transaction.
         self.db
             .write_with_expect_falliable(|dbtx| {
                 let mut effects = Vec::with_capacity(8);
@@ -195,7 +195,7 @@ impl NodeApp {
 
                 self.process_consensus_change_effects_core_pre(
                     dbtx,
-                    cur_round,
+                    block_round,
                     block_timestamp,
                     peer_set,
                     &effects,
@@ -212,8 +212,7 @@ impl NodeApp {
                 }
 
                 self.process_consensus_change_effects_core_post(modules_configs, &effects)?;
-                // Save the current position
-                Self::save_cur_round_and_idx_dbtx(dbtx, cur_round, cur_citem_idx)?;
+                Self::save_cur_round_and_idx_dbtx(dbtx, request_round, cur_citem_idx.next())?;
 
                 Ok(())
             })
