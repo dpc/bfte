@@ -912,6 +912,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bfte-util-array-type-downstream-test"
+version = "0.1.0"
+dependencies = [
+ "bfte-util-array-type",
+]
+
+[[package]]
 name = "bfte-util-axum"
 version = "0.1.0"
 dependencies = [

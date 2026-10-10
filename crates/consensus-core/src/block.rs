@@ -10,7 +10,6 @@ use bfte_util_bincode::decode_whole;
 use bfte_util_error::WhateverResult;
 use bincode::{Decode, Encode};
 use num_bigint::BigUint;
-use serde::Deserialize;
 use snafu::{ResultExt as _, Snafu};
 
 use crate::bincode::CONSENSUS_BINCODE_CONFIG;

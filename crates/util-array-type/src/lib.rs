@@ -81,10 +81,10 @@ macro_rules! array_type_impl_serde {
     (
         $name:tt
     ) => {
-        impl ::serde::Serialize for $name {
+        impl $crate::serde::Serialize for $name {
             fn serialize<S>(&self, s: S) -> Result<S::Ok, S::Error>
             where
-                S: ::serde::Serializer,
+                S: $crate::serde::Serializer,
             {
                 if s.is_human_readable() {
                     s.serialize_str(&self.to_string())
@@ -94,10 +94,10 @@ macro_rules! array_type_impl_serde {
             }
         }
 
-        impl<'de> ::serde::de::Deserialize<'de> for $name {
+        impl<'de> $crate::serde::de::Deserialize<'de> for $name {
             fn deserialize<D>(d: D) -> Result<Self, D::Error>
             where
-                D: ::serde::Deserializer<'de>,
+                D: $crate::serde::Deserializer<'de>,
             {
                 if d.is_human_readable() {
                     let str = <String>::deserialize(d)?;
@@ -148,19 +148,21 @@ macro_rules! array_type_impl_base64_str {
     ) => {
         impl std::fmt::Display for $name {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                data_encoding::BASE64_URL.encode_write(self.as_slice(), f)
+                $crate::data_encoding::BASE64URL.encode_write(self.as_slice(), f)
             }
         }
 
         impl std::str::FromStr for $name {
-            type Err = data_encoding::DecodeError;
+            type Err = $crate::data_encoding::DecodeError;
 
             fn from_str(s: &str) -> Result<$name, Self::Err> {
-                let v = data_encoding::BASE64_URL.decode(s.as_bytes())?;
-                let a = v.try_into().map_err(|_| data_encoding::DecodeError {
-                    position: 0,
-                    kind: data_encoding::DecodeKind::Length,
-                })?;
+                let v = $crate::data_encoding::BASE64URL.decode(s.as_bytes())?;
+                let a = v
+                    .try_into()
+                    .map_err(|_| $crate::data_encoding::DecodeError {
+                        position: 0,
+                        kind: $crate::data_encoding::DecodeKind::Length,
+                    })?;
                 Ok(Self(a))
             }
         }
@@ -172,8 +174,10 @@ macro_rules! array_type_impl_rand {
     (
         $name:tt
     ) => {
-        impl $crate::rand::distributions::Distribution<$name> for rand::distributions::Standard {
-            fn sample<R: rand::Rng + ?Sized>(&self, rng: &mut R) -> $name {
+        impl $crate::rand::distributions::Distribution<$name>
+            for $crate::rand::distributions::Standard
+        {
+            fn sample<R: $crate::rand::Rng + ?Sized>(&self, rng: &mut R) -> $name {
                 $name(rng.r#gen())
             }
         }
@@ -270,7 +274,9 @@ macro_rules! array_type_fixed_size_impl_serde {
             where
                 D: $crate::serde::Deserializer<'de>,
             {
-                Ok(Self::from_number(Deserialize::deserialize(deserializer)?))
+                Ok(Self::from_number($crate::serde::Deserialize::deserialize(
+                    deserializer,
+                )?))
             }
         }
     };

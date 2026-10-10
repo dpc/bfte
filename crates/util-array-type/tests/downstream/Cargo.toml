@@ -1,0 +1,12 @@
+[package]
+name = "bfte-util-array-type-downstream-test"
+edition.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+bfte-util-array-type = { workspace = true }
+
+[[test]]
+name = "hygiene"
+path = "hygiene.rs"

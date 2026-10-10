@@ -28,6 +28,7 @@ members = [
   "crates/node-ui",
   "crates/node-ui-axum",
   "crates/util-array-type",
+  "crates/util-array-type/tests/downstream",
   "crates/util-axum",
   "crates/util-bind-addr",
   "crates/util-bincode",
