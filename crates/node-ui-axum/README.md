@@ -4,12 +4,12 @@ Web-based administration interface for BFTE nodes using Axum, Maud, and web-clie
 
 ## Overview
 
-This crate provides a simple web UI for BFTE node administration and monitoring. It offers real-time status monitoring, federation management, module administration, and consensus history exploration through a web interface.
+This crate provides a simple web UI for BFTE node administration and monitoring. It offers live status monitoring, federation management, module administration, and consensus history exploration through a web interface.
 
 ## Key Features
 
-### Real-time Monitoring
-- **Consensus Status** - live updates of current round, finality, and node state
+### Live Monitoring
+- **Consensus Status** - current round, finality vote, finality consensus, and node application acknowledgement update when the node publishes changes
 - **Peer Information** - display of federation peers and connection status  
 - **Database Status** - monitoring of storage backend (persistent vs ephemeral)
 - **Performance Metrics** - consensus timing and throughput information
@@ -35,20 +35,37 @@ This crate provides a simple web UI for BFTE node administration and monitoring.
 
 ### Frontend Technologies
 - **Maud** - type-safe HTML templating for Rust
-- **Datastar** - reactive frontend framework for real-time updates
+- **Alpine AJAX** - enhanced HTML form interactions
 - **Alpine.js** - lightweight JavaScript framework for interactivity
 - **PicoCSS** - minimal CSS framework for clean styling
 
 ### Backend Architecture
 - **Axum** - async web framework with excellent performance
 - **Tower** - middleware ecosystem for HTTP services
-- **Server-Sent Events** - real-time updates without WebSocket complexity
+- **Server-Sent Events** - an Alpine component receives server-rendered status fragments
 - **Session Management** - secure login state persistence
 
 ## Architecture
 
 ### Route Organization
-- **Status Routes** - consensus overview and real-time monitoring
+- **Status Routes** - consensus overview and live monitoring
 - **Module Routes** - per-module administration interfaces
 - **Auth Routes** - login, password management, and security
 - **Explorer Routes** - consensus history and analysis tools
+
+### Overview updates
+
+`GET /ui/status` uses the same authentication, secret-unlock, and initialization
+checks as Overview and streams non-cacheable fragments containing only the four
+status values. The browser replaces that fragment, leaving navigation and other
+page state intact. Peer and database information remain page-load snapshots.
+
+The server waits on watch notifications, coalescing changes for slow consumers
+without an unbounded queue. Each visible Overview holds at most one stream;
+hiding the page, navigation, and component removal cancel it. A sixty-second
+stream lease ensures reconnects recheck authentication and node state. The server
+sends keep-alives every fifteen seconds; forty-five seconds without data aborts
+the connection. Disconnects retain the last values with a visible warning and
+reconnect after five seconds. Authentication or node-state redirects stop
+reconnection and offer a normal Overview reload. Initial values are server-rendered,
+so the page remains useful without JavaScript.

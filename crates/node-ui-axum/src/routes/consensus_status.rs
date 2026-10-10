@@ -1,17 +1,101 @@
 use std::any::Any;
+use std::convert::Infallible;
+use std::time::Duration;
 
 use axum::extract::State;
-use axum::response::{IntoResponse, Redirect};
+use axum::http::header::CACHE_CONTROL;
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Redirect, Response};
+use bfte_consensus_core::block::BlockRound;
 use bfte_consensus_core::module::ModuleId;
 use bfte_module_consensus_ctrl::ConsensusCtrlModule;
+use bfte_node_ui::INodeUiApi;
 use bfte_util_error::WhateverResult;
-use maud::html;
-use snafu::{OptionExt as _, ResultExt as _};
+use maud::{Markup, html};
+use snafu::OptionExt as _;
 
-use crate::error::{OtherSnafu, RequestResult};
+use crate::error::RequestResult;
 use crate::misc::Maud;
 use crate::page::NavbarSelector;
-use crate::{ArcUiState, ROUTE_UI};
+use crate::{ArcUiState, ROUTE_STATUS, ROUTE_UI};
+
+mod status_updates;
+use status_updates::StatusUpdates;
+
+#[cfg(test)]
+mod tests;
+
+/// Stream watch updates behind the same middleware as Overview.
+pub(crate) async fn get_status(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
+    status_response(state.node_expect().node_api.as_ref())
+}
+
+fn status_response(node_api: &dyn INodeUiApi) -> RequestResult<Response> {
+    let mut updates = StatusUpdates::new(node_api)?;
+    let stream = async_stream::stream! {
+        // Bound stream lifetime so reconnects recheck the session and node gates.
+        let lease = tokio::time::sleep(Duration::from_secs(60));
+        tokio::pin!(lease);
+        loop {
+            yield Ok::<_, Infallible>(Event::default().data(updates.render().into_string()));
+            tokio::select! {
+                _ = &mut lease => break,
+                changed = updates.changed() => if !changed { break; },
+            }
+        }
+    };
+    Ok((
+        [
+            (CACHE_CONTROL, "no-store"),
+            (
+                axum::http::header::HeaderName::from_static("x-accel-buffering"),
+                "no",
+            ),
+        ],
+        Sse::new(stream).keep_alive(KeepAlive::default()),
+    )
+        .into_response())
+}
+
+fn read_values(node_api: &dyn INodeUiApi) -> RequestResult<Markup> {
+    Ok(StatusUpdates::new(node_api)?.render())
+}
+
+fn render_values(
+    round: BlockRound,
+    vote: BlockRound,
+    consensus: BlockRound,
+    ack: BlockRound,
+) -> Markup {
+    html! {
+        div id="consensus-status-values" {
+            div { "Current Round: " span { (round) } }
+            div { "Finality Vote: " span { (vote) } }
+            div { "Finality Consensus: " span { (consensus) } }
+            div { "Node App Ack: " span { (ack) } }
+        }
+    }
+}
+
+fn render_status(values: Markup) -> Markup {
+    html! {
+        section
+            x-data="consensusStatus"
+            data-status-url=(ROUTE_STATUS)
+            "x-on:pagehide.window"="stop()"
+            "x-on:pageshow.window"="start()"
+            "x-on:visibilitychange.document"="document.hidden ? stop() : start()"
+        {
+            h3 { "Status" }
+            (values)
+            p role="status" {
+                span x-text="message" { "Live updates require JavaScript." }
+                " "
+                a href=(ROUTE_UI) { "Reload Overview" }
+            }
+        }
+    }
+}
 
 pub(crate) async fn root() -> Redirect {
     Redirect::permanent(ROUTE_UI)
@@ -61,37 +145,13 @@ pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
         .await
         .unwrap_or_else(|_| ("Unknown".to_string(), false, None));
 
-    let node_api = &state.node_expect().node_api;
-    let round_and_timeout_rx = node_api.get_round_and_timeout_rx().context(OtherSnafu)?;
-    let finality_consensus_rx = node_api.get_finality_consensus_rx().context(OtherSnafu)?;
-    let finality_self_rx = node_api.get_finality_self_vote_rx().context(OtherSnafu)?;
-    let node_app_ack_rx = node_api.get_node_app_ack_rx().context(OtherSnafu)?;
+    let values = read_values(state.node_expect().node_api.as_ref())?;
 
     let content = html! {
         div {
             h2 { "Overview" }
 
-            section {
-                h3 { "Status" }
-                div {
-                    div {
-                        "Current Round: "
-                        span data-text="$round_and_timeout" { (round_and_timeout_rx.borrow().0) }
-                    }
-                    div {
-                        "Finality Vote: "
-                        span data-text="$finality_self" { (*finality_self_rx.borrow()) }
-                    }
-                    div {
-                        "Finality Consensus: "
-                        span data-text="$finality_consensus" { (*finality_consensus_rx.borrow()) }
-                    }
-                    div {
-                        "Node App Ack: "
-                        span data-text="$node_app_ack" { (*node_app_ack_rx.borrow()) }
-                    }
-                }
-            }
+            (render_status(values))
 
             section {
                 h3 { "Peers" }

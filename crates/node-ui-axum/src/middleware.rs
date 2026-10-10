@@ -19,7 +19,7 @@ pub async fn cache_control(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
 
     if let Some(content_type) = response.headers().get(CONTENT_TYPE) {
-        const NON_CACHEABLE_CONTENT_TYPES: &[&str] = &["text/html"];
+        const NON_CACHEABLE_CONTENT_TYPES: &[&str] = &["text/html", "text/event-stream"];
         const SHORT_CACHE_CONTENT_TYPES: &[&str] = &["text/css"];
 
         let cache_duration_secs = if SHORT_CACHE_CONTENT_TYPES

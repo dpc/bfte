@@ -11,6 +11,7 @@ fn navbar_preferences() {
     assert_eq!(navbar.matches("x-on:toggle=").count(), 2);
     assert!(!navbar.contains("data-signals"));
     assert!(!navbar.contains("data-on-click"));
+    assert!(!navbar.contains("data-discover"));
 }
 
 /// Export production markup and bundled scripts for the offline browser test.

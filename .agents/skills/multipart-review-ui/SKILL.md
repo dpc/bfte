@@ -21,8 +21,8 @@ stakeholder mandates. Read comparable existing screens, shared helpers in
 `crates/node-ui-axum/assets/` before judging consistency.
 
 Trace the scripts actually loaded and the changed route's markup. The current
-page shell loads Alpine.js and Alpine AJAX, even though the conventions mention
-Datastar and some markup still uses Datastar attributes. Do not assume a
+page shell loads Alpine.js and Alpine AJAX. Overview uses an Alpine component
+to receive server-rendered status fragments over SSE. Do not assume a
 framework is active from documentation or attribute names alone, or demand a
 framework migration as part of a UI fix.
 

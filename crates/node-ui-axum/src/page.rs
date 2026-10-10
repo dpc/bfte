@@ -6,7 +6,8 @@ use bfte_consensus_core::module::ModuleId;
 use maud::{DOCTYPE, Markup, html};
 
 use crate::assets::{
-    ROUTE_ALPINEAJAX_JS, ROUTE_ALPINEJS_JS, ROUTE_LOGO_SVG, ROUTE_PICO_CSS, ROUTE_STYLE_CSS,
+    ROUTE_ALPINEAJAX_JS, ROUTE_ALPINEJS_JS, ROUTE_LOGO_SVG, ROUTE_PICO_CSS, ROUTE_STATUS_JS,
+    ROUTE_STYLE_CSS,
 };
 use crate::{ROUTE_EXPLORER, ROUTE_INVITE, ROUTE_UI, UiState};
 
@@ -22,6 +23,7 @@ impl UiState {
                 link rel="stylesheet" type="text/css" href=(ROUTE_STYLE_CSS);
                 link rel="icon" type="image/svg+xml" href=(ROUTE_LOGO_SVG);
                 script defer src=(ROUTE_ALPINEAJAX_JS) {}
+                script defer src=(ROUTE_STATUS_JS) {}
                 script defer src=(ROUTE_ALPINEJS_JS) {}
             }
         }
@@ -76,7 +78,7 @@ impl UiState {
 
 /// Render navigation separately from module discovery so fixtures use the real
 /// markup.
-fn render_page_navbar<'a>(
+pub(crate) fn render_page_navbar<'a>(
     active_nabvar: NavbarSelector,
     modules: impl IntoIterator<Item = (ModuleId, &'a str)>,
 ) -> Markup {
@@ -105,7 +107,6 @@ fn render_page_navbar<'a>(
                         ul {
                             li {
                                 a ."secondary"
-                                    data-discover="true"
                                     href=(ROUTE_UI)
                                     aria-current=[active_nabvar.is_general().then_some("page")]
                                 {
@@ -113,11 +114,10 @@ fn render_page_navbar<'a>(
                                 }
                             }
                             li {
-                                a ."secondary" data-discover="true" href=(ROUTE_INVITE) { "Invite Code" }
+                                a ."secondary" href=(ROUTE_INVITE) { "Invite Code" }
                             }
                             li {
                                 a ."secondary"
-                                    data-discover="true"
                                     href=(ROUTE_EXPLORER)
                                     aria-current=[active_nabvar.is_explorer().then_some("page")]
                                 { "Explorer" }
@@ -140,7 +140,6 @@ fn render_page_navbar<'a>(
                             @for (module_id, name) in modules {
                                 li {
                                     a ."secondary"
-                                    data-discover="true"
                                     aria-current=[active_nabvar.is_module_id(module_id).then_some("true")]
                                     href=(format!("/ui/module/{module_id}")) { (format!("{module_id}. {name}")) }
                                 }

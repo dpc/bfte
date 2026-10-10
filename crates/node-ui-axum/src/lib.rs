@@ -34,7 +34,7 @@ use tokio::net::{TcpListener, TcpSocket, UnixListener};
 use tower::ServiceBuilder;
 use tower_http::CompressionLevel;
 use tower_http::compression::CompressionLayer;
-use tower_http::compression::predicate::SizeAbove;
+use tower_http::compression::predicate::{NotForContentType, Predicate as _, SizeAbove};
 use tower_sessions::{Expiry, MemoryStore, SessionManagerLayer};
 use tracing::info;
 
@@ -42,6 +42,7 @@ pub(crate) use self::state::*;
 
 const LOG_TARGET: &str = "bfte::node::ui";
 const ROUTE_UI: &str = "/ui";
+const ROUTE_STATUS: &str = "/ui/status";
 const ROUTE_EXPLORER: &str = "/ui/explorer";
 const ROUTE_LOGIN: &str = "/ui/login";
 const ROUTE_MODULE: &str = "/ui/module/{module-id}";
@@ -196,9 +197,9 @@ pub async fn get_unix_listener(path: &std::path::Path) -> WhateverResult<UnixLis
     UnixListener::bind(path).whatever_context("Failed to bind Unix socket")
 }
 
-fn compression_layer() -> CompressionLayer<SizeAbove> {
+fn compression_layer() -> CompressionLayer<impl tower_http::compression::Predicate> {
     CompressionLayer::new()
         .quality(CompressionLevel::Fastest)
         .br(true)
-        .compress_when(SizeAbove::new(512))
+        .compress_when(SizeAbove::new(512).and(NotForContentType::new("text/event-stream")))
 }

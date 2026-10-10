@@ -67,7 +67,7 @@ Global options:
 #### Web UI
 
 - `crates/node-ui/` - Core UI API abstractions
-- `crates/node-ui-axum/` - Axum web UI with Maud templating, Datastar, PicoCSS
+- `crates/node-ui-axum/` - Axum web UI with Maud templating, Alpine.js, Alpine AJAX, PicoCSS
 
 #### Database
 

@@ -21,6 +21,7 @@ pub(crate) fn make_router() -> Router<ArcUiState> {
     Router::new()
         .route("/", get(consensus_status::root))
         .route(ROUTE_UI, get(consensus_status::get))
+        .route(crate::ROUTE_STATUS, get(consensus_status::get_status))
         .route(ROUTE_EXPLORER, get(explorer::get))
         .route(ROUTE_LOGIN, get(login::get).post(login::post))
         .route(ROUTE_MODULE, get(module::get))

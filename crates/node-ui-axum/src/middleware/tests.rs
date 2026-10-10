@@ -19,7 +19,7 @@ use tower::ServiceExt as _;
 use tower_sessions::{MemoryStore, SessionManagerLayer};
 
 use super::require_auth;
-use crate::routes::{login, module};
+use crate::routes::{consensus_status, login, module};
 use crate::{ROUTE_LOGIN, ROUTE_MODULE_META_KEY_REDIRECT, UiState};
 
 /// Isolates the login transport from consensus initialization.
@@ -70,6 +70,7 @@ async fn router() -> Router {
 
     Router::new()
         .route(ROUTE_LOGIN, get(login::get).post(login::post))
+        .route(crate::ROUTE_STATUS, get(consensus_status::get_status))
         .route(
             ROUTE_MODULE_META_KEY_REDIRECT,
             get(module::meta::get_meta_key_redirect),
@@ -78,6 +79,19 @@ async fn router() -> Router {
         .layer(axum::middleware::from_fn(require_auth))
         .layer(SessionManagerLayer::new(MemoryStore::default()))
         .with_state(Arc::new(state))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn status_requires_authentication_before_reading_node() {
+    let response =
+        unauthenticated_request(&router().await, Method::GET, crate::ROUTE_STATUS, None).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert!(
+        response.headers()[LOCATION]
+            .to_str()
+            .unwrap()
+            .starts_with("/ui/login?")
+    );
 }
 
 async fn unauthenticated_request(
