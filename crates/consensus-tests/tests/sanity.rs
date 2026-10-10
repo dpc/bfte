@@ -80,6 +80,24 @@ pub(crate) async fn temp_consensus(
     Ok(consensus)
 }
 
+/// Rejects a different local peer key without replacing the established key.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn set_peer_pubkey_rejects_mismatch_without_panicking() -> BoxedErrorResult<()> {
+    let setup = Setup::bootstrap(4.into(), ConsensusVersion::new(0, 0)).await?;
+    let consensus = temp_consensus(&setup.cons_params, None).await?;
+    let key_a = setup.seckeys[0].pubkey();
+    let key_b = setup.seckeys[1].pubkey();
+    assert_ne!(key_a, key_b);
+
+    consensus.set_peer_pubkey(key_a).await?;
+    consensus.set_peer_pubkey(key_a).await?;
+    assert!(consensus.set_peer_pubkey(key_b).await.is_err());
+    consensus.set_peer_pubkey(key_a).await?;
+    assert!(consensus.set_peer_pubkey(key_b).await.is_err());
+
+    Ok(())
+}
+
 /// Reproduces a legal timeout fork without forging a notarization: A learns X,
 /// B times out after voting X, and B/C subsequently notarize Y without X.
 #[test_log::test(tokio::test(flavor = "multi_thread"))]

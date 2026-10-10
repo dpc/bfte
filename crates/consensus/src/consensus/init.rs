@@ -111,8 +111,7 @@ impl Consensus {
                 }
                 Ok(())
             })
-            .await
-            .expect("Database should be in consistent state when opening");
+            .await?;
 
         Ok(())
     }
