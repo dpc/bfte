@@ -12,6 +12,9 @@ use crate::error::{InternalServerSnafu, LoginRequiredSnafu, RequestError};
 use crate::misc::Maud;
 use crate::{ArcUiState, ROUTE_INIT_CONSENSUS, ROUTE_LOGIN, ROUTE_SECRET_UNLOCK, ROUTE_UI};
 
+#[cfg(test)]
+mod tests;
+
 pub async fn cache_control(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
 
@@ -77,7 +80,12 @@ pub(crate) async fn require_auth(
             Err((LoginRequiredSnafu {
                 path: if req.method() == Method::GET {
                     // Only redirect after login if the call was GET, otherwise things get weird
-                    Some(req.uri().path().to_owned())
+                    Some(
+                        req.uri()
+                            .path_and_query()
+                            .map_or(req.uri().path(), |path| path.as_str())
+                            .to_owned(),
+                    )
                 } else {
                     // For other calls, redirect to the referer, if available
                     req.headers()

@@ -1,0 +1,227 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::extract::Request;
+use axum::http::header::{CONTENT_TYPE, COOKIE, LOCATION, REFERER, SET_COOKIE};
+use axum::http::{Method, StatusCode};
+use axum::response::Response;
+use axum::routing::get;
+use bfte_consensus_core::peer::PeerPubkey;
+use bfte_db::Database;
+use bfte_derive_secret::DeriveableSecret;
+use bfte_invite::Invite;
+use bfte_node_ui::{IBaseUiApi, NodeUiApi};
+use bfte_util_error::WhateverResult;
+use tower::ServiceExt as _;
+use tower_sessions::{MemoryStore, SessionManagerLayer};
+
+use super::require_auth;
+use crate::routes::{login, module};
+use crate::{ROUTE_LOGIN, ROUTE_MODULE_META_KEY_REDIRECT, UiState};
+
+/// Isolates the login transport from consensus initialization.
+struct UnusedBaseApi;
+
+#[async_trait]
+impl IBaseUiApi for UnusedBaseApi {
+    async fn open(
+        &self,
+        _root_secret: Option<DeriveableSecret>,
+    ) -> WhateverResult<Option<NodeUiApi>> {
+        unreachable!("login does not open consensus")
+    }
+
+    async fn join(
+        &self,
+        _invite: Invite,
+        _root_secret: DeriveableSecret,
+    ) -> WhateverResult<NodeUiApi> {
+        unreachable!("login does not join consensus")
+    }
+
+    async fn init(
+        &self,
+        _root_secret: DeriveableSecret,
+        _extra_peers: Vec<PeerPubkey>,
+    ) -> WhateverResult<NodeUiApi> {
+        unreachable!("login does not initialize consensus")
+    }
+
+    fn is_database_ephemeral(&self) -> bool {
+        true
+    }
+}
+
+async fn router() -> Router {
+    let state = UiState::new(
+        Arc::new(Database::new_in_memory().await.unwrap()),
+        BTreeMap::new(),
+        Arc::new(UnusedBaseApi),
+        None,
+        None,
+        Some("test-password"),
+        None,
+    )
+    .await
+    .unwrap();
+
+    Router::new()
+        .route(ROUTE_LOGIN, get(login::get).post(login::post))
+        .route(
+            ROUTE_MODULE_META_KEY_REDIRECT,
+            get(module::meta::get_meta_key_redirect),
+        )
+        .fallback(|| async { StatusCode::NO_CONTENT })
+        .layer(axum::middleware::from_fn(require_auth))
+        .layer(SessionManagerLayer::new(MemoryStore::default()))
+        .with_state(Arc::new(state))
+}
+
+async fn unauthenticated_request(
+    router: &Router,
+    method: Method,
+    uri: &str,
+    referer: Option<&str>,
+) -> Response {
+    let mut request = Request::builder().method(method).uri(uri);
+    if let Some(referer) = referer {
+        request = request.header(REFERER, referer);
+    }
+    router
+        .clone()
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
+/// Submit the destination actually rendered by the login page's hidden input.
+async fn login_round_trip(router: &Router, response: Response, expected: &str) -> Response {
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let login_location = response.headers()[LOCATION].to_str().unwrap();
+    let login_url = url::Url::parse(&format!("https://localhost{login_location}")).unwrap();
+    let query: Vec<_> = login_url.query_pairs().collect();
+    assert_eq!(query.len(), 1);
+    assert_eq!(query[0].0, "redirect");
+    assert_eq!(query[0].1, expected);
+
+    let page = unauthenticated_request(router, Method::GET, login_location, None).await;
+    assert_eq!(page.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(page.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    let value = html
+        .split_once("name=\"redirect\" value=\"")
+        .unwrap()
+        .1
+        .split_once('"')
+        .unwrap()
+        .0;
+    let destination = value
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    assert_eq!(destination, expected);
+
+    let form = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("password", "test-password")
+        .append_pair("redirect", &destination)
+        .finish();
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(ROUTE_LOGIN)
+                .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(form))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()[LOCATION], expected);
+    response
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn get_required_key_survives_login_and_reaches_key_page() {
+    let router = router().await;
+    let uri = "/ui/module/0/meta_key_redirect?key=7";
+    let response = unauthenticated_request(&router, Method::GET, uri, None).await;
+    let response = login_round_trip(&router, response, uri).await;
+    let cookie = response.headers()[SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    let response = router
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .header(COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()[LOCATION], "/ui/module/0/meta_key/7");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn get_queries_round_trip_verbatim() {
+    let router = router().await;
+    for uri in [
+        "/ui/explorer?key=7&value=a%26b%3Dc%3F%23%2F&literal=%2526&space=a+b&key=8",
+        "/ui/explorer",
+        "/ui/explorer?",
+    ] {
+        let response = unauthenticated_request(&router, Method::GET, uri, None).await;
+        login_round_trip(&router, response, uri).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn absolute_form_get_keeps_only_path_and_query() {
+    let router = router().await;
+    let response = unauthenticated_request(
+        &router,
+        Method::GET,
+        "https://example.org/ui/explorer?key=7",
+        None,
+    )
+    .await;
+    login_round_trip(&router, response, "/ui/explorer?key=7").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn non_get_keeps_path_only_referer_and_does_not_replay_request() {
+    let router = router().await;
+    for method in [Method::POST, Method::PUT, Method::DELETE, Method::HEAD] {
+        let response = unauthenticated_request(
+            &router,
+            method.clone(),
+            "/ui/action?key=7",
+            Some("https://example.org/ui/explorer?private=value"),
+        )
+        .await;
+        login_round_trip(&router, response, "/ui/explorer").await;
+
+        for referer in [None, Some("not a URL")] {
+            let response =
+                unauthenticated_request(&router, method.clone(), "/ui/action?key=7", referer).await;
+            assert_eq!(response.status(), StatusCode::SEE_OTHER);
+            assert_eq!(response.headers()[LOCATION], ROUTE_LOGIN);
+        }
+    }
+}
