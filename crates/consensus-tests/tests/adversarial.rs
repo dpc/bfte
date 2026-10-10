@@ -1,0 +1,211 @@
+mod support;
+
+use bfte_consensus_core::block::{BlockHeader, BlockRound};
+use bfte_consensus_core::consensus_params::ConsensusParams;
+use bfte_consensus_core::msg::{FinalityVoteUpdate, WaitFinalityVoteResponse, WaitVoteResponse};
+use bfte_consensus_core::peer::PeerIdx;
+use bfte_consensus_core::signed::Signed;
+use bfte_util_error::BoxedErrorResult;
+use support::harness::{Harness, Message};
+
+/// Resume under an explicit reliable, fixed-committee, non-dummy proposal
+/// phase. Rotation changes delivery order; all honest signers still commit
+/// locally first.
+async fn reliable_round(
+    h: &mut Harness,
+    round: u64,
+    parent: BlockHeader,
+    rotation: usize,
+) -> BoxedErrorResult<BlockHeader> {
+    let block = h.block(round, Some(parent));
+    let leader = h.params.leader_idx(round.into()).as_usize();
+    let proposal = h.release(leader, block, true).await?;
+    let mut honest = h.honest();
+    honest.rotate_left(rotation % 3);
+    for &peer in &honest {
+        if peer != leader {
+            h.send(leader, peer, proposal.clone()).await?;
+        }
+    }
+    let mut votes = Vec::new();
+    for &peer in &honest {
+        votes.push((peer, h.release(peer, block, false).await?));
+    }
+    for &to in &honest {
+        for (from, vote) in &votes {
+            if *from != to && h.node(to).get_current_round().await == round.into() {
+                h.send(*from, to, vote.clone()).await?;
+            }
+        }
+        assert_eq!(h.node(to).get_current_round().await, (round + 1).into());
+    }
+    let mut finality = Vec::new();
+    for &peer in &honest {
+        finality.push((peer, h.sign_finality(peer).await?));
+    }
+    for &to in &honest {
+        for (from, vote) in &finality {
+            if *from != to {
+                h.send(*from, to, vote.clone()).await?;
+            }
+        }
+        assert_eq!(h.outputs[to].last(), Some(&block));
+    }
+    Ok(block)
+}
+
+/// Encode the original legal timeout fork, then vary restart/delivery
+/// boundaries. The faulty leader reveals just enough signatures to notarize X
+/// at A, while B/C time out and notarize parentless Y. Only Y can obtain exact
+/// finality.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn selective_revelation_restart_and_reliable_recovery() -> BoxedErrorResult<()> {
+    for schedule in 0..6 {
+        let mut h = Harness::new().await?;
+        let d = h.byzantine;
+        let next_leader = h.params.leader_idx(1.into()).as_usize();
+        let a = h.honest().into_iter().find(|p| *p != next_leader).unwrap();
+        let others: Vec<_> = h.honest().into_iter().filter(|p| *p != a).collect();
+        let [b, c] = [others[0], others[1]];
+        let x = h.block(0, None);
+        let proposal = h.release(d, x, true).await?;
+        h.send(d, a, proposal.clone()).await?;
+        h.send(d, b, proposal).await?;
+        let av = h.release(a, x, false).await?;
+        let bv = h.release(b, x, false).await?;
+        let lost = h.enqueue(a, b, av);
+        h.lose(lost);
+        h.send(b, a, bv).await?;
+        assert_eq!(h.node(a).get_current_round().await, 1.into());
+        if schedule % 2 == 0 {
+            h.restart(a).await?;
+        }
+        let dummy = BlockHeader::new_dummy(BlockRound::ZERO, &h.params);
+        let bt = h.release(b, dummy, false).await?;
+        let ct = h.release(c, dummy, false).await?;
+        let dt = h.release(d, dummy, false).await?;
+        h.restart(b).await?;
+        h.send(d, b, dt.clone()).await?;
+        h.send(c, b, ct).await?;
+        h.send(d, c, dt).await?;
+        h.send(b, c, bt).await?;
+
+        let y = h.block(1, None);
+        let proposal = h.release(next_leader, y, true).await?;
+        for peer in [b, c] {
+            if peer != next_leader {
+                h.send(next_leader, peer, proposal.clone()).await?;
+            }
+        }
+        let bv = h.release(b, y, false).await?;
+        let cv = h.release(c, y, false).await?;
+        let dv = h.release(d, y, false).await?;
+        h.send(c, b, cv).await?;
+        h.send(b, c, bv).await?;
+        h.send(d, b, dv.clone()).await?;
+        h.send(d, c, dv).await?;
+        let ax = h.sign_finality(a).await?;
+        let by = h.sign_finality(b).await?;
+        let cy = h.sign_finality(c).await?;
+        h.send(a, b, ax).await?;
+        h.send(c, b, cy).await?;
+        h.send(b, c, by).await?;
+        let dy = Message::Finality(WaitFinalityVoteResponse {
+            updates: vec![Signed::new_sign(FinalityVoteUpdate(y.round), h.keys[d])],
+            certificates: Vec::new(),
+        });
+        h.send(d, b, dy.clone()).await?;
+        h.send(d, c, dy).await?;
+        assert!(h.outputs[a].is_empty());
+        assert_eq!(h.outputs[b], vec![y]);
+
+        let proof = h.evidence(b).await;
+        let history = h.history(b, 1).await;
+        let cert = h.enqueue(b, a, proof);
+        h.duplicate(cert);
+        h.enqueue(b, a, history);
+        if schedule < 3 {
+            h.deliver(0).await?;
+            assert!(
+                h.outputs[a].is_empty(),
+                "certificate is not available history"
+            );
+            h.restart(a).await?;
+            h.deliver(1).await?;
+            h.deliver(0).await?;
+        } else {
+            h.deliver(2).await?;
+            assert!(h.outputs[a].is_empty(), "notarization is not finality");
+            h.restart(a).await?;
+            h.deliver(0).await?;
+            h.deliver(0).await?;
+        }
+        h.restart(c).await?;
+        for peer in h.honest() {
+            assert_eq!(h.outputs[peer], vec![y]);
+        }
+        let mut parent = y;
+        for round in 2..5 {
+            parent = reliable_round(&mut h, round, parent, schedule).await?;
+            h.restart(h.honest()[schedule % 3]).await?;
+        }
+        for peer in h.honest() {
+            assert_eq!(h.outputs[peer].len(), 4);
+            assert_eq!(h.outputs[peer].last(), Some(&parent));
+        }
+    }
+    Ok(())
+}
+
+/// Dummy-only bootstrap reaches the existing application-ack horizon, not
+/// universal liveness. No finalized non-dummy block can advance the
+/// application. This records the limitation without changing pacing or
+/// inventing membership.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn dummy_only_bootstrap_stops_at_existing_horizon() -> BoxedErrorResult<()> {
+    let mut h = Harness::new().await?;
+    let limit = ConsensusParams::CONSENSUS_PARAMS_CORE_APPLY_DELAY_BASE;
+    for round in 0..limit {
+        let dummy = BlockHeader::new_dummy(round.into(), &h.params);
+        let mut votes = Vec::new();
+        for peer in h.honest() {
+            votes.push((peer, h.release(peer, dummy, false).await?));
+        }
+        for to in h.honest() {
+            for (from, vote) in &votes {
+                if *from != to {
+                    h.send(*from, to, vote.clone()).await?;
+                }
+            }
+        }
+    }
+    for peer in h.honest() {
+        h.restart(peer).await?;
+        assert_eq!(h.node(peer).get_current_round().await, limit.into());
+        assert_eq!(h.node(peer).authenticated_round_limit().await, limit.into());
+        assert_eq!(
+            h.node(peer).application_processed_frontier().await,
+            BlockRound::ZERO
+        );
+        assert!(h.outputs[peer].is_empty());
+        assert!(
+            h.node(peer)
+                .pending_finality_history_request()
+                .await
+                .is_none()
+        );
+        let dummy = BlockHeader::new_dummy(limit.into(), &h.params);
+        let error = h
+            .node(peer)
+            .process_vote_response(
+                PeerIdx::new(peer.try_into()?),
+                WaitVoteResponse::Vote {
+                    block: Signed::new_sign(dummy, h.keys[peer]),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(format!("{error:?}"), "UnauthenticatedRound");
+    }
+    Ok(())
+}
