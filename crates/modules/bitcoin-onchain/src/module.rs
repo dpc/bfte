@@ -459,7 +459,13 @@ impl IModule for BitcoinOnchainModule {
         values.insert(
             "chain_id".to_string(),
             UiValueInfo::builder()
-                .description_djot("The Bitcoin chain ID this module is tracking".to_string())
+                .description_djot(
+                    "The Bitcoin chain ID this module is tracking. Mainnet, Testnet4 and Regtest \
+                     observations check backend genesis as a configuration sanity check, not \
+                     independent chain validation. Signet4 and Mutinynet identities are unchecked \
+                     and remain the operator's responsibility."
+                        .to_string(),
+                )
                 .value(self.chain_id.to_string())
                 .group(GROUP_CHAIN.to_string())
                 .build(),
