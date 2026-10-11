@@ -163,17 +163,20 @@ async fn dummy_advancement_wakes_rpc_and_preserves_initial_round_gate() {
             .is_some()
     );
     let mut response = pin!(RpcServer::wait_notarized_block(&fixture.consensus, request));
-    let waker = Waker::noop();
+    let flag = Arc::new(WakeFlag::default());
+    let waker = Waker::from(flag.clone());
     assert!(
         response
             .as_mut()
-            .poll(&mut Context::from_waker(waker))
+            .poll(&mut Context::from_waker(&waker))
             .is_pending()
     );
+    flag.notified.store(false, Ordering::SeqCst);
 
     fixture
         .deliver(BlockHeader::new_dummy(BlockRound::new(1), &fixture.params))
         .await;
+    assert!(flag.notified.load(Ordering::SeqCst));
     let response = tokio::time::timeout(Duration::from_secs(1), response)
         .await
         .unwrap()
@@ -191,15 +194,18 @@ async fn current_round_dummy_wakes_pending_rpc() {
         cur_round: BlockRound::ZERO,
     };
     let mut response = pin!(RpcServer::wait_notarized_block(&fixture.consensus, request));
-    let waker = Waker::noop();
+    let flag = Arc::new(WakeFlag::default());
+    let waker = Waker::from(flag.clone());
     assert!(
         response
             .as_mut()
-            .poll(&mut Context::from_waker(waker))
+            .poll(&mut Context::from_waker(&waker))
             .is_pending()
     );
+    flag.notified.store(false, Ordering::SeqCst);
     let dummy = BlockHeader::new_dummy(BlockRound::ZERO, &fixture.params);
     fixture.deliver(dummy).await;
+    assert!(flag.notified.load(Ordering::SeqCst));
     let response = tokio::time::timeout(Duration::from_secs(1), response)
         .await
         .unwrap()
