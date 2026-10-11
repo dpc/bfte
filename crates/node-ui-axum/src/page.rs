@@ -101,7 +101,7 @@ pub(crate) fn render_page_navbar<'a>(
                         x-on:toggle=(SAVE_NAV_GROUP)
                     {
                         summary
-                            aria-current=[active_nabvar.is_general().then_some("true")]
+                            aria-current=[active_nabvar.is_consensus().then_some("true")]
                         {
                             "Consensus"
                         }
@@ -115,7 +115,10 @@ pub(crate) fn render_page_navbar<'a>(
                                 }
                             }
                             li {
-                                a ."secondary" href=(ROUTE_INVITE) { "Invite Code" }
+                                a ."secondary"
+                                    href=(ROUTE_INVITE)
+                                    aria-current=[active_nabvar.is_invite().then_some("page")]
+                                { "Invite Code" }
                             }
                             li {
                                 a ."secondary"
@@ -169,13 +172,23 @@ const SAVE_NAV_GROUP: &str = "(() => {
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub(crate) enum NavbarSelector {
     General,
+    Invite,
     Explorer,
     Module(ModuleId),
 }
 
 impl NavbarSelector {
+    fn is_consensus(self) -> bool {
+        matches!(
+            self,
+            NavbarSelector::General | NavbarSelector::Invite | NavbarSelector::Explorer
+        )
+    }
     fn is_general(self) -> bool {
         matches!(self, NavbarSelector::General)
+    }
+    fn is_invite(self) -> bool {
+        matches!(self, NavbarSelector::Invite)
     }
     fn is_explorer(self) -> bool {
         matches!(self, NavbarSelector::Explorer)

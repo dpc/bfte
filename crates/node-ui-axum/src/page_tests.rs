@@ -1,6 +1,67 @@
 use super::*;
 
 #[test]
+fn navbar_current_page_and_group() {
+    for (active, current_page, consensus_current, modules_current) in [
+        (NavbarSelector::General, Some(ROUTE_UI), true, false),
+        (NavbarSelector::Invite, Some(ROUTE_INVITE), true, false),
+        (NavbarSelector::Explorer, Some(ROUTE_EXPLORER), true, false),
+        (NavbarSelector::Module(ModuleId::new(7)), None, false, true),
+    ] {
+        let navbar = render_page_navbar(
+            active,
+            [
+                (ModuleId::new(7), "Metadata"),
+                (ModuleId::new(9), "Accounting"),
+            ],
+        )
+        .into_string();
+        for route in [ROUTE_UI, ROUTE_INVITE, ROUTE_EXPLORER] {
+            assert_current_attribute(
+                opening_tag_containing(&navbar, &format!("href=\"{route}\"")),
+                (current_page == Some(route)).then_some("page"),
+            );
+        }
+        for (group, current) in [
+            ("bfte-nav-general", consensus_current),
+            ("bfte-nav-modules", modules_current),
+        ] {
+            let group_markup = navbar
+                .split_once(&format!("id=\"{group}\""))
+                .unwrap()
+                .1
+                .split_once("</details>")
+                .unwrap()
+                .0;
+            assert_current_attribute(
+                opening_tag_containing(group_markup, "<summary"),
+                current.then_some("true"),
+            );
+        }
+        for (module_id, current) in [(7, modules_current), (9, false)] {
+            assert_current_attribute(
+                opening_tag_containing(&navbar, &format!("href=\"/ui/module/{module_id}\"")),
+                current.then_some("true"),
+            );
+        }
+    }
+}
+
+fn opening_tag_containing<'a>(markup: &'a str, marker: &str) -> &'a str {
+    let marker_pos = markup.find(marker).unwrap();
+    let start = markup[..=marker_pos].rfind('<').unwrap();
+    let end = marker_pos + markup[marker_pos..].find('>').unwrap() + 1;
+    &markup[start..end]
+}
+
+fn assert_current_attribute(tag: &str, expected: Option<&str>) {
+    match expected {
+        Some(value) => assert!(tag.contains(&format!("aria-current=\"{value}\"")), "{tag}"),
+        None => assert!(!tag.contains("aria-current="), "{tag}"),
+    }
+}
+
+#[test]
 fn navbar_preferences() {
     let navbar =
         render_page_navbar(NavbarSelector::General, [(ModuleId::new(7), "Metadata")]).into_string();
