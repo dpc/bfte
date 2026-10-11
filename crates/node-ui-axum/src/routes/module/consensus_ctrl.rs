@@ -196,8 +196,9 @@ impl UiState {
                     "x-target.back"="_top"
                     action=(format!("/ui/module/{}/add_module_vote", module_id))
                 {
+                    label for="add-module-kind" { "Module to add" }
                     fieldset role="group" {
-                        select name="module_kind" required {
+                        select id="add-module-kind" name="module_kind" required {
                             option value="" { "Select module to add..." }
                             @for (kind, display_name, major, minor) in &available_kinds {
                                 option value=(format!("{}:{}.{}", kind, major, minor)) {
@@ -247,8 +248,9 @@ impl UiState {
                 "x-target.back"="_top"
                 action=(format!("/ui/module/{}/add_peer_vote", module_id))
             {
+                label for="add-peer-public-key" { "Peer public key" }
                 fieldset role="group" {
-                    input type="text" name="peer_pubkey" value=[peer_pubkey];
+                    input id="add-peer-public-key" type="text" name="peer_pubkey" value=[peer_pubkey];
 
                     input type="submit" value="Add";
                 }

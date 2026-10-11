@@ -179,6 +179,60 @@ async fn fixtures() -> BTreeMap<String, String> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn consensus_add_control_labels() {
+    let pages = fixtures().await;
+    for (page, id, label, control) in [
+        (
+            "module.html",
+            "add-peer-public-key",
+            "Peer public key",
+            "input",
+        ),
+        (
+            "confirm.html",
+            "add-peer-public-key",
+            "Peer public key",
+            "input",
+        ),
+        (
+            "confirm-again.html",
+            "add-peer-public-key",
+            "Peer public key",
+            "input",
+        ),
+        ("module.html", "add-module-kind", "Module to add", "select"),
+    ] {
+        let markup = &pages[page];
+        assert_eq!(markup.matches(&format!("id=\"{id}\"")).count(), 1);
+        assert_eq!(markup.matches(&format!("for=\"{id}\"")).count(), 1);
+        let form = markup
+            .split("<form")
+            .find(|form| form.contains(&format!("id=\"{id}\"")))
+            .unwrap()
+            .split("</form>")
+            .next()
+            .unwrap();
+        assert!(form.contains(&format!(
+            "<label for=\"{id}\">{label}</label><fieldset role=\"group\"><{control} id=\"{id}\""
+        )));
+    }
+    assert!(pages["module.html"].contains(
+        "<select id=\"add-module-kind\" name=\"module_kind\" required><option value=\"\">Select module to add...</option>"
+    ));
+    assert!(pages["module.html"].contains(
+        "<input id=\"add-peer-public-key\" type=\"text\" name=\"peer_pubkey\"><input type=\"submit\" value=\"Add\">"
+    ));
+    for page in ["confirm.html", "confirm-again.html"] {
+        assert!(pages[page].contains(
+            "<input id=\"add-peer-public-key\" type=\"text\" name=\"peer_pubkey\" value=\""
+        ));
+        assert!(pages[page].contains(
+            "<input type=\"checkbox\" name=\"force_add\" value=\"true\">Force adding without verification"
+        ));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn error_target_markup() {
     let pages = fixtures().await;
     for page in ["login.html", "unlock.html"] {

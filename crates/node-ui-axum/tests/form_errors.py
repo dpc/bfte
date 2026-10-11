@@ -80,6 +80,50 @@ def run(directory):
         return browser.find_element(By.CSS_SELECTOR,
                                     f'form[x-target\\.error^="{target}"]')
 
+    def check_add_labels():
+        for control_id, text in [("add-peer-public-key", "Peer public key"),
+                                 ("add-module-kind", "Module to add")]:
+            control = browser.find_element(By.ID, control_id)
+            label = browser.find_element(By.CSS_SELECTOR, f'label[for="{control_id}"]')
+            assert label.is_displayed() and label.text == text
+            geometry = browser.execute_script("""
+                const [control, label] = arguments;
+                const group = control.parentElement;
+                const submit = group.querySelector('input[type=submit]');
+                const l = label.getBoundingClientRect();
+                const c = control.getBoundingClientRect();
+                const s = submit.getBoundingClientRect();
+                return {display: getComputedStyle(group).display,
+                    labelBottom: l.bottom, controlTop: c.top, submitTop: s.top,
+                    controlBottom: c.bottom, submitBottom: s.bottom,
+                    controlRight: c.right, submitLeft: s.left};
+            """, control, label)
+            assert browser.execute_script("""
+                const [control, label] = arguments;
+                const group = control.parentElement;
+                const submit = group.querySelector('input[type=submit]');
+                const l = label.getBoundingClientRect();
+                const c = control.getBoundingClientRect();
+                const s = submit.getBoundingClientRect();
+                const ids = [...document.querySelectorAll('[id]')].map(e => e.id);
+                return ids.length === new Set(ids).size
+                    && control.labels.length === 1 && control.labels[0] === label
+                    && label.control === control
+                    && group.getAttribute('role') === 'group'
+                    && group.children.length === 2
+                    && label.parentElement === group.parentElement
+                    && label.parentElement.tagName === 'FORM'
+                    && label.nextElementSibling === group
+                    && getComputedStyle(group).display === 'inline-flex'
+                    && l.bottom <= c.top && l.width > 0 && l.height > 0
+                    && Math.abs(c.top - s.top) <= 1
+                    && Math.abs(c.bottom - s.bottom) <= 1
+                    && Math.abs(s.left - c.right
+                        - parseFloat(getComputedStyle(submit).marginLeft)) <= 1;
+            """, control, label), (control_id, geometry)
+            label.click()
+            assert browser.switch_to.active_element == control
+
     def submit(target, outcome):
         server.outcome = outcome
         count = len(server.submissions)
@@ -167,6 +211,7 @@ def run(directory):
         print("PASS: create/join isolation, retained invite, repeated errors, navigation")
 
         load("module")
+        check_add_labels()
         add, remove, module, value, rpc = [
             "error-response-form-" + suffix for suffix in
             ["add", "remove", "add-module", "set-value", "call-rpc"]]
@@ -210,6 +255,7 @@ def run(directory):
             wait.until(lambda _: text(add) == message)
             assert browser.execute_script(
                 "return !oldForm.isConnected && oldForm !== document.getElementById('add-peer-form')")
+            check_add_labels()
             force = form(add).find_element(By.NAME, "force_add")
             assert not force.is_selected()
             assert form(add).find_element(By.NAME, "peer_pubkey").get_attribute("value") != "fixture-peer"
@@ -221,6 +267,8 @@ def run(directory):
             error(remove)
         navigate(add)
         print("PASS: Start/error/Confirm/force errors/reconfirm, actual form replacement, navigation")
+        print("PASS: visible associated add labels, unique IDs, label focus and "
+              "Pico joined-group layout in Start/Confirm/reconfirm")
 
         for target in [value, rpc]:
             load("module")
