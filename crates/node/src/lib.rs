@@ -14,6 +14,8 @@
 
 mod app_api;
 pub mod connection_pool;
+#[cfg(test)]
+mod connection_pool_tests;
 pub mod derive_secret_ext;
 mod envs;
 mod finality_vote_query_task;

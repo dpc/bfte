@@ -61,7 +61,7 @@ fn verify_hash_signature(
     sig: Signature,
 ) -> InvalidSignatureResult<()> {
     ed25519_dalek::VerifyingKey::try_from(pubkey)
-        .expect("At this point pubkeys must be valid")
+        .map_err(|_| InvalidSignatureError)?
         .verify_strict(hash.as_bytes(), &sig.into())
         .ok()
         .context(InvalidSignatureSnafu)?;
