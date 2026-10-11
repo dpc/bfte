@@ -1,5 +1,8 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, RwLock};
+use std::task::{Context, Waker};
 
 use bfte_consensus_core::block::BlockRound;
 use bfte_consensus_core::module::ModuleId;
@@ -7,18 +10,164 @@ use bfte_consensus_core::peer::{PeerPubkey, PeerSeckey};
 use bfte_consensus_core::peer_set::PeerSet;
 use bfte_db::Database;
 use bfte_module::effect::{EffectKindExt as _, ModuleCItemEffect};
+use bfte_module::module::db::ModuleDatabase;
 use bfte_module::module::{IModule, IModuleInit, ModuleInitArgs};
 use bfte_module_consensus_ctrl::effects::ConsensusParamsChange;
 use bitcoin::hashes::Hash as _;
+use tokio::sync::oneshot;
 
 use crate::citem::BitcoinOnchainCitem;
 use crate::{
     BitcoinChainId, BitcoinHeight, BitcoinOnchainModule, BitcoinOnchainModuleInit, BlockHeightHash,
-    tables,
+    UserConfig, tables,
 };
+
+/// Poll once so a blocked operation is observed without timing assumptions.
+fn assert_pending(future: Pin<&mut impl Future>) {
+    assert!(
+        future
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending()
+    );
+}
+
+/// Check live state, the durable singleton, and construction from that
+/// singleton.
+async fn assert_config(setup: &TestSetup, expected: &UserConfig) {
+    let module = &setup.module;
+    assert_eq!(&*module.user_config.read().unwrap(), expected);
+    let stored = module
+        .db
+        .read_with_expect(|dbtx| {
+            Ok(dbtx
+                .open_table(&tables::user_config::TABLE)?
+                .get(&())?
+                .map(|entry| entry.value()))
+        })
+        .await;
+    assert_eq!(stored.as_ref(), Some(expected));
+
+    let backend = module.bitcoind.read().unwrap().clone();
+    let reloaded = BitcoinOnchainModule::new(
+        module.version,
+        ModuleDatabase::new(ModuleId::new(1), setup.db.clone()),
+        module.peer_pubkey,
+        Arc::new(RwLock::new(backend)),
+        module.chain_id,
+    )
+    .await;
+    reloaded.blockchain_task.lock().unwrap().take();
+    assert_eq!(&*reloaded.user_config.read().unwrap(), expected);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn local_config_updates_serialize_before_mutation() {
+    let setup = TestSetup::new().await;
+    let module = &setup.module;
+    let (resume, pause) = oneshot::channel();
+    *module.config_before_persist.lock().unwrap() = Some(pause);
+    let mut first = std::pin::pin!(module.set_ui_value("backend_user", "local-test"));
+    assert_pending(first.as_mut());
+    assert_eq!(
+        module
+            .user_config
+            .read()
+            .unwrap()
+            .backend_config
+            .user
+            .as_deref(),
+        Some("local-test")
+    );
+
+    let mut second = std::pin::pin!(module.set_ui_value("backend_password", "test-only"));
+    assert_pending(second.as_mut());
+    assert_eq!(
+        module.user_config.read().unwrap().backend_config.password,
+        None
+    );
+
+    resume.send(()).unwrap();
+    first.await.unwrap();
+    second.await.unwrap();
+    let mut expected = UserConfig::default();
+    expected.backend_config.user = Some("local-test".to_string());
+    expected.backend_config.password = Some("test-only".to_string());
+    assert_config(&setup, &expected).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn local_config_load_waits_for_pending_update() {
+    let setup = TestSetup::new().await;
+    let module = &setup.module;
+    module
+        .set_ui_value("refresh_rate_millis", "2000")
+        .await
+        .unwrap();
+    let (resume, pause) = oneshot::channel();
+    *module.config_before_persist.lock().unwrap() = Some(pause);
+    let mut update = std::pin::pin!(module.set_ui_value("refresh_rate_millis", "3000"));
+    assert_pending(update.as_mut());
+    let mut load = std::pin::pin!(module.load_config());
+    assert_pending(load.as_mut());
+    assert_eq!(module.user_config.read().unwrap().refresh_rate_millis, 3000);
+
+    resume.send(()).unwrap();
+    update.await.unwrap();
+    load.await;
+    let expected = UserConfig {
+        refresh_rate_millis: 3000,
+        ..Default::default()
+    };
+    assert_config(&setup, &expected).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn local_config_validation_and_refresh_preserve_backend() {
+    let setup = TestSetup::new().await;
+    let module = &setup.module;
+    let backend = module.bitcoind.read().unwrap().clone();
+    module
+        .set_ui_value("refresh_rate_millis", "2000")
+        .await
+        .unwrap();
+    let expected = UserConfig {
+        refresh_rate_millis: 2000,
+        ..Default::default()
+    };
+    for (name, value) in [
+        ("backend_type", "unknown"),
+        ("backend_hostname", " "),
+        ("refresh_rate_millis", "invalid"),
+        ("refresh_rate_millis", "999"),
+        ("unknown", "value"),
+    ] {
+        assert!(module.set_ui_value(name, value).await.is_err());
+        assert_config(&setup, &expected).await;
+    }
+    assert!(Arc::ptr_eq(&backend, &module.bitcoind.read().unwrap()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn local_config_reload_failure_still_persists_update() {
+    let setup = TestSetup::new().await;
+    let module = &setup.module;
+    let backend = module.bitcoind.read().unwrap().clone();
+    module
+        .set_ui_value("backend_hostname", "localhost:invalid-port")
+        .await
+        .unwrap();
+    assert!(module.reload_bitcoind().await.is_err());
+    assert!(Arc::ptr_eq(&backend, &module.bitcoind.read().unwrap()));
+    let mut expected = UserConfig::default();
+    expected.backend_config.hostname = "localhost:invalid-port".to_string();
+    assert_config(&setup, &expected).await;
+}
 
 /// An initialized module with explicit backend observations and membership.
 struct TestSetup {
+    /// Shared storage for reconstructing the module after configuration
+    /// updates.
+    db: Arc<Database>,
     /// Real module and its transactional storage.
     module: Arc<BitcoinOnchainModule>,
     /// Stable identities, with index zero representing this node.
@@ -35,7 +184,7 @@ impl TestSetup {
         let module = init
             .init(ModuleInitArgs::new(
                 ModuleId::new(1),
-                db,
+                db.clone(),
                 init.max_supported_version(),
                 BTreeMap::new(),
                 peers[0],
@@ -45,6 +194,7 @@ impl TestSetup {
         let module = Arc::downcast::<BitcoinOnchainModule>(module).unwrap();
         module.blockchain_task.lock().unwrap().take();
         Self {
+            db,
             module,
             peer_set: peers.clone().into(),
             peers,

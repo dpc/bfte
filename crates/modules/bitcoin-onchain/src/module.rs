@@ -23,7 +23,9 @@ use bfte_util_error::{Whatever, WhateverResult};
 use bitcoin::hashes::Hash as _;
 use n0_future::task::AbortOnDropHandle;
 use snafu::{OptionExt as _, ResultExt as _, whatever};
-use tokio::sync::watch;
+#[cfg(test)]
+use tokio::sync::oneshot;
+use tokio::sync::{Mutex as AsyncMutex, watch};
 use tracing::{debug, info};
 
 use crate::citem::BitcoinOnchainCitem;
@@ -150,6 +152,12 @@ pub struct BitcoinOnchainModule {
     pub(crate) latest_block_state: SharedBlockState,
     pub(crate) chain_id: BitcoinChainId,
     pub(crate) user_config: Arc<RwLock<UserConfig>>,
+    /// Serializes local configuration mutation, persistence, and backend
+    /// reload.
+    pub(crate) config_update: AsyncMutex<()>,
+    /// Allows tests to pause an update after its snapshot, before persistence.
+    #[cfg(test)]
+    pub(crate) config_before_persist: Mutex<Option<oneshot::Receiver<()>>>,
     /// Stores the result of the last blockchain fetch attempt for diagnostics
     pub(crate) last_fetch_result: Arc<RwLock<String>>,
     /// Weak reference to self for passing to background tasks
@@ -181,6 +189,9 @@ impl BitcoinOnchainModule {
             latest_block_state,
             chain_id,
             user_config: Arc::new(RwLock::new(user_config)),
+            config_update: AsyncMutex::new(()),
+            #[cfg(test)]
+            config_before_persist: Mutex::new(None),
             last_fetch_result: Arc::new(RwLock::new("Not attempted yet".to_string())),
             handle: handle.clone(),
         });
@@ -213,7 +224,9 @@ impl BitcoinOnchainModule {
         .await
     }
 
+    /// Replace live configuration from storage, ordered with local updates.
     pub async fn load_config(&self) {
+        let _update = self.config_update.lock().await;
         let config = Self::load_config_static(&self.db).await;
         *self.user_config.write().unwrap() = config;
     }
@@ -523,6 +536,7 @@ impl IModule for BitcoinOnchainModule {
     }
 
     async fn set_ui_value(&self, name: &str, val: &str) -> WhateverResult<()> {
+        let _update = self.config_update.lock().await;
         let (config_clone, should_reload_bitcoind) = {
             let mut config = self.user_config.write().unwrap();
             let mut should_reload = false;
@@ -575,6 +589,14 @@ impl IModule for BitcoinOnchainModule {
 
             (config.clone(), should_reload)
         }; // Lock is automatically dropped here
+
+        #[cfg(test)]
+        {
+            let pause = self.config_before_persist.lock().unwrap().take();
+            if let Some(pause) = pause {
+                pause.await.unwrap();
+            }
+        }
 
         // Save to database
         self.db
