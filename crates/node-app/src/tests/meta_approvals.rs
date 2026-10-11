@@ -70,6 +70,15 @@ impl IModule for RollbackProbe {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn stale_meta_approval_rolls_back_advances_cursor_and_continues() {
+    check_rejected_meta_item(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn oversized_meta_claim_rolls_back_advances_cursor_and_continues() {
+    check_rejected_meta_item(true).await;
+}
+
+async fn check_rejected_meta_item(oversized_claim: bool) {
     let db = Arc::new(Database::new_in_memory().await.unwrap());
     let [a, b, c, d] = [1, 2, 3, 4].map(|seed| PeerSeckey::from([seed; 32]).pubkey());
     let mut params = super::params();
@@ -141,16 +150,46 @@ async fn stale_meta_approval_rolls_back_advances_cursor_and_continues() {
     for (idx, peer) in [(2, b), (3, c)] {
         peers = Some(params.peers.clone());
         configs = Some(Default::default());
-        dispatch(
-            &app,
-            &header,
-            idx,
-            peer,
-            &mut peers,
-            &mut configs,
-            stale.clone(),
-        )
-        .await;
+        if oversized_claim {
+            use bfte_consensus_core::bincode::{CONSENSUS_BINCODE_CONFIG, STANDARD_LIMIT_16M};
+
+            assert_eq!(STANDARD_LIMIT_16M, 16 * 1024 * 1024);
+            let raw = CItemRaw(vec![0, 0, 252, 128, 0, 0, 0].into());
+            let payload =
+                BlockPayloadRaw::encode_citems(&[CItem::PeerCItem(ModuleDyn::new(MODULE_ID, raw))]);
+            let items = payload.decode_citems().unwrap();
+            let CItem::PeerCItem(item) = &items[0] else {
+                panic!("Expected peer item");
+            };
+            assert!(matches!(
+                bincode::decode_from_slice::<MetaCitem, _>(item.inner(), CONSENSUS_BINCODE_CONFIG),
+                Err(bincode::error::DecodeError::LimitExceeded)
+            ));
+            app.process_citem(
+                (BlockRound::ZERO, BlockCItemIdx::new(idx)),
+                &header,
+                peer,
+                &mut peers,
+                &mut configs,
+                &items[0],
+            )
+            .await;
+            assert_eq!(
+                app.load_cur_round_and_idx().await,
+                (BlockRound::ZERO, BlockCItemIdx::new(idx + 1))
+            );
+        } else {
+            dispatch(
+                &app,
+                &header,
+                idx,
+                peer,
+                &mut peers,
+                &mut configs,
+                stale.clone(),
+            )
+            .await;
+        }
         assert!(peers.is_none());
         assert!(configs.is_none());
         assert_eq!(meta.get_votes_for_key(7).await.len(), 1);

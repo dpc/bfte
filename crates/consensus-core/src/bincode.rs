@@ -21,7 +21,8 @@ pub fn rpc_encoded_len<T: bincode::Encode>(message: &T) -> usize {
         .expect("Encoding in-memory messages into an infallible sink")
 }
 
-pub const STANDARD_LIMIT_16M: usize = 0x1_0000_0000;
+/// Decoder claim budget, not a wire-size or total-memory cap.
+pub const STANDARD_LIMIT_16M: usize = 16 * 1024 * 1024;
 pub const CONSENSUS_BINCODE_CONFIG: config::Configuration<
     config::BigEndian,
     config::Varint,
