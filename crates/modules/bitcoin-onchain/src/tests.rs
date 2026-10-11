@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock, mpsc};
 use std::task::{Context, Waker};
+use std::time::Duration;
 
 use bfte_consensus_core::block::BlockRound;
 use bfte_consensus_core::module::ModuleId;
@@ -15,6 +16,8 @@ use bfte_module::module::{IModule, IModuleInit, ModuleInitArgs};
 use bfte_module_consensus_ctrl::effects::ConsensusParamsChange;
 use bitcoin::hashes::Hash as _;
 use tokio::sync::oneshot;
+use tokio_stream::StreamExt as _;
+use tokio_stream::wrappers::WatchStream;
 
 use crate::citem::BitcoinOnchainCitem;
 use crate::{
@@ -269,6 +272,147 @@ fn tip(height: u32, hash: u8) -> BlockHeightHash {
         BitcoinHeight::from(height),
         bitcoin::BlockHash::from_byte_array([hash; 32]).into(),
     )
+}
+
+/// A one-shot checkpoint with a bounded wait to turn deadlocks into failures.
+struct RefreshPause {
+    /// Notification that the refresh reached the checkpoint.
+    reached: oneshot::Receiver<()>,
+    /// Permission for the refresh to leave the checkpoint.
+    resume: mpsc::Sender<()>,
+}
+
+impl RefreshPause {
+    fn install(slot: &Mutex<Option<Box<dyn FnOnce() + Send>>>) -> Self {
+        let (reached, receiver) = oneshot::channel();
+        let (resume, paused) = mpsc::channel();
+        *slot.lock().unwrap() = Some(Box::new(move || {
+            reached.send(()).unwrap();
+            paused.recv_timeout(Duration::from_secs(10)).unwrap();
+        }));
+        Self {
+            reached: receiver,
+            resume,
+        }
+    }
+}
+
+/// Every competing production publisher changes the paused refresh's result.
+#[derive(Clone, Copy)]
+enum CompetingPublisher {
+    /// An empty snapshot competes with a newly observed backend tip.
+    Monitor,
+    /// A pending tip is suppressed by this node's committed vote.
+    Citem,
+    /// A pending tip becomes agreed after membership lowers the threshold.
+    Effect,
+}
+
+/// Hold the old snapshot, start a competitor, then let it finish before the
+/// old collector returns. Never wait for a second writer while holding the
+/// first transaction: only the post-transaction checkpoint waits for
+/// completion.
+async fn competing_proposal_publication(publisher: CompetingPublisher) {
+    let mut setup = TestSetup::new().await;
+    let candidate = tip(123_456, 1);
+    if !matches!(publisher, CompetingPublisher::Monitor) {
+        assert!(setup.observe(candidate).await);
+    }
+    if matches!(publisher, CompetingPublisher::Effect) {
+        setup.vote(1, candidate).await;
+        setup.vote(2, candidate).await;
+    }
+
+    let snapshot = RefreshPause::install(&setup.module.proposals_after_snapshot);
+    let transaction = RefreshPause::install(&setup.module.proposals_after_transaction);
+    let module = setup.module.clone();
+    let collector = tokio::spawn(async move { module.propose_citems_rx().await.unwrap() });
+    snapshot.reached.await.unwrap();
+
+    let module = setup.module.clone();
+    let (attempting, attempted) = oneshot::channel();
+    let competitor = tokio::spawn(async move {
+        attempting.send(()).unwrap();
+        match publisher {
+            CompetingPublisher::Monitor => assert!(setup.observe(candidate).await),
+            CompetingPublisher::Citem => setup.vote(0, candidate).await,
+            CompetingPublisher::Effect => setup.membership(&[1, 2]).await,
+        }
+        setup
+    });
+    attempted.await.unwrap();
+    snapshot.resume.send(()).unwrap();
+    transaction.reached.await.unwrap();
+    let setup = tokio::time::timeout(Duration::from_secs(10), competitor)
+        .await
+        .unwrap()
+        .unwrap();
+    transaction.resume.send(()).unwrap();
+    let receiver = collector.await.unwrap();
+
+    let committed = module
+        .db
+        .read_with_expect(|dbtx| {
+            Ok(module
+                .refresh_consensus_proposals_dbtx(dbtx)?
+                .into_iter()
+                .map(|item| item.0)
+                .collect::<Vec<_>>())
+        })
+        .await;
+    assert_eq!(
+        receiver
+            .borrow()
+            .iter()
+            .map(|item| item.0.clone())
+            .collect::<Vec<_>>(),
+        committed
+    );
+    match publisher {
+        CompetingPublisher::Monitor => {
+            assert_eq!(setup.proposals(), [candidate]);
+            let pending = module
+                .db
+                .read_with_expect(|dbtx| {
+                    Ok(dbtx
+                        .open_table(&tables::pending_block_proposal::TABLE)?
+                        .get(&())?
+                        .unwrap()
+                        .value())
+                })
+                .await;
+            assert_eq!(pending, candidate);
+            let mut stream = WatchStream::new(receiver).filter(|items| !items.is_empty());
+            let collected = tokio::time::timeout(Duration::from_secs(10), stream.next())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                collected.into_iter().map(|item| item.0).collect::<Vec<_>>(),
+                committed
+            );
+            assert!(!setup.observe(candidate).await);
+            assert_eq!(setup.proposals(), [candidate]);
+        }
+        CompetingPublisher::Citem | CompetingPublisher::Effect => {
+            assert!(committed.is_empty());
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn collector_refresh_cannot_erase_a_new_monitor_proposal() {
+    competing_proposal_publication(CompetingPublisher::Monitor).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn collector_refresh_cannot_revive_a_committed_own_vote() {
+    competing_proposal_publication(CompetingPublisher::Citem).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn collector_refresh_cannot_revive_a_tip_agreed_by_effects() {
+    competing_proposal_publication(CompetingPublisher::Effect).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -158,6 +158,12 @@ pub struct BitcoinOnchainModule {
     /// Allows tests to pause an update after its snapshot, before persistence.
     #[cfg(test)]
     pub(crate) config_before_persist: Mutex<Option<oneshot::Receiver<()>>>,
+    /// Pauses an explicit refresh after constructing its snapshot in tests.
+    #[cfg(test)]
+    pub(crate) proposals_after_snapshot: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Pauses a refresh after its database operation has returned in tests.
+    #[cfg(test)]
+    pub(crate) proposals_after_transaction: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Stores the result of the last blockchain fetch attempt for diagnostics
     pub(crate) last_fetch_result: Arc<RwLock<String>>,
     /// Weak reference to self for passing to background tasks
@@ -192,6 +198,10 @@ impl BitcoinOnchainModule {
             config_update: AsyncMutex::new(()),
             #[cfg(test)]
             config_before_persist: Mutex::new(None),
+            #[cfg(test)]
+            proposals_after_snapshot: Mutex::new(None),
+            #[cfg(test)]
+            proposals_after_transaction: Mutex::new(None),
             last_fetch_result: Arc::new(RwLock::new("Not attempted yet".to_string())),
             handle: handle.clone(),
         });
@@ -236,14 +246,31 @@ impl BitcoinOnchainModule {
         *self.latest_block_state.lock().expect("Mutex poisoned")
     }
 
-    /// Refresh consensus proposals based on current state
+    /// Publish current proposals in commit order with citem and effect hooks.
     pub(crate) async fn refresh_consensus_proposals(&self) {
-        let proposals = self
-            .db
-            .read_with_expect(|dbtx| self.refresh_consensus_proposals_dbtx(dbtx))
+        #[cfg(test)]
+        let after_transaction = self.proposals_after_transaction.lock().unwrap().take();
+        self.db
+            .write_with_expect(|dbtx| {
+                let proposals = self.refresh_consensus_proposals_dbtx(dbtx)?;
+                #[cfg(test)]
+                {
+                    let hook = self.proposals_after_snapshot.lock().unwrap().take();
+                    if let Some(hook) = hook {
+                        hook();
+                    }
+                }
+                let tx = self.propose_citems_tx.clone();
+                dbtx.on_commit(move || {
+                    tx.send_replace(proposals);
+                });
+                Ok(())
+            })
             .await;
-
-        self.propose_citems_tx.send_replace(proposals);
+        #[cfg(test)]
+        if let Some(hook) = after_transaction {
+            hook();
+        }
     }
 
     /// Refresh consensus proposals in a database transaction
