@@ -140,6 +140,8 @@ pub struct BlockHeader {
 
 #[derive(Debug, Snafu)]
 pub enum VerifyWithContentError {
+    /// Dummy headers must use the canonical zero timestamp and padding.
+    NoncanonicalDummy,
     PayloadHashMismatch,
     PayloadLenMismatch,
     ConsensusHashMismatch,
@@ -192,6 +194,9 @@ impl BlockHeader {
         payload: &BlockPayloadRaw,
     ) -> VerifyWithContentMismatchResult<()> {
         if self.is_dummy() {
+            if self.timestamp != Timestamp::ZERO || self.padding != [0; 3] {
+                NoncanonicalDummySnafu.fail()?;
+            }
             if payload.len() != 0.into() {
                 PayloadLenMismatchSnafu.fail()?;
             }

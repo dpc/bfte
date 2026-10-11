@@ -1,7 +1,48 @@
 use hex_literal::hex;
 
-use crate::block::BlockHeader;
+use crate::block::{BlockHeader, BlockPayloadRaw, VerifyWithContentError};
 use crate::consensus_params::ConsensusParams;
+use crate::timestamp::Timestamp;
+
+#[test]
+fn dummy_content_requires_canonical_timestamp_and_padding() {
+    let params = ConsensusParams::new_test_dummy();
+    let canonical = BlockHeader::new_dummy(0.into(), &params);
+    let payload = BlockPayloadRaw::empty();
+    canonical
+        .verify_with_content(params.hash(), params.len(), &payload)
+        .unwrap();
+    for offset in 0..4 {
+        let mut malformed = canonical;
+        if offset == 0 {
+            malformed.timestamp = Timestamp::from(1);
+        } else {
+            malformed.padding[offset - 1] = 1;
+        }
+        assert!(malformed.is_dummy());
+        assert!(matches!(
+            malformed.verify_with_content(params.hash(), params.len(), &payload),
+            Err(VerifyWithContentError::NoncanonicalDummy)
+        ));
+    }
+}
+
+#[test]
+fn ordinary_content_keeps_timestamp_and_padding_policy() {
+    let params = ConsensusParams::new_test_dummy();
+    let payload = BlockPayloadRaw::empty();
+    let mut header = BlockHeader::builder()
+        .round(0.into())
+        .consensus_params(&params)
+        .payload(&payload)
+        .timestamp(Timestamp::from(1))
+        .build();
+    header.padding = [1, 2, 3];
+    assert!(!header.is_dummy());
+    header
+        .verify_with_content(params.hash(), params.len(), &payload)
+        .unwrap();
+}
 
 #[test]
 fn block_header_size_sanity() {

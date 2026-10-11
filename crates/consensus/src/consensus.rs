@@ -1,5 +1,7 @@
 mod application_frontier;
 mod ctx;
+#[cfg(test)]
+mod dummy_content_tests;
 mod finish_round;
 mod getters;
 mod handle_finality_vote;
