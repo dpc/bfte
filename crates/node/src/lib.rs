@@ -21,6 +21,8 @@ mod envs;
 mod finality_vote_query_task;
 mod handle;
 mod invite;
+#[cfg(test)]
+mod invite_tests;
 mod join;
 mod node;
 #[cfg(test)]
