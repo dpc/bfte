@@ -1,0 +1,213 @@
+//! Production-rendered fixtures for the isolated browser error lifecycle test.
+
+mod api;
+
+use std::any::Any;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use axum::Form;
+use axum::body::{Body, to_bytes};
+use axum::extract::State;
+use axum::http::{Request, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use bfte_consensus_core::module::ModuleId;
+use bfte_consensus_core::peer::PeerSeckey;
+use bfte_db::Database;
+use bfte_module::module::{DynModule, DynModuleInit, IModuleInit, ModuleInitArgs};
+use bfte_module_consensus_ctrl::{ConsensusCtrlModule, ConsensusCtrlModuleInit};
+use maud::{Markup, html};
+use tower::ServiceExt as _;
+
+use crate::UiState;
+use crate::error::UserRequestError;
+use crate::routes::module::consensus_ctrl::AddPeerFormStage;
+use crate::routes::module::generic::{CallRpcForm, SetUiValueForm};
+
+async fn body(response: Response) -> String {
+    String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap()
+}
+
+async fn fixtures() -> BTreeMap<String, String> {
+    let db = Arc::new(Database::new_in_memory().await.unwrap());
+    let init = ConsensusCtrlModuleInit;
+    let module_id = ModuleId::new(0);
+    let peer = PeerSeckey::generate().pubkey();
+    let inits: BTreeMap<_, DynModuleInit> = BTreeMap::from([(
+        bfte_module_meta::KIND,
+        Arc::new(bfte_module_meta::MetaModuleInit) as DynModuleInit,
+    )]);
+    let module = init
+        .init(ModuleInitArgs::new(
+            module_id,
+            db.clone(),
+            init.max_supported_version(),
+            inits.clone(),
+            peer,
+        ))
+        .await
+        .unwrap();
+    let state = Arc::new(
+        UiState::new(
+            db,
+            inits,
+            Arc::new(api::UnusedBaseApi),
+            None,
+            None,
+            Some("fixture-only"),
+            None,
+        )
+        .await
+        .unwrap(),
+    );
+    let consensus = (module.as_ref() as &dyn Any)
+        .downcast_ref::<ConsensusCtrlModule>()
+        .unwrap();
+    let generic: DynModule = Arc::new(api::FormModule);
+    let combined = html! {
+        (state.render_consensus_module_page(module_id, consensus).await)
+        (state.render_generic_module_content(module_id, &generic).await)
+    };
+    let mut pages = BTreeMap::from([
+        (
+            "login.html".to_owned(),
+            state.render_login_page(None).await.unwrap().into_string(),
+        ),
+        (
+            "unlock.html".to_owned(),
+            body(
+                crate::routes::secret_unlock::get(State(state.clone()))
+                    .await
+                    .unwrap()
+                    .into_response(),
+            )
+            .await,
+        ),
+        (
+            "init.html".to_owned(),
+            state
+                .render_consensus_init_page()
+                .await
+                .unwrap()
+                .into_string(),
+        ),
+        (
+            "module.html".to_owned(),
+            state
+                .render_html_page(None, "Form fixtures", combined)
+                .await
+                .into_string(),
+        ),
+    ]);
+    for (filename, message) in [
+        ("confirm.html", "Verification failed"),
+        ("confirm-again.html", "Verification failed again"),
+    ] {
+        pages.insert(
+            filename.to_owned(),
+            state
+                .render_add_peer_form(
+                    module_id,
+                    AddPeerFormStage::Confirm {
+                        peer_pubkey: peer,
+                        error_message: message.to_owned(),
+                    },
+                )
+                .into_string(),
+        );
+    }
+    for (filename, error) in [
+        ("error-first.html", UserRequestError::WrongPassword),
+        ("error-second.html", UserRequestError::InvalidData),
+    ] {
+        pages.insert(filename.to_owned(), body(error.into_response()).await);
+    }
+
+    // Exercise real typed extraction and the production non-HTML error middleware,
+    // without calling module handlers or starting a node.
+    let router = axum::Router::new()
+        .route(
+            "/set",
+            post(|Form(_): Form<SetUiValueForm>| async { StatusCode::NO_CONTENT }),
+        )
+        .route(
+            "/rpc",
+            post(|Form(_): Form<CallRpcForm>| async { StatusCode::NO_CONTENT }),
+        )
+        .layer(axum::middleware::from_fn(
+            crate::middleware::hypermedia_errors,
+        ));
+    for route in ["set", "rpc"] {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/{route}"))
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(Body::from("name=sample"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        pages.insert(format!("extract-{route}.html"), body(response).await);
+    }
+    pages
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn error_target_markup() {
+    let pages = fixtures().await;
+    for page in ["login.html", "unlock.html"] {
+        assert!(pages[page].contains(
+            "x-target=\"_none\" x-target.error=\"error-response\" x-target.away=\"_top\""
+        ));
+    }
+    for (page, ids) in [
+        ("init.html", &["create", "join"][..]),
+        (
+            "module.html",
+            &["remove", "add-module", "add", "set-value", "call-rpc"][..],
+        ),
+        ("confirm.html", &["add"][..]),
+    ] {
+        for id in ids {
+            assert!(pages[page].contains(&format!(
+                "id=\"error-response-form-{id}\" x-merge=\"update\""
+            )));
+            assert!(pages[page].contains(&format!(
+                "x-target.error=\"error-response-form-{id}:error-response\""
+            )));
+        }
+    }
+    for page in ["module.html", "confirm.html"] {
+        let form = pages[page]
+            .split("<form id=\"add-peer-form\"")
+            .nth(1)
+            .unwrap()
+            .split('>')
+            .next()
+            .unwrap();
+        assert!(!form.contains("x-merge"));
+        assert!(form.contains("x-target=\"add-peer-form error-response-form-add\""));
+    }
+}
+
+/// Export real markup; the Python fixture server supplies isolated HTTP
+/// outcomes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by tests/form_errors.py with a temporary fixture directory"]
+async fn export_form_fixtures() {
+    let output = std::path::PathBuf::from(std::env::var_os("BFTE_FORM_FIXTURES").unwrap());
+    for (filename, markup) in fixtures().await {
+        std::fs::write(output.join(filename), markup).unwrap();
+    }
+    let done: Markup = html! { p id="done" { "Navigated" } };
+    std::fs::write(output.join("done.html"), done.into_string()).unwrap();
+}

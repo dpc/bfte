@@ -78,7 +78,7 @@ impl UiState {
                     }
                 }
                 div role="status" {
-                    p id="error-response-form-remove";
+                    p id="error-response-form-remove" x-merge="update";
                 }
                 form
                     method="post"
@@ -186,7 +186,7 @@ impl UiState {
         } else {
             html! {
                 div role="status" {
-                    p id="error-response-form-add-module" {}
+                    p id="error-response-form-add-module" x-merge="update" {}
                 }
                 form
                     method="post"
@@ -232,7 +232,7 @@ impl UiState {
 
         html! {
             div role="status" {
-                p id="error-response-form-add" {
+                p id="error-response-form-add" x-merge="update" {
                     @if let Some(error_message) = error_message.clone() {
                         (error_message)
                     }

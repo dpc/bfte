@@ -88,7 +88,7 @@ impl UiState {
                                 h2 { "Create new" }
                             }
                             div role="status" {
-                                p id="error-response-form-create";
+                                p id="error-response-form-create" x-merge="update";
                             }
                             form
                                 method="post"
@@ -115,7 +115,7 @@ impl UiState {
                                 h2 { "Join existing" }
                             }
                             div role="status" {
-                                p id="error-response-form-join";
+                                p id="error-response-form-join" x-merge="update";
                             }
                             form
                                 method="post"

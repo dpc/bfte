@@ -85,6 +85,7 @@ impl UiState {
 
                 form
                     x-target="_none"
+                    "x-target.error"="error-response"
                     "x-target.away"="_top"
                     method="post"
                     action=(ROUTE_LOGIN)

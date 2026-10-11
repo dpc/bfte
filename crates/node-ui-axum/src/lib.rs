@@ -13,6 +13,9 @@ mod routes;
 pub(crate) mod state;
 mod tables;
 
+#[cfg(test)]
+mod form_tests;
+
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;

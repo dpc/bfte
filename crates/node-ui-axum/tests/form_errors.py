@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Isolated form lifecycle regression: production Maud and exact bundled Alpine.
+
+Run from the repository root:
+  nix-shell -p 'python3.withPackages (ps: [ ps.selenium ])' chromium \
+    chromedriver --run 'python3 crates/node-ui-axum/tests/form_errors.py'
+
+No node, real credentials, consensus submissions, or deployment is involved.
+Responses are scripted, not backend integration tests. Extractor error fixtures
+come from real Axum extraction + hypermedia middleware. Redirects only check the
+unchanged browser navigation contract, not authentication or backend policy.
+"""
+
+import functools
+import http.server
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import threading
+from urllib.parse import parse_qs
+
+from selenium import webdriver
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import Select, WebDriverWait
+
+
+class Fixtures(http.server.SimpleHTTPRequestHandler):
+    def do_POST(self):
+        payload = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        self.server.submissions.append((self.path, parse_qs(payload)))
+        status, filename = self.server.outcome
+        self.send_response(status)
+        if status == 303:
+            self.send_header("Location", "/done.html")
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        if filename:
+            self.wfile.write((Path(self.directory) / filename).read_bytes())
+
+    def log_message(self, *_args):
+        pass
+
+
+def run(directory):
+    subprocess.run(
+        ["cargo", "test", "-q", "-p", "bfte-node-ui-axum",
+         "export_form_fixtures", "--", "--ignored"],
+        env={**os.environ, "BFTE_FORM_FIXTURES": directory}, check=True,
+    )
+    shutil.copytree("crates/node-ui-axum/assets", Path(directory) / "assets")
+    server = http.server.ThreadingHTTPServer(
+        ("127.0.0.1", 0), functools.partial(Fixtures, directory=directory))
+    server.submissions = []
+    server.outcome = (400, "error-first.html")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    options = webdriver.ChromeOptions()
+    options.binary_location = shutil.which("chromium")
+    options.add_argument("--headless=new")
+    options.add_argument("--no-sandbox")
+    options.add_argument("--disable-dev-shm-usage")
+    options.set_capability("goog:loggingPrefs", {"browser": "ALL"})
+    browser = webdriver.Chrome(options=options)
+    wait = WebDriverWait(browser, 10)
+    base = f"http://127.0.0.1:{server.server_port}"
+
+    def load(page):
+        browser.get(base + "/" + page + ".html")
+        wait.until(lambda d: d.execute_script("return !!window.Alpine"))
+        wait.until(lambda d: d.execute_script(
+            "return [...document.querySelectorAll('form')].every(f => !!f._ajax_target)"))
+
+    def form(target):
+        return browser.find_element(By.CSS_SELECTOR,
+                                    f'form[x-target\\.error^="{target}"]')
+
+    def submit(target, outcome):
+        server.outcome = outcome
+        count = len(server.submissions)
+        browser.execute_script("arguments[0].requestSubmit()", form(target))
+        wait.until(lambda _: len(server.submissions) == count + 1)
+
+    def text(target):
+        return browser.find_element(By.ID, target).text
+
+    def snapshot():
+        return browser.execute_script(
+            "return Object.fromEntries([...document.querySelectorAll("
+            "'p[id^=\"error-response\"]')].map(e => [e.id,e.textContent]))")
+
+    def error(target, second=False, extractor=None):
+        before = snapshot()
+        browser.execute_script("window.oldTarget = document.getElementById(arguments[0])", target)
+        outcome = (400, "error-first.html")
+        expected = "Wrong Password"
+        if second:
+            outcome, expected = (400, "error-second.html"), "InvalidData"
+        if extractor:
+            outcome, expected = (422, f"extract-{extractor}.html"), "Invalid Data"
+        submit(target, outcome)
+        wait.until(lambda _: text(target) == expected)
+        after = snapshot()
+        assert {k: v for k, v in after.items() if k != target} == {
+            k: v for k, v in before.items() if k != target}
+        assert browser.execute_script(
+            "const ids=[...document.querySelectorAll('[id]')].map(e=>e.id);"
+            "return ids.length === new Set(ids).size")
+        if target != "error-response":
+            assert browser.execute_script(
+                "return window.oldTarget === document.getElementById(arguments[0])"
+                " && oldTarget.getAttribute('x-merge') === 'update'", target)
+            assert not browser.find_elements(By.ID, "error-response")
+        else:
+            assert not browser.execute_script(
+                "return document.getElementById('error-response').hasAttribute('x-sync')")
+
+    def navigate(target):
+        submit(target, (303, None))
+        wait.until(lambda d: d.current_url == base + "/done.html")
+        assert text("done") == "Navigated"
+
+    try:
+        for page, field in [("login", "password"), ("unlock", "mnemonic")]:
+            load(page)
+            form("error-response").find_element(By.NAME, field).send_keys("fixture-only")
+            error("error-response")
+            error("error-response", second=True)
+            navigate("error-response")
+        print("PASS: login/unlock repeated distinct errors and away navigation")
+
+        create, join = "error-response-form-create", "error-response-form-join"
+        load("init")
+        form(join).find_element(By.NAME, "invite").send_keys("fixture-invite")
+        for target, second in [(create, False), (join, False), (create, True), (join, True)]:
+            error(target, second)
+        assert form(join).find_element(By.NAME, "invite").get_attribute("value") == "fixture-invite"
+        navigate(join)
+        load("init")
+        navigate(create)
+        print("PASS: create/join isolation, retained invite, repeated errors, navigation")
+
+        load("module")
+        add, remove, module, value, rpc = [
+            "error-response-form-" + suffix for suffix in
+            ["add", "remove", "add-module", "set-value", "call-rpc"]]
+        form(add).find_element(By.NAME, "peer_pubkey").send_keys("fixture-peer")
+        form(remove).find_element(By.NAME, "peer_pubkey").send_keys("fixture-peer")
+        Select(form(module).find_element(By.NAME, "module_kind")).select_by_index(1)
+        Select(form(value).find_element(By.NAME, "name")).select_by_value("text")
+        wait.until(lambda _: form(value).find_elements(By.NAME, "value"))
+        input_value = form(value).find_element(By.NAME, "value")
+        input_value.clear()
+        input_value.send_keys("keep this text")
+        Select(form(rpc).find_element(By.NAME, "name")).select_by_index(1)
+        form(rpc).find_element(By.NAME, "args").send_keys('{"keep": true}')
+        for second in [False, True]:
+            for target in [add, remove, module, value, rpc]:
+                error(target, second)
+        assert input_value.get_attribute("value") == "keep this text"
+        assert form(value).find_element(By.NAME, "name").get_attribute("value") == "text"
+        assert form(rpc).find_element(By.NAME, "args").get_attribute("value") == '{"keep": true}'
+
+        # Missing required submitted fields produce the exported real extractor errors.
+        for target, name, route in [(value, "value", "set"), (rpc, "args", "rpc")]:
+            control = form(target).find_element(By.NAME, name)
+            browser.execute_script("arguments[0].disabled = true", control)
+            error(target, extractor=route)
+            assert name not in server.submissions[-1][1]
+            browser.execute_script("arguments[0].disabled = false", control)
+            error(target)
+        Select(form(value).find_element(By.NAME, "name")).select_by_value("choice")
+        wait.until(lambda _: form(value).find_elements(By.CSS_SELECTOR, 'select[name="value"]'))
+        Select(form(value).find_element(By.NAME, "value")).select_by_value("two")
+        error(value, second=True)
+        assert form(value).find_element(By.NAME, "value").get_attribute("value") == "two"
+        print("PASS: five module forms, alternating errors, extractor fixtures, "
+              "unique IDs, preserved text/selection/textarea and cross-form isolation")
+
+        for filename, message in [("confirm.html", "Verification failed"),
+                                  ("confirm-again.html", "Verification failed again")]:
+            browser.execute_script("window.oldForm = document.getElementById('add-peer-form')")
+            submit(add, (200, filename))
+            wait.until(lambda _: text(add) == message)
+            assert browser.execute_script(
+                "return !oldForm.isConnected && oldForm !== document.getElementById('add-peer-form')")
+            force = form(add).find_element(By.NAME, "force_add")
+            assert not force.is_selected()
+            assert form(add).find_element(By.NAME, "peer_pubkey").get_attribute("value") != "fixture-peer"
+            force.click()
+            error(add)
+            assert server.submissions[-1][1]["force_add"] == ["true"]
+            error(add, second=True)
+            assert force.is_selected()
+            error(remove)
+        navigate(add)
+        print("PASS: Start/error/Confirm/force errors/reconfirm, actual form replacement, navigation")
+
+        for target in [value, rpc]:
+            load("module")
+            Select(form(target).find_element(By.NAME, "name")).select_by_index(1)
+            if target == value:
+                wait.until(lambda _: form(value).find_elements(By.NAME, "value"))
+            navigate(target)
+        print("PASS: generic redirects retain top-level navigation")
+
+        # Native submission with JavaScript disabled still posts, without AJAX merging.
+        browser.execute_cdp_cmd("Emulation.setScriptExecutionDisabled", {"value": True})
+        browser.get(base + "/init.html")
+        server.outcome = (400, "error-second.html")
+        form(create).find_element(By.CSS_SELECTOR, 'button[type="submit"]').click()
+        wait.until(lambda _: bool(browser.find_elements(By.ID, "error-response")))
+        assert text("error-response") == "InvalidData"
+        print("PASS: native HTTP form error response remains a full-page response")
+
+        browser.get(base + "/module.html")
+        native_rpc = form(rpc)
+        count = len(server.submissions)
+        native_rpc.find_element(By.CSS_SELECTOR, '[type="submit"]').click()
+        assert len(server.submissions) == count
+        assert native_rpc.find_element(By.NAME, "name").get_attribute("value") == ""
+        Select(native_rpc.find_element(By.NAME, "name")).select_by_index(1)
+        native_rpc.find_element(By.NAME, "args").send_keys('{"native": true}')
+        native_rpc.find_element(By.CSS_SELECTOR, '[type="submit"]').click()
+        wait.until(lambda _: len(server.submissions) == count + 1)
+        wait.until(lambda _: bool(browser.find_elements(By.ID, "error-response")))
+        assert server.submissions[-1][1] == {"name": ["sample"], "args": ['{"native": true}']}
+        print("PASS: native RPC required selection and textarea submission")
+    except Exception:
+        print("Browser log:", browser.get_log("browser"))
+        print("Current markup:", browser.page_source)
+        raise
+    finally:
+        browser.quit()
+        server.shutdown()
+        server.server_close()
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="bfte-form-errors-") as directory:
+        run(directory)

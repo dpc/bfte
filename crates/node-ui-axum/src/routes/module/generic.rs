@@ -101,7 +101,7 @@ impl UiState {
                         p { "No writable values available." }
                     } @else {
                         div role="status" {
-                            p id="error-response-form-set-value" {}
+                            p id="error-response-form-set-value" x-merge="update" {}
                         }
                         div x-data="{ selectedField: '' }" {
                             form
@@ -186,7 +186,7 @@ impl UiState {
                 section {
                     h3 { "Call RPC" }
                     div role="status" {
-                        p id="error-response-form-call-rpc" {}
+                        p id="error-response-form-call-rpc" x-merge="update" {}
                     }
                     form
                         method="post"
