@@ -30,6 +30,7 @@ from selenium.webdriver.support.ui import Select, WebDriverWait
 
 sys.dont_write_bytecode = True
 from generated_mnemonic import check_generated_mnemonic
+from sensitive_values import check_sensitive_values
 
 
 class Fixtures(http.server.SimpleHTTPRequestHandler):
@@ -176,6 +177,7 @@ def run(directory):
         assert text("done") == "Navigated"
 
     try:
+        check_sensitive_values(browser, wait, base)
         load("login-temporary")
         login_form = form("error-response")
         login_form.find_element(By.NAME, "temporary").send_keys("incorrect")

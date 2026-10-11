@@ -38,6 +38,14 @@ impl IModule for FormModule {
     async fn get_ui_values(&self) -> BTreeMap<String, UiValueInfo> {
         BTreeMap::from([
             (
+                "sensitive_sample".to_owned(),
+                UiValueInfo::builder()
+                    .description_djot("Synthetic sensitive value".to_owned())
+                    .value("SYNTHETIC_CONCEALED_VALUE".to_owned())
+                    .sensitive(true)
+                    .build(),
+            ),
+            (
                 "password".to_owned(),
                 UiValueInfo::builder()
                     .description_djot("Synthetic password".to_owned())

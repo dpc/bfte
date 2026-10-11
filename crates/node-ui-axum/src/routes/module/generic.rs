@@ -80,7 +80,7 @@ impl UiState {
                                                         {
                                                             "Show"
                                                         }
-                                                        code x-show="revealed" { (info.value) }
+                                                        code x-show="revealed" style="display: none;" { (info.value) }
                                                     }
                                                 } @else {
                                                     code { (info.value) }

@@ -181,6 +181,20 @@ async fn fixtures() -> BTreeMap<String, String> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sensitive_value_initial_concealment() {
+    let pages = fixtures().await;
+    let markup = &pages["module.html"];
+    assert!(markup.contains(
+        "<div x-data=\"{ revealed: false }\"><button x-show=\"!revealed\" @click=\"revealed = true\""
+    ));
+    assert!(markup.contains(
+        ">Show</button><code x-show=\"revealed\" style=\"display: none;\">SYNTHETIC_CONCEALED_VALUE</code>"
+    ));
+    assert!(markup.contains("<td>text</td><td><code>initial</code></td>"));
+    assert!(markup.contains("<td>password</td><td><code></code></td>"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn consensus_add_control_labels() {
     let pages = fixtures().await;
     for (page, id, label, control) in [
