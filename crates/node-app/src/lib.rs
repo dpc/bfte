@@ -147,7 +147,6 @@ impl NodeApp {
         let mut modules_configs = None;
         let mut peer_set = None;
 
-        self.record_supported_modules_versions().await;
         info!(
            target: LOG_TARGET,
            round = %cur_round_idx.0,
@@ -338,6 +337,7 @@ impl NodeApp {
         .await?;
 
         if changed {
+            self.record_supported_modules_versions().await;
             self.modules.send_changed();
         }
         Ok(changed)
