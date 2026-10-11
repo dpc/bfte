@@ -204,6 +204,11 @@ fn meta_db(db: &Arc<Database>) -> ModuleDatabase {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn peer_removal_rechecks_meta_inside_app_transaction() {
+    check_peer_removal(false).await;
+    check_peer_removal(true).await;
+}
+
+async fn check_peer_removal(existing_value: bool) {
     use std::collections::BTreeMap;
 
     use bfte_module_consensus_ctrl::ConsensusCtrlModuleInit;
@@ -260,11 +265,32 @@ async fn peer_removal_rechecks_meta_inside_app_transaction() {
         .build();
     let mut peers = Some(params.peers.clone());
     let mut configs = Some(initial);
+    let mut offset = 0;
+    if existing_value {
+        for (idx, peer) in [a, b, c, d].into_iter().enumerate() {
+            dispatch(
+                &app,
+                &header,
+                idx as u32,
+                peer,
+                &mut peers,
+                &mut configs,
+                MetaCitem::ProposeValue {
+                    key: 7,
+                    value: b"old".as_slice().into(),
+                },
+            )
+            .await;
+        }
+        assert_eq!(&*meta.get_consensus_values().await[&7], b"old");
+        assert!(meta.get_votes_for_key(7).await.is_empty());
+        offset = 4;
+    }
     for (idx, peer) in [a, b, c].into_iter().enumerate() {
         dispatch(
             &app,
             &header,
-            idx as u32,
+            offset + idx as u32,
             peer,
             &mut peers,
             &mut configs,
@@ -276,9 +302,16 @@ async fn peer_removal_rechecks_meta_inside_app_transaction() {
         .await;
     }
     for (idx, peer) in [a, b, c, d].into_iter().enumerate() {
-        assert!(meta.get_consensus_values().await.is_empty());
+        if existing_value {
+            assert_eq!(&*meta.get_consensus_values().await[&7], b"old");
+        } else {
+            assert!(meta.get_consensus_values().await.is_empty());
+        }
         app.process_citem(
-            (BlockRound::ZERO, BlockCItemIdx::new(3 + idx as u32)),
+            (
+                BlockRound::ZERO,
+                BlockCItemIdx::new(offset + 3 + idx as u32),
+            ),
             &header,
             peer,
             &mut peers,
@@ -295,7 +328,7 @@ async fn peer_removal_rechecks_meta_inside_app_transaction() {
     assert!(meta.get_votes_for_key(7).await.is_empty());
     assert_eq!(
         app.load_cur_round_and_idx().await,
-        (BlockRound::ZERO, BlockCItemIdx::new(7))
+        (BlockRound::ZERO, BlockCItemIdx::new(offset + 7))
     );
 }
 

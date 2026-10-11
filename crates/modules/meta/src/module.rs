@@ -293,11 +293,6 @@ impl MetaModule {
 
         // For each key, check if any value can now reach consensus
         for key in keys_with_votes {
-            // Skip if consensus already exists for this key
-            if consensus_tbl.get(&key)?.is_some() {
-                continue;
-            }
-
             // Count votes for each value from current peer set members
             let mut value_counts: BTreeMap<Arc<[u8]>, u32> = BTreeMap::new();
             for kv in votes_tbl.range((key, PeerPubkey::ZERO)..=(key, PeerPubkey::MAX))? {

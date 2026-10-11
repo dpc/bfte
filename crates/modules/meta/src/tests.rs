@@ -18,6 +18,111 @@ use crate::{MetaModule, tables};
 const KEY: u8 = 7;
 
 #[tokio::test(flavor = "multi_thread")]
+async fn removal_rechecks_updates_using_only_surviving_votes() {
+    use bfte_module::effect::ModuleCItemEffect;
+    use bfte_module_consensus_ctrl::effects::RemovePeerEffect;
+
+    let [a, b, c, d, e] = [1, 2, 3, 4, 5].map(|seed| PeerSeckey::from([seed; 32]).pubkey());
+    let before = PeerSet::from_iter([a, b, c, d, e]);
+    for (removed, voters, completes) in [
+        (e, vec![a, b, c], true),
+        (c, vec![a, b, c], false),
+        (e, vec![a, b], false),
+    ] {
+        let module = module(a).await;
+        for peer in [a, b, c, d] {
+            let effects = apply_with_peers(&module, peer, &before, &proposal(b"X")).await;
+            if peer == d {
+                assert_effect(&effects, b"X");
+            } else {
+                assert!(effects.is_empty());
+            }
+        }
+        assert!(module.get_votes_for_key(KEY).await.is_empty());
+        for key in [KEY, KEY + 1] {
+            module
+                .propose_key_value(key, b"Y".as_slice().into())
+                .await
+                .unwrap();
+            for &peer in &voters {
+                assert!(
+                    apply_with_peers(
+                        &module,
+                        peer,
+                        &before,
+                        &MetaCitem::ProposeValue {
+                            key,
+                            value: b"Y".as_slice().into()
+                        },
+                    )
+                    .await
+                    .is_empty()
+                );
+            }
+        }
+        assert!(
+            apply_with_peers(&module, a, &before, &proposal(b"Y"))
+                .await
+                .is_empty()
+        );
+        module.refresh_consensus_proposals().await;
+        assert!(
+            module
+                .propose_citems_rx()
+                .await
+                .unwrap()
+                .borrow()
+                .is_empty()
+        );
+        assert_eq!(&*module.get_consensus_values().await[&KEY], b"X");
+        assert_eq!(module.get_consensus_values().await.len(), 1);
+        assert_eq!(module.get_votes_for_key(KEY).await.len(), voters.len());
+        let after = PeerSet::from_iter([a, b, c, d, e].into_iter().filter(|p| *p != removed));
+        module
+            .db
+            .write_with_expect_falliable(|tx| {
+                module.process_effects(
+                    tx,
+                    &after,
+                    &[ModuleCItemEffect::new(
+                        bfte_module_consensus_ctrl::KIND,
+                        RemovePeerEffect { peer: removed }.encode(),
+                    )],
+                )
+            })
+            .await
+            .unwrap();
+        let values = module.get_consensus_values().await;
+        assert_eq!(&*values[&KEY], if completes { b"Y" } else { b"X" });
+        assert_eq!(values.len(), if completes { 2 } else { 1 });
+        for key in [KEY, KEY + 1] {
+            if completes {
+                assert_eq!(&*values[&key], b"Y");
+                assert!(module.get_votes_for_key(key).await.is_empty());
+            } else {
+                let votes = module.get_votes_for_key(key).await;
+                assert_eq!(votes.len(), voters.len());
+                for peer in &voters {
+                    assert_eq!(&*votes[peer], b"Y");
+                }
+            }
+            module
+                .db
+                .write_with_expect(|tx| {
+                    assert_eq!(
+                        tx.open_table(&tables::pending_proposals::TABLE)?
+                            .get(&key)?
+                            .is_some(),
+                        !completes
+                    );
+                    Ok(())
+                })
+                .await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn removal_rechecks_multiple_unset_keys_in_one_transaction() {
     use bfte_module::effect::ModuleCItemEffect;
     use bfte_module_consensus_ctrl::effects::RemovePeerEffect;
@@ -128,16 +233,19 @@ fn approval(peer: PeerPubkey, value: &[u8]) -> MetaCitem {
 }
 
 async fn apply(module: &MetaModule, peer: PeerPubkey, item: &MetaCitem) -> Vec<CItemEffect> {
+    apply_with_peers(module, peer, &PeerSet::from_iter(peers()), item).await
+}
+
+async fn apply_with_peers(
+    module: &MetaModule,
+    peer: PeerPubkey,
+    peers: &PeerSet,
+    item: &MetaCitem,
+) -> Vec<CItemEffect> {
     module
         .db
         .write_with_expect_falliable(|tx| {
-            module.process_citem(
-                tx,
-                BlockRound::ZERO,
-                peer,
-                &PeerSet::from_iter(peers()),
-                &item.encode_to_raw(),
-            )
+            module.process_citem(tx, BlockRound::ZERO, peer, peers, &item.encode_to_raw())
         })
         .await
         .unwrap()
