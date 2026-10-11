@@ -56,18 +56,31 @@ impl IBaseUiApi for UnusedBaseApi {
 }
 
 async fn router() -> Router {
+    router_with_state(
+        state(
+            Arc::new(Database::new_in_memory().await.unwrap()),
+            Some("test-password"),
+        )
+        .await,
+    )
+}
+
+async fn state(db: Arc<Database>, forced_password: Option<&str>) -> Arc<UiState> {
     let state = UiState::new(
-        Arc::new(Database::new_in_memory().await.unwrap()),
+        db,
         BTreeMap::new(),
         Arc::new(UnusedBaseApi),
         None,
         None,
-        Some("test-password"),
+        forced_password,
         None,
     )
     .await
     .unwrap();
+    Arc::new(state)
+}
 
+fn router_with_state(state: Arc<UiState>) -> Router {
     Router::new()
         .route(ROUTE_LOGIN, get(login::get).post(login::post))
         .route(crate::ROUTE_STATUS, get(consensus_status::get_status))
@@ -78,7 +91,104 @@ async fn router() -> Router {
         .fallback(|| async { StatusCode::NO_CONTENT })
         .layer(axum::middleware::from_fn(require_auth))
         .layer(SessionManagerLayer::new(MemoryStore::default()))
-        .with_state(Arc::new(state))
+        .with_state(state)
+}
+
+/// Submit credentials without any previously authenticated session.
+async fn fresh_login(router: &Router, password: &str, temporary: Option<&str>) -> Response {
+    let mut form = url::form_urlencoded::Serializer::new(String::new());
+    form.append_pair("password", password);
+    if let Some(temporary) = temporary {
+        form.append_pair("temporary", temporary);
+    }
+    router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(ROUTE_LOGIN)
+                .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(form.finish()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn enrollment_and_reload_ignore_edge_whitespace() {
+    for (password, normalized) in [
+        (" \tsecret\r\n", "secret"),
+        ("\u{2003}secret\u{00a0}", "secret"),
+        ("normal", "normal"),
+        (" two words ", "two words"),
+        (" \u{2003}\t", ""),
+    ] {
+        let db = Arc::new(Database::new_in_memory().await.unwrap());
+        let state = state(Arc::clone(&db), None).await;
+        assert!(state.is_ui_password_temporary());
+        *state.ui_pass_hash.write().unwrap() = UiState::pass_hash("Temporary1");
+        let router = router_with_state(Arc::clone(&state));
+        let response = fresh_login(&router, password, Some("incorrect")).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert!(!response.headers().contains_key(LOCATION));
+        assert!(state.is_ui_password_temporary());
+        assert!(UiState::load_ui_pass_hash(&db).await.is_none());
+        let response = fresh_login(&router, password, Some("\u{2003} Temporary1 \t")).await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(response.headers()[LOCATION], crate::ROUTE_UI);
+        assert!(!state.is_ui_password_temporary());
+        assert!(state.ui_pass_hash() == UiState::pass_hash(normalized));
+        assert!(UiState::load_ui_pass_hash(&db).await.unwrap() == UiState::pass_hash(normalized));
+
+        for router in [
+            router,
+            router_with_state(self::state(Arc::clone(&db), None).await),
+        ] {
+            for spelling in [
+                password.to_owned(),
+                normalized.to_owned(),
+                format!("\u{00a0}\t{normalized}\u{2003}"),
+            ] {
+                let response = fresh_login(&router, &spelling, None).await;
+                assert_eq!(response.status(), StatusCode::SEE_OTHER);
+                assert_eq!(response.headers()[LOCATION], crate::ROUTE_UI);
+            }
+            assert_eq!(
+                fresh_login(&router, "wrong-password", None).await.status(),
+                StatusCode::BAD_REQUEST
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forced_passwords_ignore_edge_whitespace_without_persisting() {
+    for password in [" \tsecret\r\n", "\u{2003}secret\u{00a0}"] {
+        let db = Arc::new(Database::new_in_memory().await.unwrap());
+        let state = state(Arc::clone(&db), Some(password)).await;
+        assert!(!state.is_ui_password_temporary());
+        assert!(state.ui_pass_hash() == UiState::pass_hash("secret"));
+        let router = router_with_state(state);
+        for spelling in [password, "secret", "\u{00a0}secret\t"] {
+            assert_eq!(
+                fresh_login(&router, spelling, None).await.status(),
+                StatusCode::SEE_OTHER
+            );
+        }
+        assert!(UiState::load_ui_pass_hash(&db).await.is_none());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn password_change_uses_normalized_hash() {
+    let db = Arc::new(Database::new_in_memory().await.unwrap());
+    let state = state(Arc::clone(&db), None).await;
+    state.change_ui_pass("\u{2003} two words \t").await;
+    assert!(state.ui_pass_hash() == UiState::pass_hash("two words"));
+    assert!(state.ui_pass_hash() != UiState::pass_hash("twowords"));
+    assert!(UiState::pass_hash("two words") != UiState::pass_hash("two  words"));
+    assert!(UiState::pass_hash(" \u{2003}\t") == UiState::pass_hash(""));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

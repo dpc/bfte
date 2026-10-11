@@ -8,6 +8,9 @@ use tracing::info;
 
 use crate::{LOG_TARGET, UiState, tables};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Encode, Decode, Clone, Copy, PartialEq, PartialOrd)]
 pub struct PassHash([u8; 32]);
 
@@ -15,6 +18,8 @@ pub struct PassHash([u8; 32]);
 pub struct PassSalt([u8; 32]);
 
 impl UiState {
+    /// Hash a UI credential after ignoring leading and trailing Unicode
+    /// whitespace.
     pub(crate) fn pass_hash(s: &str) -> PassHash {
         PassHash(*blake3::hash(s.trim().as_bytes()).as_bytes())
     }
@@ -28,7 +33,7 @@ impl UiState {
     }
 
     pub(crate) async fn change_ui_pass_db_static(db: &Database, pass: &str) -> PassHash {
-        let hash = PassHash(*blake3::hash(pass.as_bytes()).as_bytes());
+        let hash = Self::pass_hash(pass);
         db.write_with_expect(|ctx| {
             let mut tbl = ctx.open_table(&tables::ui_pass_hash::TABLE)?;
             tbl.insert(
@@ -63,10 +68,7 @@ impl UiState {
         force_ui_password: Option<&str>,
     ) -> (PassHash, bool) {
         if let Some(force_ui_pass) = force_ui_password {
-            (
-                PassHash(*blake3::hash(force_ui_pass.as_bytes()).as_bytes()),
-                false,
-            )
+            (Self::pass_hash(force_ui_pass), false)
         } else {
             Self::load_ui_pass_hash(db)
                 .await
@@ -74,7 +76,7 @@ impl UiState {
                 .unwrap_or_else(|| {
                     let pass = gen_random_pass();
                     info!(target: LOG_TARGET, %pass, "Temporary UI password");
-                    (PassHash(*blake3::hash(pass.as_bytes()).as_bytes()), true)
+                    (Self::pass_hash(&pass), true)
                 })
         }
     }

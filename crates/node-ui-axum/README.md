@@ -50,6 +50,19 @@ For the operator-managed HTTPS boundary and remote access policy, see
 
 ## Architecture
 
+### UI password whitespace
+
+UI credentials ignore leading and trailing Unicode whitespace as defined by
+Rust's `str::trim()`. Enrollment, password changes, forced passwords, and login
+all hash the trimmed UTF-8 bytes; internal whitespace remains significant.
+Temporary generated tokens also use this rule, so padded token input remains
+accepted. Whitespace-only input hashes like empty input; this rule does not add
+password-strength validation.
+
+Older stored hashes created from untrimmed edge-whitespace passwords are not
+automatically repaired or migrated. Forced passwords override the credential
+in memory only; this does not change their persistence behavior.
+
 ### Route Organization
 - **Status Routes** - consensus overview and live monitoring
 - **Module Routes** - per-module administration interfaces
