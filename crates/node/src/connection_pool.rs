@@ -1,4 +1,6 @@
 pub mod tables;
+#[cfg(test)]
+mod tests;
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -18,7 +20,7 @@ use iroh::endpoint::Connection;
 use iroh_dpc_rpc::RpcExt as _;
 use n0_future::task::AbortOnDropHandle;
 use rand::Rng as _;
-use snafu::{OptionExt as _, ResultExt as _, Snafu};
+use snafu::{ResultExt as _, Snafu};
 use tokio::sync::Notify;
 use tracing::{debug, info, instrument, trace, warn};
 
@@ -429,11 +431,14 @@ impl ConnectionPool {
     // }
     pub(crate) async fn connect(&self, peer_pubkey: PeerPubkey) -> ConnectResult<Connection> {
         trace!(target: LOG_TARGET, %peer_pubkey, "Getting connection");
-        let node_id: iroh::PublicKey = self
+        let Some(node_id) = self
             .get_peer_iroh_addr(peer_pubkey)
             .await
             .context(AddressResolveSnafu)?
-            .context(UnknownPeerSnafu { peer_pubkey })?;
+        else {
+            self.mark_peer_addr_as_needed(peer_pubkey).await;
+            return UnknownPeerSnafu { peer_pubkey }.fail();
+        };
 
         if let Some(conn) = self.iroh_connections.lock().await.get(&node_id) {
             if conn.close_reason().is_none() {
