@@ -37,7 +37,7 @@ pub(super) async fn fixtures() -> BTreeMap<String, String> {
     let mut pages = BTreeMap::from([(
         "login-temporary.html".to_owned(),
         state
-            .render_login_page(Some("/destination?kept=yes".to_owned()))
+            .render_login_page(Some("/destination?kept=yes".to_owned().try_into().unwrap()))
             .await
             .unwrap()
             .into_string(),
@@ -56,7 +56,7 @@ pub(super) async fn fixtures() -> BTreeMap<String, String> {
                 Form(Input {
                     temporary: Some("incorrect".to_owned()),
                     password: "new-fixture-password".to_owned(),
-                    redirect: Some("/destination?kept=yes".to_owned()),
+                    redirect: Some("/destination?kept=yes".to_owned().try_into().unwrap()),
                 }),
             )
             .await
@@ -90,7 +90,7 @@ pub(super) async fn fixtures() -> BTreeMap<String, String> {
         Form(Input {
             temporary: Some("temporary-fixture".to_owned()),
             password: "new-fixture-password".to_owned(),
-            redirect: Some("/destination?kept=yes".to_owned()),
+            redirect: Some("/destination?kept=yes".to_owned().try_into().unwrap()),
         }),
     )
     .await

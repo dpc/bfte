@@ -8,7 +8,8 @@ use maud::html;
 use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
 
-use crate::error::{InternalServerSnafu, LoginRequiredSnafu, RequestError};
+use crate::error::{InternalServerSnafu, InvalidDataSnafu, LoginRequiredSnafu, RequestError};
+use crate::login_destination::LoginDestination;
 use crate::misc::Maud;
 use crate::{ArcUiState, ROUTE_INIT_CONSENSUS, ROUTE_LOGIN, ROUTE_SECRET_UNLOCK, ROUTE_UI};
 
@@ -96,7 +97,10 @@ pub(crate) async fn require_auth(
                                 .ok()
                                 .map(|url| url.path().to_string())
                         })
-                },
+                }
+                .map(LoginDestination::try_from)
+                .transpose()
+                .map_err(|_| InvalidDataSnafu.build())?,
             })
             .build())
         }

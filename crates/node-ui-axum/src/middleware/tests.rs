@@ -7,7 +7,7 @@ use axum::body::{Body, to_bytes};
 use axum::extract::Request;
 use axum::http::header::{CONTENT_TYPE, COOKIE, LOCATION, REFERER, SET_COOKIE};
 use axum::http::{Method, StatusCode};
-use axum::response::Response;
+use axum::response::{IntoResponse as _, Response};
 use axum::routing::get;
 use bfte_consensus_core::peer::PeerPubkey;
 use bfte_db::Database;
@@ -96,10 +96,22 @@ fn router_with_state(state: Arc<UiState>) -> Router {
 
 /// Submit credentials without any previously authenticated session.
 async fn fresh_login(router: &Router, password: &str, temporary: Option<&str>) -> Response {
+    login_with_destination(router, password, temporary, None).await
+}
+
+async fn login_with_destination(
+    router: &Router,
+    password: &str,
+    temporary: Option<&str>,
+    destination: Option<&str>,
+) -> Response {
     let mut form = url::form_urlencoded::Serializer::new(String::new());
     form.append_pair("password", password);
     if let Some(temporary) = temporary {
         form.append_pair("temporary", temporary);
+    }
+    if let Some(destination) = destination {
+        form.append_pair("redirect", destination);
     }
     router
         .clone()
@@ -113,6 +125,139 @@ async fn fresh_login(router: &Router, password: &str, temporary: Option<&str>) -
         )
         .await
         .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unsafe_login_destinations_fail_before_authentication_or_enrollment() {
+    for temporary in [false, true] {
+        let db = Arc::new(Database::new_in_memory().await.unwrap());
+        let state = state(
+            Arc::clone(&db),
+            if temporary {
+                None
+            } else {
+                Some("test-password")
+            },
+        )
+        .await;
+        *state.ui_pass_hash.write().unwrap() = UiState::pass_hash("test-password");
+        let before = state.ui_pass_hash();
+        let router = router_with_state(Arc::clone(&state));
+        for destination in [
+            "",
+            "https://attacker.example/",
+            "http://localhost/ui",
+            "//attacker.example/",
+            "///attacker.example/",
+            "/\\attacker.example/",
+            "\\\\attacker.example/",
+            "ui",
+            "?next=/ui",
+            " /ui",
+            "\t/ui",
+            "\r\n/ui",
+            "/ui\tpath",
+            "/ui\npath",
+            "/ui\rpath",
+            "/ui\0path",
+            "/ui\u{7f}path",
+            "/ui\u{85}path",
+            "/ui?next=\\host",
+        ] {
+            let query = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("redirect", destination)
+                .finish();
+            let response = unauthenticated_request(
+                &router,
+                Method::GET,
+                &format!("{ROUTE_LOGIN}?{query}"),
+                None,
+            )
+            .await;
+            assert_eq!(
+                response.status(),
+                StatusCode::BAD_REQUEST,
+                "{destination:?}"
+            );
+            assert!(!response.headers().contains_key(LOCATION));
+            assert!(!response.headers().contains_key(SET_COOKIE));
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            assert!(!String::from_utf8_lossy(&body).contains("<form"));
+
+            let response = login_with_destination(
+                &router,
+                if temporary {
+                    "new-password"
+                } else {
+                    "test-password"
+                },
+                temporary.then_some("test-password"),
+                Some(destination),
+            )
+            .await;
+            assert_eq!(
+                response.status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{destination:?}"
+            );
+            assert!(!response.headers().contains_key(LOCATION));
+            assert!(!response.headers().contains_key(SET_COOKIE));
+            assert!(state.ui_pass_hash() == before);
+            assert_eq!(state.is_ui_password_temporary(), temporary);
+            assert!(UiState::load_ui_pass_hash(&db).await.is_none());
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn explicit_local_destinations_round_trip_without_normalization() {
+    let router = router().await;
+    for destination in [
+        "/",
+        "/ui",
+        "/outside-ui",
+        "/ui?",
+        "/ui?key=1&key=2&next=https%3A%2F%2Fexample.org",
+        "/%2f%5C/%252f?next=https://example.org&escaped=%0a%00",
+        "/ui/../other?raw=<>&quote=\"'",
+    ] {
+        let location = format!(
+            "{ROUTE_LOGIN}?redirect={}",
+            urlencoding::encode(destination)
+        );
+        let response = axum::response::Redirect::to(&location).into_response();
+        login_round_trip(&router, response, destination).await;
+    }
+    let page = unauthenticated_request(&router, Method::GET, ROUTE_LOGIN, None).await;
+    assert_eq!(page.status(), StatusCode::OK);
+    let body = to_bytes(page.into_body(), usize::MAX).await.unwrap();
+    assert!(!String::from_utf8_lossy(&body).contains("name=\"redirect\""));
+    let response = fresh_login(&router, "test-password", None).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()[LOCATION], crate::ROUTE_UI);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unsafe_internal_destinations_fail_instead_of_becoming_login_links() {
+    let router = router().await;
+    for (method, uri, referer) in [
+        (Method::GET, "//attacker.example/path", None),
+        (
+            Method::GET,
+            "https://localhost//attacker.example/path",
+            None,
+        ),
+        (
+            Method::POST,
+            "/ui/action",
+            Some("https://localhost//attacker.example/path?discarded=yes"),
+        ),
+    ] {
+        let response = unauthenticated_request(&router, method, uri, referer).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert!(!response.headers().contains_key(LOCATION));
+        assert!(!response.headers().contains_key(SET_COOKIE));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

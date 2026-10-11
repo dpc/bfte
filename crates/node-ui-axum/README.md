@@ -64,6 +64,19 @@ automatically repaired or migrated. Forced passwords override the credential
 in memory only; this does not change their persistence behavior.
 
 ### Route Organization
+Login destinations must begin with a single `/` and contain no raw backslashes
+or control characters, and must fit a Location header. Invalid explicit GET
+query and POST form destinations fail extraction before authentication or
+password enrollment; only an absent destination defaults to `/ui`.
+Accepted text is preserved without trimming, normalization, or further escape
+decoding, including query order, duplicates, and empty queries. URL-shaped
+query values and percent-encoded slashes/backslashes remain valid.
+
+Authentication middleware retains GET path-and-query and non-GET Referer-path
+extraction. If that produces an unsafe destination (such as `//host`), it
+returns a bad request rather than generating an unsafe login link or silently
+discarding the destination.
+
 - **Status Routes** - consensus overview and live monitoring
 - **Module Routes** - per-module administration interfaces
 - **Auth Routes** - login, password management, and security

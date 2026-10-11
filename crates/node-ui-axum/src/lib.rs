@@ -5,6 +5,7 @@
 mod assets;
 mod error;
 mod fragments;
+mod login_destination;
 mod middleware;
 mod misc;
 mod page;

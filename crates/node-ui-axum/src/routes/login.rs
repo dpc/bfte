@@ -8,13 +8,14 @@ use tower_sessions::Session;
 
 use crate::error::{OtherSnafu, RequestResult, WrongPasswordSnafu};
 use crate::fragments::labeled_input;
+use crate::login_destination::LoginDestination;
 use crate::middleware::{SESSION_KEY, UserAuth};
 use crate::misc::Maud;
 use crate::{ArcUiState, ROUTE_LOGIN, ROUTE_UI, UiState};
 
 #[derive(Deserialize)]
 pub struct GetInput {
-    pub redirect: Option<String>,
+    pub redirect: Option<LoginDestination>,
 }
 pub async fn get(
     state: State<ArcUiState>,
@@ -27,7 +28,7 @@ pub async fn get(
 pub struct Input {
     pub temporary: Option<String>,
     pub password: String,
-    pub redirect: Option<String>,
+    pub redirect: Option<LoginDestination>,
 }
 
 pub async fn post(
@@ -59,14 +60,17 @@ pub async fn post(
         .whatever_context("Could not create session")
         .context(OtherSnafu)?;
 
-    let redirect_url = form.redirect.as_deref().unwrap_or(ROUTE_UI);
+    let redirect_url = form
+        .redirect
+        .as_ref()
+        .map_or(ROUTE_UI, LoginDestination::as_str);
     Ok(Redirect::to(redirect_url).into_response())
 }
 
 impl UiState {
     pub(crate) async fn render_login_page(
         &self,
-        redirect: Option<String>,
+        redirect: Option<LoginDestination>,
     ) -> RequestResult<Markup> {
         let pass_is_temporary = self.is_ui_password_temporary();
 
@@ -100,7 +104,7 @@ impl UiState {
                         input
                             type="hidden"
                             name="redirect"
-                            value=(redirect_url);
+                            value=(redirect_url.as_str());
                     }
                     @if pass_is_temporary {
                         p {
