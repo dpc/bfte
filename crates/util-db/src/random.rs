@@ -26,9 +26,9 @@ where
             },
         }
     } else {
-        match get_first_in_range(tbl, before_pivot)? {
+        match get_last_in_range(tbl, before_pivot)? {
             Some(k) => k,
-            _ => match get_last_in_range(tbl, after_pivot)? {
+            _ => match get_first_in_range(tbl, after_pivot)? {
                 Some(k) => k,
                 _ => {
                     return Ok(None);
