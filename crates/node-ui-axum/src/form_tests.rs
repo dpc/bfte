@@ -2,6 +2,7 @@
 
 mod api;
 mod login;
+mod setter;
 
 use std::any::Any;
 use std::collections::BTreeMap;
@@ -123,6 +124,7 @@ async fn fixtures() -> BTreeMap<String, String> {
         ),
     ]);
     pages.extend(login::fixtures().await);
+    pages.extend(setter::fixtures().await);
     for (filename, message) in [
         ("confirm.html", "Verification failed"),
         ("confirm-again.html", "Verification failed again"),

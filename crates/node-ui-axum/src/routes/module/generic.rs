@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 
 use axum::Form;
 use axum::extract::{Path, State};
-use axum::response::{IntoResponse, Redirect};
+use axum::http::StatusCode;
+use axum::response::{Html, IntoResponse, Redirect};
 use bfte_consensus_core::module::ModuleId;
 use bfte_module::module::DynModule;
 use bfte_node_ui::INodeUiApiExt as _;
@@ -245,9 +246,22 @@ pub async fn post_set_ui_value(
         return Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response());
     };
 
-    if let Err(err) = module.inner.set_ui_value(&form.name, &form.value).await {
-        warn!(target: LOG_TARGET, err = %err, "Could not set UI value {} to {}", form.name, form.value);
-        return Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response());
+    if module
+        .inner
+        .set_ui_value(&form.name, &form.value)
+        .await
+        .is_err()
+    {
+        warn!(target: LOG_TARGET, %module_id, "Could not apply configuration change");
+        return Ok((
+            StatusCode::BAD_REQUEST,
+            Html(html! {
+                p id="error-response" {
+                    "Could not apply this configuration change. Check the selected field and its requirements, then retry. "
+                    a href=(format!("/ui/module/{module_id}")) { "Return to module" }
+                }
+            }.into_string()),
+        ).into_response());
     }
 
     state

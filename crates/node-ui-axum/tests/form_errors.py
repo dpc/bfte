@@ -6,8 +6,9 @@ Run from the repository root:
     chromedriver --run 'python3 crates/node-ui-axum/tests/form_errors.py'
 
 No node, real credentials, consensus submissions, or deployment is involved.
-Responses are scripted, not backend integration tests. Extractor error fixtures
-come from real Axum extraction + hypermedia middleware. Redirects only check the
+Responses are scripted, not live backend integration tests. Extractor errors
+come from real Axum extraction + hypermedia middleware; setter errors come from
+the real handler with a synthetic rejecting module. Redirects only check the
 unchanged browser navigation contract, not authentication or backend policy.
 """
 
@@ -32,6 +33,11 @@ from generated_mnemonic import check_generated_mnemonic
 
 
 class Fixtures(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/ui/module/7":
+            self.path = "/module.html"
+        super().do_GET()
+
     def do_POST(self):
         payload = self.rfile.read(int(self.headers["Content-Length"])).decode()
         self.server.submissions.append((self.path, parse_qs(payload)))
@@ -248,6 +254,42 @@ def run(directory):
         print("PASS: five module forms, alternating errors, extractor fixtures, "
               "unique IDs, preserved text/selection/textarea and cross-form isolation")
 
+        for field, payload, fixture in [
+            ("text", "999", "setter-rate.html"),
+            ("password", "SENSITIVE_SENTINEL", "setter-sensitive.html"),
+            ("text", "VALUE_SENTINEL", "setter-unknown.html"),
+            ("password", "SENSITIVE_SENTINEL", "setter-sensitive.html"),
+        ]:
+            Select(form(value).find_element(By.NAME, "name")).select_by_value(field)
+            wait.until(lambda _: form(value).find_elements(By.CSS_SELECTOR, 'input[name="value"]'))
+            control = form(value).find_element(By.NAME, "value")
+            control.send_keys(payload)
+            for _ in range(2):
+                before = snapshot()
+                browser.execute_script(
+                    "window.oldTarget = document.getElementById(arguments[0]);"
+                    "window.oldValue = arguments[1]; window.setterMerged = false;"
+                    "oldTarget.addEventListener('ajax:merged', () => {"
+                    "window.setterMerged = true}, {once: true})", value, control)
+                submit(value, (400, fixture))
+                wait.until(lambda d: d.execute_script("return window.setterMerged"))
+                wait.until(lambda _: "Check the selected field" in text(value))
+                assert control.get_attribute("value") == payload
+                assert control.get_attribute("type") == (
+                    "password" if field == "password" else "text")
+                assert form(value).find_element(By.NAME, "name").get_attribute("value") == field
+                assert browser.execute_script(
+                    "return oldTarget === document.getElementById(arguments[0])"
+                    " && oldValue.isConnected", value)
+                assert {k: v for k, v in snapshot().items() if k != value} == {
+                    k: v for k, v in before.items() if k != value}
+                link = browser.find_element(By.CSS_SELECTOR, f"#{value} a")
+                assert link.get_attribute("href") == base + "/ui/module/7"
+                assert payload not in browser.find_element(By.ID, value).get_attribute("innerHTML")
+                error(rpc, second=True)
+        print("PASS: production setter error responses, repeated alternating fields, "
+              "retained inputs and masked password, safe retry link, isolated RPC feedback")
+
         for filename, message in [("confirm.html", "Verification failed"),
                                   ("confirm-again.html", "Verification failed again")]:
             browser.execute_script("window.oldForm = document.getElementById('add-peer-form')")
@@ -277,6 +319,24 @@ def run(directory):
                 wait.until(lambda _: form(value).find_elements(By.NAME, "value"))
             navigate(target)
         print("PASS: generic redirects retain top-level navigation")
+
+        # A native failure response contains an actionable module-only retry link.
+        load("module")
+        Select(form(value).find_element(By.NAME, "name")).select_by_value("password")
+        wait.until(lambda _: form(value).find_elements(By.CSS_SELECTOR, 'input[type="password"]'))
+        form(value).find_element(By.NAME, "value").send_keys("SENSITIVE_SENTINEL")
+        server.outcome = (400, "setter-sensitive.html")
+        browser.execute_cdp_cmd("Emulation.setScriptExecutionDisabled", {"value": True})
+        form(value).find_element(By.CSS_SELECTOR, 'input[type="submit"]').click()
+        wait.until(lambda _: bool(browser.find_elements(By.ID, "error-response")))
+        assert "Check the selected field" in text("error-response")
+        assert "SENSITIVE_SENTINEL" not in browser.page_source
+        retry = browser.find_element(By.CSS_SELECTOR, "#error-response a")
+        assert retry.get_attribute("href") == base + "/ui/module/7"
+        retry.click()
+        wait.until(lambda _: browser.current_url == base + "/ui/module/7")
+        assert form(value).is_displayed()
+        print("PASS: native setter failure has safe module retry navigation")
 
         # Native submission with JavaScript disabled still posts, without AJAX merging.
         browser.execute_cdp_cmd("Emulation.setScriptExecutionDisabled", {"value": True})
