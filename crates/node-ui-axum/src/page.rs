@@ -35,26 +35,11 @@ impl UiState {
         title: &str,
         main_content: Markup,
     ) -> Markup {
-        html! {
-            (DOCTYPE)
-            html lang="en" {
-                (self.render_html_head(title))
-
-                body {
-                    header {
-                        @if let Some(active_navbar) = active_navbar {
-                            (self.render_page_navbar(active_navbar).await)
-                        }
-                    }
-
-                    main ."container" {
-                        div ."main-content" {
-                            (main_content)
-                        }
-                    }
-                }
-            }
-        }
+        let navbar = match active_navbar {
+            Some(active_navbar) => self.render_page_navbar(active_navbar).await,
+            None => html! {},
+        };
+        render_page_shell(self.render_html_head(title), navbar, main_content)
     }
 
     async fn render_page_navbar(&self, active_nabvar: NavbarSelector) -> Markup {
@@ -73,6 +58,22 @@ impl UiState {
             modules.push((module_id, name));
         }
         render_page_navbar(active_nabvar, modules)
+    }
+}
+
+/// Render the shared production shell independently of node/module discovery.
+pub(crate) fn render_page_shell(head: Markup, navbar: Markup, main_content: Markup) -> Markup {
+    html! {
+        (DOCTYPE)
+        html lang="en" {
+            (head)
+            body {
+                header { (navbar) }
+                main ."container" {
+                    div ."main-content" { (main_content) }
+                }
+            }
+        }
     }
 }
 

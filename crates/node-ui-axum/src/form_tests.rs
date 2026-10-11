@@ -77,6 +77,21 @@ async fn fixtures() -> BTreeMap<String, String> {
     };
     let mut pages = BTreeMap::from([
         (
+            "responsive.html".to_owned(),
+            crate::page::render_page_shell(
+                state.render_html_head("Responsive shell"),
+                crate::page::render_page_navbar(
+                    crate::page::NavbarSelector::General,
+                    [
+                        (module_id, "Consensus Control"),
+                        (ModuleId::new(7), "Metadata"),
+                    ],
+                ),
+                combined.clone(),
+            )
+            .into_string(),
+        ),
+        (
             "login.html".to_owned(),
             state.render_login_page(None).await.unwrap().into_string(),
         ),
