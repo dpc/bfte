@@ -202,6 +202,103 @@ fn meta_db(db: &Arc<Database>) -> ModuleDatabase {
     ModuleDatabase::new(MODULE_ID, db.clone())
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn peer_removal_rechecks_meta_inside_app_transaction() {
+    use std::collections::BTreeMap;
+
+    use bfte_module_consensus_ctrl::ConsensusCtrlModuleInit;
+    use bfte_module_consensus_ctrl::citem::ConsensusCtrlCitem;
+
+    let db = Arc::new(Database::new_in_memory().await.unwrap());
+    let [a, b, c, d, removed] = [1, 2, 3, 4, 5].map(|seed| PeerSeckey::from([seed; 32]).pubkey());
+    let mut params = super::params();
+    params.init_core_module_cons_version = ConsensusVersion::new(0, 1);
+    params.peers = [a, b, c, d, removed].into_iter().collect();
+    let consensus = Arc::new(Consensus::init(&params, db.clone(), None).await.unwrap());
+    let mut app = NodeApp::new(
+        db.clone(),
+        Arc::new(super::TestApi { consensus }),
+        d,
+        BTreeMap::from([(
+            bfte_module_consensus_ctrl::KIND,
+            Arc::new(ConsensusCtrlModuleInit) as _,
+        )]),
+        SharedModules::new(),
+        watch::channel(vec![]).0,
+    )
+    .await;
+    let initial = app.init_consensus_ctrl(params.clone()).await.unwrap();
+    app.setup_modules_to(&initial).await.unwrap();
+    let version = ConsensusVersion::new(0, 0);
+    let inner = MetaModuleInit
+        .init(ModuleInitArgs::new(
+            MODULE_ID,
+            db.clone(),
+            version,
+            Default::default(),
+            d,
+        ))
+        .await
+        .unwrap();
+    app.modules.write().await.insert(
+        MODULE_ID,
+        DynModuleWithConfig {
+            config: ModuleConfig {
+                kind: bfte_module_meta::KIND,
+                version,
+            },
+            inner,
+        },
+    );
+    let meta = MetaModule::new(version, meta_db(&db), d);
+    let payload = BlockPayloadRaw::encode_citems(&[]);
+    let header = BlockHeader::builder()
+        .round(BlockRound::ZERO)
+        .timestamp(params.timestamp)
+        .consensus_params(&params)
+        .payload(&payload)
+        .build();
+    let mut peers = Some(params.peers.clone());
+    let mut configs = Some(initial);
+    for (idx, peer) in [a, b, c].into_iter().enumerate() {
+        dispatch(
+            &app,
+            &header,
+            idx as u32,
+            peer,
+            &mut peers,
+            &mut configs,
+            MetaCitem::ProposeValue {
+                key: 7,
+                value: b"X".as_slice().into(),
+            },
+        )
+        .await;
+    }
+    for (idx, peer) in [a, b, c, d].into_iter().enumerate() {
+        assert!(meta.get_consensus_values().await.is_empty());
+        app.process_citem(
+            (BlockRound::ZERO, BlockCItemIdx::new(3 + idx as u32)),
+            &header,
+            peer,
+            &mut peers,
+            &mut configs,
+            &CItem::PeerCItem(ModuleDyn::new(
+                crate::CONSENSUS_CTRL_MODULE_ID,
+                ConsensusCtrlCitem::VoteRemovePeer(removed).encode_to_raw(),
+            )),
+        )
+        .await;
+    }
+    assert_eq!(peers.unwrap(), PeerSet::from_iter([a, b, c, d]));
+    assert_eq!(&*meta.get_consensus_values().await[&7], b"X");
+    assert!(meta.get_votes_for_key(7).await.is_empty());
+    assert_eq!(
+        app.load_cur_round_and_idx().await,
+        (BlockRound::ZERO, BlockCItemIdx::new(7))
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn dispatch(
     app: &NodeApp,

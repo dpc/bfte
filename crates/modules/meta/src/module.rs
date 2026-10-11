@@ -280,8 +280,8 @@ impl MetaModule {
         dbtx: &ModuleWriteTransactionCtx,
         peer_set: &PeerSet,
     ) -> DbTxResult<(), Whatever> {
-        let votes_tbl = dbtx.open_table(&tables::key_value_votes::TABLE)?;
-        let consensus_tbl = dbtx.open_table(&tables::consensus_values::TABLE)?;
+        let mut votes_tbl = dbtx.open_table(&tables::key_value_votes::TABLE)?;
+        let mut consensus_tbl = dbtx.open_table(&tables::consensus_values::TABLE)?;
 
         // Collect all unique keys that have votes
         let mut keys_with_votes = std::collections::BTreeSet::new();
@@ -315,7 +315,6 @@ impl MetaModule {
             for (value, count) in value_counts {
                 if usize::cast_from(count) >= threshold {
                     // Consensus reached! Set the value
-                    let mut consensus_tbl = dbtx.open_table(&tables::consensus_values::TABLE)?;
                     consensus_tbl.insert(&key, &value)?;
 
                     // Remove pending proposal for this key if it exists
@@ -323,7 +322,6 @@ impl MetaModule {
                     pending_tbl.remove(&key)?;
 
                     // Clear votes for this key from current peer set since consensus is reached
-                    let mut votes_tbl = dbtx.open_table(&tables::key_value_votes::TABLE)?;
                     votes_tbl.retain(|(vote_key, voter), _| {
                         *vote_key != key || !peer_set.contains(voter)
                     })?;

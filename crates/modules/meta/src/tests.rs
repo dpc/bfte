@@ -17,6 +17,86 @@ use crate::{MetaModule, tables};
 
 const KEY: u8 = 7;
 
+#[tokio::test(flavor = "multi_thread")]
+async fn removal_rechecks_multiple_unset_keys_in_one_transaction() {
+    use bfte_module::effect::ModuleCItemEffect;
+    use bfte_module_consensus_ctrl::effects::RemovePeerEffect;
+
+    let [a, b, c, d, removed] = [1, 2, 3, 4, 5].map(|seed| PeerSeckey::from([seed; 32]).pubkey());
+    let module = module(d).await;
+    let before = PeerSet::from_iter([a, b, c, d, removed]);
+    for key in [7, 8, 9] {
+        module
+            .propose_key_value(key, b"X".as_slice().into())
+            .await
+            .unwrap();
+        for peer in [a, b, if key == 9 { removed } else { c }] {
+            module
+                .db
+                .write_with_expect_falliable(|tx| {
+                    let effects = module.process_citem(
+                        tx,
+                        BlockRound::ZERO,
+                        peer,
+                        &before,
+                        &MetaCitem::ProposeValue {
+                            key,
+                            value: b"X".as_slice().into(),
+                        }
+                        .encode_to_raw(),
+                    )?;
+                    assert!(effects.is_empty());
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        }
+    }
+    module
+        .db
+        .write_with_expect(|tx| {
+            tx.open_table(&tables::key_value_votes::TABLE)?
+                .insert(&(7, removed), &Arc::from(b"Y".as_slice()))?;
+            Ok(())
+        })
+        .await;
+    assert!(module.get_consensus_values().await.is_empty());
+    module
+        .db
+        .write_with_expect_falliable(|tx| {
+            module.process_effects(
+                tx,
+                &PeerSet::from_iter([a, b, c, d]),
+                &[ModuleCItemEffect::new(
+                    bfte_module_consensus_ctrl::KIND,
+                    RemovePeerEffect { peer: removed }.encode(),
+                )],
+            )
+        })
+        .await
+        .unwrap();
+    let values = module.get_consensus_values().await;
+    assert_eq!(values.len(), 2);
+    for key in [7, 8] {
+        assert_eq!(&*values[&key], b"X");
+    }
+    let votes = module.get_votes_for_key(7).await;
+    assert_eq!(votes.len(), 1);
+    assert_eq!(&*votes[&removed], b"Y");
+    assert!(module.get_votes_for_key(8).await.is_empty());
+    assert_eq!(module.get_votes_for_key(9).await.len(), 3);
+    module
+        .db
+        .write_with_expect(|tx| {
+            let pending = tx.open_table(&tables::pending_proposals::TABLE)?;
+            assert!(pending.get(&7)?.is_none());
+            assert!(pending.get(&8)?.is_none());
+            assert!(pending.get(&9)?.is_some());
+            Ok(())
+        })
+        .await;
+}
+
 fn peers() -> [PeerPubkey; 4] {
     [1, 2, 3, 4].map(|seed| PeerSeckey::from([seed; 32]).pubkey())
 }
