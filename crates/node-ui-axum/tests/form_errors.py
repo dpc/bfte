@@ -17,13 +17,18 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 from urllib.parse import parse_qs
 
 from selenium import webdriver
+from selenium.common.exceptions import StaleElementReferenceException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import Select, WebDriverWait
+
+sys.dont_write_bytecode = True
+from generated_mnemonic import check_generated_mnemonic
 
 
 class Fixtures(http.server.SimpleHTTPRequestHandler):
@@ -62,7 +67,7 @@ def run(directory):
     options.add_argument("--disable-dev-shm-usage")
     options.set_capability("goog:loggingPrefs", {"browser": "ALL"})
     browser = webdriver.Chrome(options=options)
-    wait = WebDriverWait(browser, 10)
+    wait = WebDriverWait(browser, 10, ignored_exceptions=(StaleElementReferenceException,))
     base = f"http://127.0.0.1:{server.server_port}"
 
     def load(page):
@@ -121,6 +126,7 @@ def run(directory):
         assert text("done") == "Navigated"
 
     try:
+        check_generated_mnemonic(browser, wait, server, load)
         for page, field in [("login", "password"), ("unlock", "mnemonic")]:
             load(page)
             form("error-response").find_element(By.NAME, field).send_keys("fixture-only")
@@ -227,8 +233,7 @@ def run(directory):
         assert server.submissions[-1][1] == {"name": ["sample"], "args": ['{"native": true}']}
         print("PASS: native RPC required selection and textarea submission")
     except Exception:
-        print("Browser log:", browser.get_log("browser"))
-        print("Current markup:", browser.page_source)
+        print("Browser fixture failed; markup and console omitted to avoid exposing mnemonics.")
         raise
     finally:
         browser.quit()
