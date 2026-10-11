@@ -126,6 +126,26 @@ def run(directory):
         assert text("done") == "Navigated"
 
     try:
+        load("login-temporary")
+        login_form = form("error-response")
+        login_form.find_element(By.NAME, "temporary").send_keys("incorrect")
+        login_form.find_element(By.NAME, "password").send_keys("new-fixture-password")
+        browser.execute_script("window.enrollmentForm = arguments[0]", login_form)
+        for _ in range(2):
+            browser.execute_script(
+                "window.previousError = document.getElementById('error-response')")
+            submit("error-response", (400, "temporary-error.html"))
+            wait.until(lambda _: browser.execute_script(
+                "return previousError !== document.getElementById('error-response')"))
+            assert text("error-response") == "Wrong Password"
+            assert browser.current_url == base + "/login-temporary.html"
+            assert browser.execute_script(
+                "return enrollmentForm === document.querySelector('form')")
+            assert login_form.find_element(By.NAME, "temporary").get_attribute("value") == "incorrect"
+            assert login_form.find_element(By.NAME, "password").get_attribute("value") == "new-fixture-password"
+            assert login_form.find_element(By.TAG_NAME, "button").is_enabled()
+        print("PASS: temporary credential errors replace prior targets without navigation")
+
         check_generated_mnemonic(browser, wait, server, load)
         for page, field in [("login", "password"), ("unlock", "mnemonic")]:
             load(page)
@@ -212,6 +232,16 @@ def run(directory):
 
         # Native submission with JavaScript disabled still posts, without AJAX merging.
         browser.execute_cdp_cmd("Emulation.setScriptExecutionDisabled", {"value": True})
+        browser.get(base + "/login-temporary.html")
+        server.outcome = (400, "temporary-error.html")
+        form("error-response").find_element(By.NAME, "temporary").send_keys("incorrect")
+        form("error-response").find_element(By.NAME, "password").send_keys("new-fixture-password")
+        form("error-response").find_element(By.TAG_NAME, "button").click()
+        wait.until(lambda _: browser.current_url == base + "/ui/login")
+        assert text("error-response") == "Wrong Password"
+        assert not browser.find_elements(By.TAG_NAME, "form")
+        print("PASS: native temporary mismatch displays the existing error fragment")
+
         browser.get(base + "/init.html")
         server.outcome = (400, "error-second.html")
         form(create).find_element(By.CSS_SELECTOR, 'button[type="submit"]').click()

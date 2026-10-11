@@ -1,6 +1,7 @@
 //! Production-rendered fixtures for the isolated browser error lifecycle test.
 
 mod api;
+mod login;
 
 use std::any::Any;
 use std::collections::BTreeMap;
@@ -121,6 +122,7 @@ async fn fixtures() -> BTreeMap<String, String> {
                 .into_string(),
         ),
     ]);
+    pages.extend(login::fixtures().await);
     for (filename, message) in [
         ("confirm.html", "Verification failed"),
         ("confirm-again.html", "Verification failed again"),

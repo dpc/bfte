@@ -6,7 +6,7 @@ use serde::Deserialize;
 use snafu::{OptionExt as _, ResultExt as _};
 use tower_sessions::Session;
 
-use crate::error::{LoginRequiredSnafu, OtherSnafu, RequestResult, WrongPasswordSnafu};
+use crate::error::{OtherSnafu, RequestResult, WrongPasswordSnafu};
 use crate::fragments::labeled_input;
 use crate::middleware::{SESSION_KEY, UserAuth};
 use crate::misc::Maud;
@@ -43,10 +43,7 @@ pub async fn post(
             .whatever_context("temporary password missing")
             .context(OtherSnafu)?;
         if UiState::pass_hash(&temp_pass) != state.ui_pass_hash() {
-            return (LoginRequiredSnafu {
-                path: form.redirect,
-            })
-            .fail();
+            return WrongPasswordSnafu.fail()?;
         }
 
         state.change_ui_pass(&form.password).await;
