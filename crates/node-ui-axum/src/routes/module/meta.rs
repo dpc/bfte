@@ -17,6 +17,15 @@ use crate::misc::Maud;
 use crate::page::NavbarSelector;
 use crate::{ArcUiState, LOG_TARGET, UiState};
 
+#[cfg(test)]
+mod tests;
+
+fn render_approval_value(value: &[u8]) -> maud::Markup {
+    html! {
+        input type="hidden" name="value" value=(format!("0x{}", hex::encode(value)));
+    }
+}
+
 impl UiState {
     pub(crate) async fn render_meta_module_page(
         &self,
@@ -135,13 +144,7 @@ impl UiState {
                                             method="post"
                                             action=(format!("/ui/module/{}/meta_key/{}/vote", module_id, key))
                                         {
-                                            input type="hidden" name="value" value={
-                                                @if let Ok(s) = std::str::from_utf8(value) {
-                                                    (s)
-                                                } @else {
-                                                    (format!("0x{}", hex::encode(value.as_ref())))
-                                                }
-                                            };
+                                            (render_approval_value(value))
                                             input type="submit" value="Approve";
                                         }
                                     }
