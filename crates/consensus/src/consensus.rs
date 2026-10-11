@@ -11,6 +11,8 @@ mod handle_notarized_block;
 mod handle_vote;
 mod init;
 #[cfg(test)]
+mod init_tests;
+#[cfg(test)]
 mod membership_capacity_tests;
 mod timestamps;
 mod version;

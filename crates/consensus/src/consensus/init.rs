@@ -21,8 +21,22 @@ use crate::tables::{
 
 #[derive(Debug, Snafu)]
 pub enum InitError {
-    InvalidMembership { source: TooManyPeers },
+    InvalidMembership {
+        source: TooManyPeers,
+    },
     AlreadyInitialized,
+    /// Initialization cannot replace an existing same-round trust constraint.
+    #[snafu(display(
+        "Conflicting pin at round {round}: existing {existing}, requested {requested}"
+    ))]
+    ConflictingPin {
+        /// Round constrained by both pins.
+        round: BlockRound,
+        /// Hash already trusted by the database.
+        existing: BlockHash,
+        /// Hash supplied by this initialization request.
+        requested: BlockHash,
+    },
     UnsupportedInitDatabase,
 }
 
@@ -146,7 +160,22 @@ impl Consensus {
             let mut tbl = ctx
                 .open_table(&cons_blocks_pinned::TABLE)
                 .map_err(DbError::from)?;
-            tbl.insert(&round, &hash).map_err(DbError::from)?;
+            let existing = tbl.get(&round).map_err(DbError::from)?.map(|v| v.value());
+            match existing {
+                Some(existing) if existing != hash => {
+                    return ConflictingPinSnafu {
+                        round,
+                        existing,
+                        requested: hash,
+                    }
+                    .fail()
+                    .context(TxSnafu);
+                }
+                Some(_) => {}
+                None => {
+                    tbl.insert(&round, &hash).map_err(DbError::from)?;
+                }
+            }
         }
 
         Self::init_tables_tx(ctx)?;
