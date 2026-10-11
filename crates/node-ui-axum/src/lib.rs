@@ -188,12 +188,6 @@ pub async fn get_tcp_listener(bind_ui: SocketAddr, reuseport: bool) -> WhateverR
 }
 
 pub async fn get_unix_listener(path: &std::path::Path) -> WhateverResult<UnixListener> {
-    // Remove existing socket file if it exists
-    if path.exists() {
-        std::fs::remove_file(path)
-            .whatever_context("Failed to remove existing Unix socket file")?;
-    }
-
     UnixListener::bind(path).whatever_context("Failed to bind Unix socket")
 }
 
