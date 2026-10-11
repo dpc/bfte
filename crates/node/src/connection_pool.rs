@@ -193,9 +193,14 @@ impl ConnectionPool {
             tokio::time::sleep(Duration::from_secs(60)).await;
 
             let Some((peer_pubkey_to_refresh, peer_pubkey_to_query)) =
-                Self::pick_pull_need_gossip_pair(&db).await
+                Self::pick_pull_need_gossip_pair_or_wait(
+                    &db,
+                    &peer_addr_needed,
+                    #[cfg(test)]
+                    None,
+                )
+                .await
             else {
-                peer_addr_needed.notified().await;
                 continue;
             };
 
@@ -314,6 +319,26 @@ impl ConnectionPool {
         })
         .await
         .whatever_context("RPC failed")
+    }
+
+    /// Select demand or wait for a broadcast before the next rate-limited
+    /// iteration.
+    async fn pick_pull_need_gossip_pair_or_wait(
+        db: &Database,
+        peer_addr_needed: &Notify,
+        #[cfg(test)] after_empty: Option<&(dyn Fn() + Sync)>,
+    ) -> Option<(PeerPubkey, PeerPubkey)> {
+        // Construction snapshots notify_waiters' generation, even before first poll.
+        let notified = peer_addr_needed.notified();
+        let pair = Self::pick_pull_need_gossip_pair(db).await;
+        if pair.is_none() {
+            #[cfg(test)]
+            if let Some(after_empty) = after_empty {
+                after_empty();
+            }
+            notified.await;
+        }
+        pair
     }
 
     async fn pick_pull_need_gossip_pair(db: &Database) -> Option<(PeerPubkey, PeerPubkey)> {

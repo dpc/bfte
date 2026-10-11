@@ -1,6 +1,101 @@
+use std::future::Future;
+use std::pin::Pin;
+use std::task::{Context, Poll, Waker};
+
 use bfte_node_core::address::IrohAddress;
 
 use super::*;
+
+fn poll_once<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
+    future.poll(&mut Context::from_waker(Waker::noop()))
+}
+
+/// Keep query selection usable without requiring a wire RPC.
+async fn install_query_peer(pool: &ConnectionPool) -> PeerPubkey {
+    let known = PeerSeckey::from([8; 32]);
+    pool.handle_address_update(Signed::new_sign(
+        AddressUpdate {
+            timestamp: Timestamp::now(),
+            peer_pubkey: known.pubkey(),
+            addr: PeerAddress::Iroh(pool.endpoint.id().into()),
+        },
+        known,
+    ))
+    .await
+    .unwrap();
+    known.pubkey()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pull_demand_committed_before_predicate_is_selected() {
+    let pool = pool().await;
+    let known = install_query_peer(&pool).await;
+    let target = PeerSeckey::from([7; 32]).pubkey();
+    pool.mark_peer_addr_as_needed(target).await;
+    let mut selection = std::pin::pin!(ConnectionPool::pick_pull_need_gossip_pair_or_wait(
+        &pool.db,
+        pool.peer_addr_needed(),
+        None,
+    ));
+    assert_eq!(
+        poll_once(selection.as_mut()),
+        Poll::Ready(Some((target, known)))
+    );
+    assert!(!needed(&pool, target).await);
+    pool.endpoint.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pull_broadcast_between_empty_predicate_and_first_wait_poll_is_observed() {
+    let pool = pool().await;
+    let known = install_query_peer(&pool).await;
+    let target = PeerSeckey::from([7; 32]).pubkey();
+    let enqueue = || {
+        tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(pool.mark_peer_addr_as_needed(target));
+        });
+    };
+    let mut selection = std::pin::pin!(ConnectionPool::pick_pull_need_gossip_pair_or_wait(
+        &pool.db,
+        pool.peer_addr_needed(),
+        Some(&enqueue),
+    ));
+    assert_eq!(poll_once(selection.as_mut()), Poll::Ready(None));
+    assert!(needed(&pool, target).await);
+
+    // The production loop retains its 60-second sleep before this next selection.
+    let mut next = std::pin::pin!(ConnectionPool::pick_pull_need_gossip_pair_or_wait(
+        &pool.db,
+        pool.peer_addr_needed(),
+        None,
+    ));
+    assert_eq!(poll_once(next.as_mut()), Poll::Ready(Some((target, known))));
+    assert!(!needed(&pool, target).await);
+    pool.endpoint.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pull_broadcast_after_waiter_is_polled_is_observed() {
+    let pool = pool().await;
+    let known = install_query_peer(&pool).await;
+    let target = PeerSeckey::from([7; 32]).pubkey();
+    let mut selection = std::pin::pin!(ConnectionPool::pick_pull_need_gossip_pair_or_wait(
+        &pool.db,
+        pool.peer_addr_needed(),
+        None,
+    ));
+    assert_eq!(poll_once(selection.as_mut()), Poll::Pending);
+    pool.mark_peer_addr_as_needed(target).await;
+    assert_eq!(poll_once(selection.as_mut()), Poll::Ready(None));
+    let mut next = std::pin::pin!(ConnectionPool::pick_pull_need_gossip_pair_or_wait(
+        &pool.db,
+        pool.peer_addr_needed(),
+        None,
+    ));
+    assert_eq!(poll_once(next.as_mut()), Poll::Ready(Some((target, known))));
+    assert!(!needed(&pool, target).await);
+    pool.endpoint.close().await;
+}
 
 /// Isolate demand and queue consumption from periodic gossip scheduling.
 async fn pool() -> ConnectionPool {
