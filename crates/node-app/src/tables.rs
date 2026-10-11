@@ -43,3 +43,8 @@ def_table! {
     /// restarting must not acknowledge a block whose effects are incomplete.
     app_cur_round: () => (BlockRound, BlockCItemIdx)
 }
+
+def_table! {
+    /// Rejected finalized envelopes; original bytes remain in consensus history.
+    app_rejected_blocks: BlockRound => crate::BlockRejection
+}

@@ -5,6 +5,7 @@
 //! "Application level" can be understood as the layer above "core" layer -
 //! consuming what the core consensus agreed on (finalized) between the peers,
 //! and sending it new things to agree on.
+mod block_rejection;
 mod db;
 mod init;
 mod process_citem;
@@ -19,7 +20,7 @@ use std::sync::Arc;
 use std::{mem, ops};
 
 use bfte_consensus::consensus::Consensus;
-use bfte_consensus_core::block::BlockRound;
+use bfte_consensus_core::block::{BlockHeader, BlockPayloadRaw, BlockRound};
 use bfte_consensus_core::citem::transaction::Transaction;
 use bfte_consensus_core::consensus_params::ConsensusParams;
 use bfte_consensus_core::module::{ModuleId, ModuleKind};
@@ -33,6 +34,7 @@ use bfte_module_consensus_ctrl::{ConsensusCtrlModule, ConsensusCtrlModuleInit};
 use bfte_node_app_core::NodeAppApi;
 use bfte_node_shared_modules::SharedModules;
 use bfte_util_error::WhateverResult;
+pub use block_rejection::BlockRejection;
 use snafu::{OptionExt as _, ResultExt as _};
 use tables::BlockCItemIdx;
 use tokio::sync::{RwLockWriteGuard, watch};
@@ -164,38 +166,86 @@ impl NodeApp {
                 citem_idx = %cur_round_idx.1,
                 "Awaiting block data…"
             );
-            let (block_header, peer_pubkey, citems) =
+            let (block_header, peer_pubkey, payload) =
                 self.node_api.ack_and_wait_next_block(cur_round_idx.0).await;
             debug!(target: LOG_TARGET, round = %block_header.round, "Processing new block…");
 
-            for (idx, citem) in cur_round_idx.1.pending_items(&citems) {
-                self.process_citem(
-                    (cur_round_idx.0, idx),
+            cur_round_idx = self
+                .process_block(
+                    cur_round_idx,
                     &block_header,
                     peer_pubkey,
+                    &payload,
                     &mut peer_set,
                     &mut modules_configs,
-                    citem,
                 )
-                .await;
-                cur_round_idx.1 = idx.next();
-
-                self.reload_modules_and_configs(&mut modules_configs, &mut peer_set)
-                    .await?;
-            }
-
-            cur_round_idx = self.complete_block(block_header.round).await;
+                .await?;
         }
+    }
+
+    /// Decode the complete envelope before dispatching any item. Malformed
+    /// finalized bytes remain in consensus history but cannot poison progress.
+    async fn process_block(
+        &mut self,
+        cur_round_idx: (BlockRound, BlockCItemIdx),
+        block_header: &BlockHeader,
+        peer_pubkey: PeerPubkey,
+        payload: &BlockPayloadRaw,
+        peer_set: &mut Option<PeerSet>,
+        modules_configs: &mut Option<BTreeMap<ModuleId, ModuleConfig>>,
+    ) -> WhateverResult<(BlockRound, BlockCItemIdx)> {
+        let citems = match payload.decode_citems() {
+            Ok(citems) => citems,
+            Err(_) => {
+                let next = self
+                    .finish_block(block_header.round, Some(BlockRejection::MalformedCItems))
+                    .await;
+                info!(
+                    target: LOG_TARGET,
+                    round = %block_header.round,
+                    "Rejected malformed CItem envelope without module effects"
+                );
+                return Ok(next);
+            }
+        };
+        for (idx, citem) in cur_round_idx.1.pending_items(&citems) {
+            self.process_citem(
+                (cur_round_idx.0, idx),
+                block_header,
+                peer_pubkey,
+                peer_set,
+                modules_configs,
+                citem,
+            )
+            .await;
+
+            self.reload_modules_and_configs(modules_configs, peer_set)
+                .await?;
+        }
+        Ok(self.complete_block(block_header.round).await)
     }
 
     /// Commit the completed prefix together with the next block's cursor.
     async fn complete_block(&self, block_round: BlockRound) -> (BlockRound, BlockCItemIdx) {
+        self.finish_block(block_round, None).await
+    }
+
+    /// Atomically record rejection, when present, and advance both frontiers.
+    async fn finish_block(
+        &self,
+        block_round: BlockRound,
+        rejection: Option<BlockRejection>,
+    ) -> (BlockRound, BlockCItemIdx) {
         let next = (
             block_round.next().expect("Can't fail"),
             BlockCItemIdx::new(0),
         );
         self.db
             .write_with_expect(|dbtx| {
+                if let Some(rejection) = rejection {
+                    dbtx.open_table(&tables::app_rejected_blocks::TABLE)?
+                        .insert(&block_round, &rejection)?;
+                }
                 Self::save_cur_round_and_idx_dbtx(dbtx, next.0, next.1)?;
                 self.consensus.application_processed_tx(dbtx, next.0)
             })

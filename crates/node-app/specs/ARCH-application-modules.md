@@ -6,6 +6,21 @@ composition and application progress; the
 [core consensus](../../consensus/specs/ARCH-consensus.md) owns protocol
 transitions, not module execution.
 
+## Finalized payload interpretation
+
+Consensus agrees opaque payload bytes; CItem framing is an application
+boundary, not a vote or certified-history validity rule. The application
+decodes the entire bounded envelope before dispatching any item. A malformed
+envelope deterministically rejects the whole block without module effects.
+It records that rejection durably in the same transaction as advancing the
+application cursor and processed frontier, distinct from a successful empty
+block or a module-level item rejection.
+
+This applies equally to newly finalized blocks and already finalized history
+encountered after catch-up or restart. Original headers, payloads and
+certificates remain unchanged. Consensus dummy rounds retain their protocol
+meaning and are not malformed application envelopes.
+
 ## Composition and dispatch
 
 The consensus-control module is initialized first. Its persisted module

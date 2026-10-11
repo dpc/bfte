@@ -27,7 +27,9 @@ certificate only after its anchored, parent-linked history and payloads are
 available locally. The node exposes only that activated prefix to the
 [application](../../node-app/specs/ARCH-application-modules.md).
 Application interpretation and module effects remain outside core vote
-processing.
+processing. Payload bytes are opaque to consensus: malformed CItem envelopes
+remain valid opaque history and are durably rejected without effects at the
+application boundary, rather than introducing a new consensus validity rule.
 
 Consensus parameters are indexed by round. The application can schedule
 parameter changes through consensus-control effects, while the core and

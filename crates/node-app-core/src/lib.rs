@@ -6,8 +6,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use bfte_consensus::consensus::Consensus;
-use bfte_consensus_core::block::{BlockHeader, BlockRound};
-use bfte_consensus_core::citem::CItem;
+use bfte_consensus_core::block::{BlockHeader, BlockPayloadRaw, BlockRound};
 use bfte_consensus_core::citem::transaction::Transaction;
 use bfte_consensus_core::peer::PeerPubkey;
 use bfte_db::Database;
@@ -39,8 +38,11 @@ pub trait INodeAppApi {
     ///
     /// It also acknowledges that that application logic processed
     /// all blocks before `round` (since it asks for next ones)
+    ///
+    /// Payload bytes are opaque to consensus. The application must decode the
+    /// entire envelope before dispatch and durably reject malformed blocks.
     async fn ack_and_wait_next_block<'f>(
         &self,
         round: BlockRound,
-    ) -> (BlockHeader, PeerPubkey, Arc<[CItem]>);
+    ) -> (BlockHeader, PeerPubkey, BlockPayloadRaw);
 }

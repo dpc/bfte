@@ -33,6 +33,7 @@ use tokio::sync::watch;
 use crate::NodeApp;
 use crate::tables::BlockCItemIdx;
 
+mod malformed_blocks;
 mod meta_approvals;
 mod version_votes;
 
@@ -119,7 +120,7 @@ impl INodeAppApi for TestApi {
     async fn ack_and_wait_next_block<'f>(
         &self,
         round: BlockRound,
-    ) -> (BlockHeader, PeerPubkey, Arc<[CItem]>) {
+    ) -> (BlockHeader, PeerPubkey, BlockPayloadRaw) {
         assert!(round <= self.consensus.application_processed_frontier().await);
         let response = self
             .consensus
@@ -137,7 +138,7 @@ impl INodeAppApi for TestApi {
                 .round
                 .leader_idx(params.num_peers())
                 .as_usize()],
-            response.payload.decode_citems().unwrap(),
+            response.payload,
         )
     }
 }
@@ -233,6 +234,7 @@ async fn app(path: &Path, initialize: Option<(u64, Option<usize>, usize)>) -> No
 async fn process_prefix(app: &NodeApp, limit: usize) -> BlockRound {
     let cursor = app.load_cur_round_and_idx().await;
     let (header, peer, items) = app.node_api.ack_and_wait_next_block(cursor.0).await;
+    let items = items.decode_citems().unwrap();
     for (idx, citem) in cursor.1.pending_items(&items).take(limit) {
         let mut peers = Some(params().peers);
         let mut configs = Some(Default::default());
@@ -351,6 +353,7 @@ async fn restart_between_rejection_and_progress_commit() {
     process_prefix(&first, 2).await;
     let cursor = first.load_cur_round_and_idx().await;
     let (header, peer, items) = first.node_api.ack_and_wait_next_block(cursor.0).await;
+    let items = items.decode_citems().unwrap();
     assert!(
         first
             .process_citem_try(

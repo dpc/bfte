@@ -5,6 +5,18 @@ use crate::NodeApp;
 use crate::tables::{self, BlockCItemIdx};
 
 impl NodeApp {
+    /// Read the durable application rejection for a finalized block, if any.
+    pub async fn block_rejection(&self, round: BlockRound) -> Option<crate::BlockRejection> {
+        self.db
+            .read_with_expect(|dbtx| {
+                Ok(dbtx
+                    .open_table(&tables::app_rejected_blocks::TABLE)?
+                    .get(&round)?
+                    .map(|entry| entry.value()))
+            })
+            .await
+    }
+
     pub async fn load_cur_round_and_idx(&self) -> (BlockRound, BlockCItemIdx) {
         self.db
             .read_with_expect(|dbtx| {

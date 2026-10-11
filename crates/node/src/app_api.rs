@@ -4,8 +4,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use bfte_consensus::consensus::Consensus;
-use bfte_consensus_core::block::{BlockHeader, BlockRound};
-use bfte_consensus_core::citem::CItem;
+use bfte_consensus_core::block::{BlockHeader, BlockPayloadRaw, BlockRound};
 use bfte_consensus_core::citem::transaction::Transaction;
 use bfte_consensus_core::peer::PeerPubkey;
 use bfte_db::Database;
@@ -42,7 +41,7 @@ impl INodeAppApi for NodeAppApi {
     async fn ack_and_wait_next_block<'f>(
         &self,
         req_round: BlockRound,
-    ) -> (BlockHeader, PeerPubkey, Arc<[CItem]>) {
+    ) -> (BlockHeader, PeerPubkey, BlockPayloadRaw) {
         let node_ref = self.node_ref_wait().await;
 
         let consensus = node_ref.consensus();
@@ -65,8 +64,6 @@ impl INodeAppApi for NodeAppApi {
             .as_slice()
             .get(leader_idx.as_usize())
             .expect("Must exist");
-
-        let block_payload = block_payload.decode_citems().expect("Can't fail");
 
         (block, *peer_pubkey, block_payload)
     }
