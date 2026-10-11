@@ -6,6 +6,9 @@ Web-based administration interface for BFTE nodes using Axum, Maud, and web-clie
 
 This crate provides a simple web UI for BFTE node administration and monitoring. It offers live status monitoring, federation management, module administration, and consensus history exploration through a web interface.
 
+For the operator-managed HTTPS boundary and remote access policy, see
+[Remote UI access and TLS](../../README.md#remote-ui-access-and-tls).
+
 ## Key Features
 
 ### Live Monitoring

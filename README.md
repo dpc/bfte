@@ -101,6 +101,23 @@ This mnemonic is irrecoverable if lost. Please make a back up before using it!
 
 The UI is available on the localhost on port `6910`.
 
+### Remote UI access and TLS
+
+BFTE serves the administration UI over plain HTTP on its backend listener
+(`--bind-ui` / `BFTE_BIND_UI`, default `[::1]:6910`, or a Unix socket).
+That listener address is not a browser-facing HTTPS URL.
+
+For remote browser access, use HTTPS through an operator-managed reverse proxy;
+nginx is recommended as one option. TLS termination belongs to the operator:
+BFTE does not provision certificates, terminate TLS, or configure the proxy.
+Keep the HTTP backend on a trusted local connection, such as the default loopback
+listener or a Unix socket, rather than exposing it directly to remote browsers.
+
+The UI retains Secure session cookies. Direct remote plain-HTTP browser access
+is unsupported: successful password verification alone does not make a session
+usable over HTTP. Use the proxy's HTTPS URL for remote login; local development
+continues to use the localhost listener.
+
 ## Links
 
 * [BFTE Radicle site][bfte-radicle]

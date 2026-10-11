@@ -19,7 +19,10 @@ pub(crate) struct Opts {
     #[arg(long, env = "BFTE_FORCE_UI_PASSWORD", global = true)]
     pub force_ui_password: Option<String>,
 
-    /// Bind UI address (TCP port or Unix socket path)
+    /// Bind the plain-HTTP UI backend (TCP address or Unix socket path).
+    ///
+    /// Remote browser access requires operator-managed HTTPS termination
+    /// (e.g. nginx); BFTE does not manage TLS.
     #[arg(
         long,
         env = "BFTE_BIND_UI",

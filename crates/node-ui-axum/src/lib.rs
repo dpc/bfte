@@ -121,7 +121,7 @@ pub async fn run(
             info!(
                 target: LOG_TARGET,
                 addr = format!("http://{listen_addr}"),
-                "Starting web UI server on TCP..."
+                "Starting plain-HTTP web UI backend on TCP; remote browser access requires operator-managed HTTPS termination"
             );
 
             axum::serve(
@@ -139,7 +139,7 @@ pub async fn run(
             info!(
                 target: LOG_TARGET,
                 path = %path.display(),
-                "Starting web UI server on Unix socket..."
+                "Starting plain-HTTP web UI backend on Unix socket; remote browser access requires operator-managed HTTPS termination"
             );
 
             axum::serve(listener, router.layer(compression_layer()))
