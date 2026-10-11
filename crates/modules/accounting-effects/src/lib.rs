@@ -4,6 +4,9 @@ use bfte_module::kinds::MODULE_KIND_ACCOUNTING;
 use bincode::{Decode, Encode};
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+mod tests;
+
 pub const KIND: ModuleKind = MODULE_KIND_ACCOUNTING;
 
 /// An unit of account
@@ -61,5 +64,5 @@ impl EffectKind for AccountingAsset {
 
 impl EffectKind for AccountingEquity {
     const MODULE_KIND: ModuleKind = KIND;
-    const EFFECT_ID: EffectId = EffectId::new(1);
+    const EFFECT_ID: EffectId = EffectId::new(2);
 }
