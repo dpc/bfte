@@ -24,6 +24,7 @@ use tracing::info;
 
 use crate::citem::MetaCitem;
 use crate::effects::KeyValueConsensusEffect;
+use crate::value_digest::ValueDigest;
 use crate::{LOG_TARGET, tables};
 
 pub struct MetaModule {
@@ -162,6 +163,7 @@ impl MetaModule {
                     MetaCitem::ApproveVote {
                         key,
                         peer_pubkey: matching_peer,
+                        value_digest: ValueDigest::of(&value),
                     }
                 } else {
                     // No matching vote found, propose the value
@@ -238,6 +240,7 @@ impl MetaModule {
         Ok(effects)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn process_citem_approve_vote(
         &self,
         dbtx: &ModuleWriteTransactionCtx,
@@ -245,6 +248,7 @@ impl MetaModule {
         peer_set: &PeerSet,
         key: u8,
         approved_peer: PeerPubkey,
+        value_digest: ValueDigest,
     ) -> DbTxResult<Vec<CItemEffect>, Whatever> {
         // Look up the value that the approved peer voted for
         let approved_value = dbtx
@@ -253,12 +257,16 @@ impl MetaModule {
             .map(|guard| guard.value());
         match approved_value {
             Some(approved_value) => {
+                if ValueDigest::of(&approved_value) != value_digest {
+                    return None
+                        .whatever_context("Approved value digest mismatch")
+                        .context(TxSnafu);
+                }
                 // Cast our vote for the same value as the approved peer
                 self.process_citem_vote_key_value(dbtx, voter_pubkey, peer_set, key, approved_value)
             }
             None => {
                 // The approved peer hasn't voted for this key, which is invalid
-                // Return empty effects (essentially ignore this vote)
                 None.whatever_context("Invalid peer_pubkey")
                     .context(TxSnafu)?
             }
@@ -358,7 +366,15 @@ impl IModule for MetaModule {
             MetaCitem::ApproveVote {
                 key,
                 peer_pubkey: approved_peer,
-            } => self.process_citem_approve_vote(dbtx, peer_pubkey, peer_set, key, approved_peer),
+                value_digest,
+            } => self.process_citem_approve_vote(
+                dbtx,
+                peer_pubkey,
+                peer_set,
+                key,
+                approved_peer,
+                value_digest,
+            ),
         }?;
 
         // Refresh proposals after processing

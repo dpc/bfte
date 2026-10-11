@@ -33,6 +33,7 @@ use tokio::sync::watch;
 use crate::NodeApp;
 use crate::tables::BlockCItemIdx;
 
+mod meta_approvals;
 mod version_votes;
 
 const MODULE_ID: ModuleId = ModuleId::new(1);

@@ -10,6 +10,10 @@ pub mod citem;
 pub mod effects;
 pub mod init;
 pub mod module;
+pub mod value_digest;
+
+#[cfg(test)]
+mod tests;
 
 pub use self::init::*;
 pub use self::module::*;

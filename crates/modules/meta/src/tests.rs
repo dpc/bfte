@@ -1,0 +1,224 @@
+use std::sync::Arc;
+
+use bfte_consensus_core::block::BlockRound;
+use bfte_consensus_core::module::ModuleId;
+use bfte_consensus_core::peer::{PeerPubkey, PeerSeckey};
+use bfte_consensus_core::peer_set::PeerSet;
+use bfte_consensus_core::ver::ConsensusVersion;
+use bfte_db::Database;
+use bfte_module::effect::{CItemEffect, EffectKindExt as _};
+use bfte_module::module::IModule;
+use bfte_module::module::db::ModuleDatabase;
+
+use crate::citem::MetaCitem;
+use crate::effects::KeyValueConsensusEffect;
+use crate::value_digest::ValueDigest;
+use crate::{MetaModule, tables};
+
+const KEY: u8 = 7;
+
+fn peers() -> [PeerPubkey; 4] {
+    [1, 2, 3, 4].map(|seed| PeerSeckey::from([seed; 32]).pubkey())
+}
+
+async fn module(peer: PeerPubkey) -> MetaModule {
+    let db = ModuleDatabase::new(
+        ModuleId::new(1),
+        Arc::new(Database::new_in_memory().await.unwrap()),
+    );
+    let version = ConsensusVersion::new(0, 0);
+    db.write_with_expect(|tx| MetaModule::init_db_tx(tx, version))
+        .await;
+    MetaModule::new(version, db, peer)
+}
+
+fn proposal(value: &[u8]) -> MetaCitem {
+    MetaCitem::ProposeValue {
+        key: KEY,
+        value: value.into(),
+    }
+}
+
+fn approval(peer: PeerPubkey, value: &[u8]) -> MetaCitem {
+    MetaCitem::ApproveVote {
+        key: KEY,
+        peer_pubkey: peer,
+        value_digest: ValueDigest::of(value),
+    }
+}
+
+async fn apply(module: &MetaModule, peer: PeerPubkey, item: &MetaCitem) -> Vec<CItemEffect> {
+    module
+        .db
+        .write_with_expect_falliable(|tx| {
+            module.process_citem(
+                tx,
+                BlockRound::ZERO,
+                peer,
+                &PeerSet::from_iter(peers()),
+                &item.encode_to_raw(),
+            )
+        })
+        .await
+        .unwrap()
+}
+
+/// Commit the transaction even on rejection, proving validation itself did not
+/// mutate any metadata tables (rather than relying on transaction rollback).
+async fn reject_unchanged(module: &MetaModule, peer: PeerPubkey, item: &MetaCitem) {
+    module
+        .db
+        .write_with_expect(|tx| {
+            let votes = tx
+                .open_table(&tables::key_value_votes::TABLE)?
+                .range(..)?
+                .map(|entry| entry.map(|(k, v)| (k.value(), v.value())))
+                .collect::<Result<Vec<_>, _>>()?;
+            let values = tx
+                .open_table(&tables::consensus_values::TABLE)?
+                .range(..)?
+                .map(|entry| entry.map(|(k, v)| (k.value(), v.value())))
+                .collect::<Result<Vec<_>, _>>()?;
+            let pending = tx
+                .open_table(&tables::pending_proposals::TABLE)?
+                .range(..)?
+                .map(|entry| entry.map(|(k, v)| (k.value(), v.value())))
+                .collect::<Result<Vec<_>, _>>()?;
+            assert!(
+                module
+                    .process_citem(
+                        tx,
+                        BlockRound::ZERO,
+                        peer,
+                        &PeerSet::from_iter(peers()),
+                        &item.encode_to_raw()
+                    )
+                    .is_err()
+            );
+            assert_eq!(
+                votes,
+                tx.open_table(&tables::key_value_votes::TABLE)?
+                    .range(..)?
+                    .map(|entry| entry.map(|(k, v)| (k.value(), v.value())))
+                    .collect::<Result<Vec<_>, _>>()?
+            );
+            assert_eq!(
+                values,
+                tx.open_table(&tables::consensus_values::TABLE)?
+                    .range(..)?
+                    .map(|entry| entry.map(|(k, v)| (k.value(), v.value())))
+                    .collect::<Result<Vec<_>, _>>()?
+            );
+            assert_eq!(
+                pending,
+                tx.open_table(&tables::pending_proposals::TABLE)?
+                    .range(..)?
+                    .map(|entry| entry.map(|(k, v)| (k.value(), v.value())))
+                    .collect::<Result<Vec<_>, _>>()?
+            );
+            Ok(())
+        })
+        .await;
+}
+
+async fn acquire(module: &MetaModule) -> MetaCitem {
+    let rx = module.propose_citems_rx().await.unwrap();
+    let items = rx.borrow();
+    assert_eq!(items.len(), 1);
+    MetaCitem::decode_from_raw(&items[0]).unwrap()
+}
+
+fn assert_effect(effects: &[CItemEffect], value: &[u8]) {
+    assert_eq!(effects.len(), 1);
+    let effect = KeyValueConsensusEffect::decode(&effects[0]).unwrap();
+    assert_eq!(effect.key, KEY);
+    assert_eq!(&*effect.value, value);
+}
+
+#[test]
+fn approval_roundtrip() {
+    let item = approval(peers()[0], b"X");
+    let raw = item.encode_to_raw();
+    let MetaCitem::ApproveVote {
+        key,
+        peer_pubkey,
+        value_digest,
+    } = MetaCitem::decode_from_raw(&raw).unwrap()
+    else {
+        panic!("expected approval")
+    };
+    assert_eq!(key, KEY);
+    assert_eq!(peer_pubkey, peers()[0]);
+    assert_eq!(value_digest, ValueDigest::of(b"X"));
+    assert_eq!(
+        bincode::encode_to_vec(
+            value_digest,
+            bfte_consensus_core::bincode::CONSENSUS_BINCODE_CONFIG
+        )
+        .unwrap()
+        .len(),
+        32
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn matching_approvals_reach_three_of_four_and_cleared_reference_rejects() {
+    let [a, b, c, d] = peers();
+    let module = module(b).await;
+    assert!(apply(&module, a, &proposal(b"X")).await.is_empty());
+    module
+        .propose_key_value(KEY, b"X".as_slice().into())
+        .await
+        .unwrap();
+    let item = acquire(&module).await;
+    assert!(matches!(item, MetaCitem::ApproveVote { .. }));
+    assert!(apply(&module, b, &item).await.is_empty());
+    assert_eq!(&*module.get_votes_for_key(KEY).await[&b], b"X");
+    assert_effect(&apply(&module, c, &item).await, b"X");
+    assert_eq!(&*module.get_consensus_values().await[&KEY], b"X");
+    assert!(module.get_votes_for_key(KEY).await.is_empty());
+    reject_unchanged(&module, d, &item).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stale_approvals_preserve_pending_and_reacquire_the_intended_value() {
+    let [a, b, c, _] = peers();
+    for local in [b, c] {
+        let module = module(local).await;
+        apply(&module, a, &proposal(b"X")).await;
+        module
+            .propose_key_value(KEY, b"X".as_slice().into())
+            .await
+            .unwrap();
+        let stale = acquire(&module).await;
+        assert!(matches!(stale, MetaCitem::ApproveVote { .. }));
+        apply(&module, a, &proposal(b"Y")).await;
+        reject_unchanged(&module, b, &stale).await;
+        reject_unchanged(&module, c, &stale).await;
+        let votes = module.get_votes_for_key(KEY).await;
+        assert_eq!(votes.len(), 1);
+        assert_eq!(&*votes[&a], b"Y");
+        assert!(module.get_consensus_values().await.is_empty());
+        let fresh = acquire(&module).await;
+        assert!(matches!(&fresh, MetaCitem::ProposeValue { value, .. } if &**value == b"X"));
+        assert!(apply(&module, b, &fresh).await.is_empty());
+        assert!(apply(&module, c, &approval(b, b"X")).await.is_empty());
+        assert_effect(&apply(&module, a, &approval(b, b"X")).await, b"X");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn missing_changed_and_restored_references_are_value_based() {
+    let [a, b, _, _] = peers();
+    for (x, y) in [(b"X".as_slice(), b"Y".as_slice()), (b"", b"Y"), (b"X", b"")] {
+        let module = module(b).await;
+        let item = approval(a, x);
+        reject_unchanged(&module, b, &item).await;
+        apply(&module, a, &proposal(x)).await;
+        apply(&module, a, &proposal(y)).await;
+        reject_unchanged(&module, b, &item).await;
+        apply(&module, a, &proposal(x)).await;
+        assert!(apply(&module, b, &item).await.is_empty());
+        assert_eq!(&*module.get_votes_for_key(KEY).await[&b], x);
+    }
+}

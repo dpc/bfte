@@ -18,6 +18,7 @@ bfte-util-bincode = { workspace = true }
 bfte-util-db = { workspace = true }
 bfte-util-error = { workspace = true }
 bincode = { workspace = true }
+blake3 = { workspace = true }
 convi = { workspace = true, features = ["min_target_pointer_width_32"] }
 serde = { workspace = true }
 snafu = { workspace = true }

@@ -9,12 +9,21 @@ use bincode::{Decode, Encode};
 use serde::{Deserialize, Serialize};
 use snafu::ResultExt as _;
 
+use crate::value_digest::ValueDigest;
+
 #[derive(Debug, Clone, Encode, Decode, Serialize, Deserialize)]
 pub enum MetaCitem {
     /// A peer votes for a specific value for a given key
     ProposeValue { key: u8, value: Arc<[u8]> },
-    /// A peer approves an existing vote by another peer for a given key
-    ApproveVote { key: u8, peer_pubkey: PeerPubkey },
+    /// Approve another peer's vote only while it contains the intended bytes.
+    ApproveVote {
+        /// Metadata key being approved.
+        key: u8,
+        /// Peer whose replicated vote supplies the value bytes.
+        peer_pubkey: PeerPubkey,
+        /// Commitment to the value authorized by the approving peer.
+        value_digest: ValueDigest,
+    },
 }
 
 impl MetaCitem {
