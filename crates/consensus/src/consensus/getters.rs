@@ -10,13 +10,15 @@ use bfte_consensus_core::federation_id::FederationId;
 use bfte_consensus_core::msg::{
     HistoryBlockRequest, WaitNotarizedBlockRequest, WaitNotarizedBlockResponse, WaitVoteResponse,
 };
+use bfte_consensus_core::num_peers::{NumPeers, TooManyPeers};
 use bfte_consensus_core::peer::{PeerIdx, PeerPubkey};
 use bfte_consensus_core::peer_set::PeerSet;
 use bfte_consensus_core::signed::{Notarized, Signed};
 use bfte_consensus_core::timestamp::Timestamp;
 use bfte_db::Database;
 use bfte_db::ctx::WriteTransactionCtx;
-use bfte_db::error::DbResult;
+use bfte_db::error::{DbTxResult, TxSnafu};
+use snafu::ResultExt as _;
 use tokio::sync::watch;
 use tracing::{info, warn};
 
@@ -408,13 +410,16 @@ impl Consensus {
         Some(block)
     }
 
+    /// Schedule a full membership, rejecting unsupported peer counts as a
+    /// logical transaction error.
     pub fn consensus_params_change_tx(
         &self,
         ctx: &WriteTransactionCtx,
         round: BlockRound,
         block_timestamp: Timestamp,
         new_peer_set: PeerSet,
-    ) -> DbResult<()> {
+    ) -> DbTxResult<(), TooManyPeers> {
+        NumPeers::check_capacity(new_peer_set.len()).context(TxSnafu)?;
         let current_params = ctx.get_consensus_params(round)?;
 
         let prev_mid_block = ctx.get_prev_notarized_block(round.half())?;

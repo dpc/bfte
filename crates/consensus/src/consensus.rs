@@ -8,6 +8,8 @@ mod handle_finality_vote_tests;
 mod handle_notarized_block;
 mod handle_vote;
 mod init;
+#[cfg(test)]
+mod membership_capacity_tests;
 mod timestamps;
 mod version;
 

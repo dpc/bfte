@@ -2,11 +2,23 @@ use core::fmt;
 
 use bincode::{Decode, Encode};
 use derive_more::From;
+use snafu::Snafu;
 
 use crate::peer::PeerIdx;
 
 #[derive(Debug, Clone, Copy, From, PartialEq, Eq, PartialOrd, Ord, Encode, Decode)]
 pub struct NumPeers(u8);
+
+/// Largest supported membership, bounded by the consensus peer count.
+pub const MAX_PEERS: usize = u8::MAX as usize;
+
+/// A proposed membership exceeds the supported peer count.
+#[derive(Debug, Snafu)]
+#[snafu(display("Membership has {count} peers; at most {MAX_PEERS} are supported"))]
+pub struct TooManyPeers {
+    /// Number of peers in the proposed membership.
+    pub count: usize,
+}
 
 impl fmt::Display for NumPeers {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -15,6 +27,15 @@ impl fmt::Display for NumPeers {
 }
 
 impl NumPeers {
+    /// Reject memberships that cannot be represented by the consensus peer
+    /// count.
+    pub fn check_capacity(count: usize) -> Result<(), TooManyPeers> {
+        if MAX_PEERS < count {
+            return Err(TooManyPeers { count });
+        }
+        Ok(())
+    }
+
     /// Total number of peers
     pub fn total(self) -> usize {
         self.0.into()

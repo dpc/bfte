@@ -3,11 +3,12 @@ use std::collections::BTreeMap;
 use bfte_consensus_core::block::{BlockHeader, BlockRound};
 use bfte_consensus_core::citem::CItem;
 use bfte_consensus_core::module::ModuleId;
+use bfte_consensus_core::num_peers::TooManyPeers;
 use bfte_consensus_core::peer::PeerPubkey;
 use bfte_consensus_core::peer_set::PeerSet;
 use bfte_consensus_core::timestamp::Timestamp;
 use bfte_db::ctx::WriteTransactionCtx;
-use bfte_db::error::{DbResult, TxSnafu};
+use bfte_db::error::{DbResult, DbTxResult, TxSnafu};
 use bfte_module::effect::{EffectKind as _, EffectKindExt as _, ModuleCItemEffect};
 use bfte_module::module::config::ModuleConfig;
 use bfte_module::module::db::ModuleWriteTransactionCtx;
@@ -25,6 +26,9 @@ use crate::tables::BlockCItemIdx;
 
 #[derive(Debug, Snafu)]
 pub enum ProcessCItemError {
+    InvalidMembership {
+        source: TooManyPeers,
+    },
     UnknownModuleId {
         module_id: ModuleId,
     },
@@ -230,7 +234,7 @@ impl NodeApp {
         block_timestamp: Timestamp,
         peer_set: &mut PeerSet,
         effects: &[ModuleCItemEffect],
-    ) -> DbResult<()> {
+    ) -> DbTxResult<(), ProcessCItemError> {
         for effect in effects {
             // Only process effects from our own module
             if effect.module_kind() != bfte_module_consensus_ctrl::KIND {
@@ -248,12 +252,11 @@ impl NodeApp {
 
                 // Process the change in the core consensus (dbtx will get rolled back if
                 // processing fails later)
-                self.consensus.consensus_params_change_tx(
-                    dbtx,
-                    round,
-                    block_timestamp,
-                    change.peer_set,
-                )?;
+                self.consensus
+                    .consensus_params_change_tx(dbtx, round, block_timestamp, change.peer_set)
+                    .map_err(|err| {
+                        err.map(|source| ProcessCItemError::InvalidMembership { source })
+                    })?;
             }
         }
         Ok(())

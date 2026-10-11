@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use bfte_consensus_core::block::BlockRound;
 use bfte_consensus_core::citem::{CItemRaw, InputRaw, OutputRaw};
 use bfte_consensus_core::module::{ModuleId, ModuleKind};
-use bfte_consensus_core::num_peers::ToNumPeers;
+use bfte_consensus_core::num_peers::{NumPeers, ToNumPeers};
 use bfte_consensus_core::peer::PeerPubkey;
 use bfte_consensus_core::peer_set::PeerSet;
 use bfte_consensus_core::ver::{ConsensusVersion, ConsensusVersionMinor};
@@ -528,11 +528,14 @@ impl ConsensusCtrlModule {
             // effective) peer set
             let latest_peer_set = self.get_peer_set_tx(dbtx)?;
 
-            // Check if the peer to remove is actually in the peer set
+            // Check admission against the latest application membership on every vote.
             if latest_peer_set.contains(&peer_to_add) {
                 None.whatever_context("Peer already part of the peer set")
                     .context(TxSnafu)?;
             }
+            NumPeers::check_capacity(latest_peer_set.len() + 1)
+                .whatever_context("Cannot add peer: membership capacity exceeded")
+                .context(TxSnafu)?;
         }
 
         // Open the votes table for reading and writing

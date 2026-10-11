@@ -23,6 +23,8 @@ mod handle;
 mod invite;
 mod join;
 mod node;
+#[cfg(test)]
+mod node_init_tests;
 mod peer_address;
 pub(crate) mod rpc;
 mod rpc_bincode;

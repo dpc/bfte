@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use bfte_consensus_core::block::BlockRound;
 use bfte_consensus_core::module::ModuleId;
+use bfte_consensus_core::num_peers::{MAX_PEERS, ToNumPeers as _};
 use bfte_consensus_core::peer::{PeerPubkey, PeerSeckey};
 use bfte_consensus_core::peer_set::PeerSet;
 use bfte_db::Database;
@@ -15,6 +16,151 @@ use crate::citem::ConsensusCtrlCitem;
 use crate::effects::{AddPeerEffect, ConsensusParamsChange, RemovePeerEffect};
 use crate::init::ConsensusCtrlModuleInit;
 use crate::module::ConsensusCtrlModule;
+use crate::tables;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn decisive_add_vote_checks_capacity_without_changing_state() -> BoxedErrorResult<()> {
+    for count in [MAX_PEERS - 1, MAX_PEERS] {
+        let peers: Vec<_> = (0..count)
+            .map(|_| PeerSeckey::generate().pubkey())
+            .collect();
+        let setup = MultiPeerTestSetup::bootstrap_with_peers(peers.clone()).await?;
+        let core = setup.core_module();
+        let peer_set: PeerSet = peers.clone().into();
+        let candidate = PeerSeckey::generate().pubkey();
+        let threshold = peer_set.to_num_peers().threshold();
+        core.db
+            .write_with_expect(|dbtx| {
+                let mut votes = dbtx.open_table(&tables::add_peer_votes::TABLE)?;
+                for peer in &peers[1..threshold] {
+                    votes.insert(peer, &candidate)?;
+                }
+                dbtx.open_table(&tables::pending_add_peer_vote::TABLE)?
+                    .insert(&(), &candidate)?;
+                Ok(())
+            })
+            .await;
+        let before_votes = core.get_add_peer_votes().await;
+        let outcome = core
+            .db
+            .write_with_expect_falliable(|dbtx| {
+                setup.module.process_citem(
+                    dbtx,
+                    BlockRound::ZERO,
+                    peers[0],
+                    &peer_set,
+                    &ConsensusCtrlCitem::VoteAddPeer(candidate).encode_to_raw(),
+                )
+            })
+            .await;
+        if count == MAX_PEERS {
+            assert!(outcome.is_err());
+            assert_eq!(core.get_peer_set().await, peer_set);
+            assert_eq!(core.get_add_peer_votes().await, before_votes);
+            core.db
+                .read_with_expect(|dbtx| {
+                    assert_eq!(
+                        dbtx.open_table(&tables::pending_add_peer_vote::TABLE)?
+                            .get(&())?
+                            .unwrap()
+                            .value(),
+                        candidate
+                    );
+                    Ok(())
+                })
+                .await;
+        } else {
+            let effects = outcome?;
+            assert_eq!(effects.len(), 2);
+            let change = ConsensusParamsChange::decode(&effects[1])?;
+            assert_eq!(change.peer_set.len(), MAX_PEERS);
+            assert!(change.peer_set.contains(&candidate));
+            assert_eq!(core.get_peer_set().await, change.peer_set);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pending_membership_changes_use_fresh_capacity() -> BoxedErrorResult<()> {
+    let peers: Vec<_> = (0..MAX_PEERS - 1)
+        .map(|_| PeerSeckey::generate().pubkey())
+        .collect();
+    let setup = MultiPeerTestSetup::bootstrap_with_peers(peers.clone()).await?;
+    let core = setup.core_module();
+    let initial: PeerSet = peers.clone().into();
+    let first = PeerSeckey::generate().pubkey();
+    let second = PeerSeckey::generate().pubkey();
+    let added = core
+        .db
+        .write_with_expect_falliable(|dbtx| {
+            let mut effects = vec![];
+            for voter in peers.iter().take(initial.to_num_peers().threshold()) {
+                effects.extend(setup.module.process_citem(
+                    dbtx,
+                    BlockRound::ZERO,
+                    *voter,
+                    &initial,
+                    &ConsensusCtrlCitem::VoteAddPeer(first).encode_to_raw(),
+                )?);
+            }
+            Ok(effects)
+        })
+        .await?;
+    assert_eq!(added.len(), 2);
+    let full = ConsensusParamsChange::decode(&added[1])?.peer_set;
+    assert_eq!(full.len(), MAX_PEERS);
+    assert!(
+        core.db
+            .write_with_expect_falliable(|dbtx| {
+                setup.module.process_citem(
+                    dbtx,
+                    BlockRound::ZERO,
+                    peers[0],
+                    &initial,
+                    &ConsensusCtrlCitem::VoteAddPeer(second).encode_to_raw(),
+                )
+            })
+            .await
+            .is_err()
+    );
+    assert_eq!(core.get_peer_set().await, full);
+
+    // Removal and replacement share a transaction and a stale full snapshot,
+    // as well as a round: admission must follow the module table in item order.
+    let effects = core
+        .db
+        .write_with_expect_falliable(|dbtx| {
+            let mut effects = vec![];
+            for citem in [
+                ConsensusCtrlCitem::VoteRemovePeer(first),
+                ConsensusCtrlCitem::VoteAddPeer(second),
+            ] {
+                for voter in peers.iter().take(full.to_num_peers().threshold()) {
+                    effects.extend(setup.module.process_citem(
+                        dbtx,
+                        BlockRound::ZERO,
+                        *voter,
+                        &full,
+                        &citem.encode_to_raw(),
+                    )?);
+                }
+            }
+            Ok(effects)
+        })
+        .await?;
+    assert_eq!(effects.len(), 4);
+    assert_eq!(
+        ConsensusParamsChange::decode(&effects[1])?.peer_set.len(),
+        MAX_PEERS - 1
+    );
+    let replaced = ConsensusParamsChange::decode(&effects[3])?.peer_set;
+    assert_eq!(replaced.len(), MAX_PEERS);
+    assert!(!replaced.contains(&first));
+    assert!(replaced.contains(&second));
+    assert_eq!(core.get_peer_set().await, replaced);
+    Ok(())
+}
 
 struct TestSetup {
     pub module: Arc<dyn IModule + Send + Sync>,

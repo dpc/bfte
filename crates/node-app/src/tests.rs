@@ -10,6 +10,7 @@ use bfte_consensus_core::module::ModuleId;
 use bfte_consensus_core::msg::{
     FinalityVoteUpdate, WaitFinalityVoteResponse, WaitNotarizedBlockResponse,
 };
+use bfte_consensus_core::num_peers::MAX_PEERS;
 use bfte_consensus_core::peer::{PeerIdx, PeerPubkey, PeerSeckey};
 use bfte_consensus_core::peer_set::PeerSet;
 use bfte_consensus_core::signed::{Notarized, Signable as _, Signed};
@@ -58,7 +59,7 @@ impl IModule for CountingModule {
             .map(|entry| entry.value())
             .unwrap_or_default();
         table.insert(&citem[0], &(count + 1, effects, round))?;
-        Ok(vec![
+        let mut effects = vec![
             CItemEffect {
                 effect_id: EffectId::new(u32::MAX),
                 raw: citem.0.clone(),
@@ -67,7 +68,18 @@ impl IModule for CountingModule {
                 peer_set: peer_set.clone(),
             }
             .encode(),
-        ])
+        ];
+        if citem.get(2) == Some(&1) {
+            effects.push(
+                ConsensusParamsChange {
+                    peer_set: (0..=MAX_PEERS)
+                        .map(|idx| PeerSeckey::from([idx as u8; 32]).pubkey())
+                        .collect(),
+                }
+                .encode(),
+            );
+        }
+        Ok(effects)
     }
 
     fn process_effects(
@@ -362,5 +374,58 @@ async fn restart_between_rejection_and_progress_commit() {
         (BlockRound::ZERO, BlockCItemIdx::new(4))
     );
     drop(restarted);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn oversized_membership_effect_rolls_back_the_entire_item() {
+    let directory = std::env::temp_dir().join(format!(
+        "bfte-app-capacity-{}",
+        PeerSeckey::generate().pubkey()
+    ));
+    let app = app(&directory.join("db"), Some((3, None, 1))).await;
+    let cursor = app.load_cur_round_and_idx().await;
+    let (header, peer, _) = app.node_api.ack_and_wait_next_block(cursor.0).await;
+    let invalid = CItem::PeerCItem(ModuleDyn::new(MODULE_ID, CItemRaw(vec![0, 0, 1].into())));
+    let error = app
+        .process_citem_try(
+            cursor,
+            header.round,
+            header.timestamp,
+            peer,
+            &mut params().peers,
+            &mut Some(Default::default()),
+            &invalid,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        crate::process_citem::ProcessCItemError::InvalidMembership { source }
+            if source.count == MAX_PEERS + 1
+    ));
+    assert_eq!(app.load_cur_round_and_idx().await, cursor);
+    assert_counts(&app, 3, None, 0).await;
+    assert_eq!(
+        app.consensus.get_consensus_params(BlockRound::MAX).await,
+        params()
+    );
+
+    let mut peers = Some(params().peers);
+    let mut configs = Some(Default::default());
+    app.process_citem(cursor, &header, peer, &mut peers, &mut configs, &invalid)
+        .await;
+    assert!(peers.is_none());
+    assert!(configs.is_none());
+    assert_eq!(
+        app.load_cur_round_and_idx().await,
+        (cursor.0, cursor.1.next())
+    );
+    assert_counts(&app, 3, None, 0).await;
+    assert_eq!(
+        app.consensus.get_consensus_params(BlockRound::MAX).await,
+        params()
+    );
+    drop(app);
     std::fs::remove_dir_all(directory).unwrap();
 }

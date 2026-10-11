@@ -12,7 +12,7 @@ use snafu::{ResultExt as _, Snafu};
 use crate::bincode::CONSENSUS_BINCODE_CONFIG;
 use crate::block::{BlockHash, BlockRound};
 use crate::framed_payload_define;
-use crate::num_peers::{NumPeers, ToNumPeers as _};
+use crate::num_peers::{NumPeers, ToNumPeers as _, TooManyPeers};
 use crate::peer::{PeerIdx, PeerPubkey};
 use crate::peer_set::PeerSet;
 use crate::signed::Hashable;
@@ -197,6 +197,7 @@ impl ConsensusParams {
             .fail();
         }
 
+        NumPeers::check_capacity(decoded.peers.len()).context(InvalidMembershipSnafu)?;
         Ok(decoded)
     }
 
@@ -214,6 +215,7 @@ impl Hashable for ConsensusParams {}
 
 #[derive(Snafu, Debug)]
 pub enum ConsensusParamsDecodeError {
+    InvalidMembership { source: TooManyPeers },
     Bincode { source: bincode::error::DecodeError },
     MismatchedFormatVersion { version: u8 },
     UnknownVersion { version: ConsensusVersion },

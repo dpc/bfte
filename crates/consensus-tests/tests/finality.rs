@@ -841,16 +841,16 @@ async fn certificates_use_round_specific_authenticated_membership() -> BoxedErro
     sign(&node, fixture.keys[0]).await?;
     let replacement = PeerSeckey::generate();
     node.db()
-        .write_with_expect(|ctx| {
+        .write_with_expect_falliable(|ctx| {
             node.consensus_params_change_tx(
                 ctx,
                 BlockRound::ZERO,
                 Timestamp::ZERO,
                 [replacement.pubkey()].into_iter().collect(),
             )?;
-            node.application_processed_tx(ctx, 1.into())
+            Ok(node.application_processed_tx(ctx, 1.into())?)
         })
-        .await;
+        .await?;
     for round in 1..33_u64 {
         notarize(&node, &fixture.keys).await?;
         sign(&node, fixture.keys[0]).await?;

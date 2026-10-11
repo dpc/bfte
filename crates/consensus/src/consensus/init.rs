@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use bfte_consensus_core::block::{BlockHash, BlockRound};
 use bfte_consensus_core::consensus_params::ConsensusParams;
+use bfte_consensus_core::num_peers::{NumPeers, TooManyPeers};
 use bfte_consensus_core::peer::PeerPubkey;
 use bfte_db::Database;
 use bfte_db::ctx::WriteTransactionCtx;
@@ -20,6 +21,7 @@ use crate::tables::{
 
 #[derive(Debug, Snafu)]
 pub enum InitError {
+    InvalidMembership { source: TooManyPeers },
     AlreadyInitialized,
     UnsupportedInitDatabase,
 }
@@ -121,6 +123,9 @@ impl Consensus {
         params: &ConsensusParams,
         pinned: Option<(BlockRound, BlockHash)>,
     ) -> Result<BlockRound, DbTxError<InitError>> {
+        NumPeers::check_capacity(params.peers.len())
+            .context(InvalidMembershipSnafu)
+            .context(TxSnafu)?;
         if ctx.get_consensus_params_opt(BlockRound::ZERO)?.is_some()
             && ctx
                 .open_table(&crate::tables::cons_db_version::TABLE)?
