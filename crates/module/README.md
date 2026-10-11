@@ -34,19 +34,17 @@ This crate defines the module system that enables BFTE to support different appl
 
 ## Usage
 
-Modules implement the `IModule` trait and define their effects:
+Modules implement `bfte_module::module::IModule` as their runtime interface.
+Module construction is handled by `bfte_module::module::IModuleInit`.
 
-```rust
-impl IModule for MyModule {
-    async fn process_consensus_item(&self, item: CItem) -> Vec<CItemEffect> {
-        // Process consensus decisions and return effects
-    }
-    
-    async fn apply_effects(&self, effects: Vec<CItemEffect>) -> Result<()> {
-        // Apply effects from other modules
-    }
-}
-```
+- `process_citem` synchronously processes a borrowed `CItemRaw` using the
+  supplied `ModuleWriteTransactionCtx`, block round, peer public key, and peer
+  set. It returns `DbTxResult<Vec<CItemEffect>, Whatever>` containing the
+  generated effects.
+- `process_effects` synchronously processes a borrowed slice of
+  `ModuleCItemEffect` using the supplied `ModuleWriteTransactionCtx` and peer
+  set. It returns `DbTxResult<(), Whatever>`.
 
-
-Module construction is handled by the `IModuleInit` trait.
+See the [`IModule`](crate::module::IModule) and
+[`IModuleInit`](crate::module::IModuleInit) trait definitions for exact
+signatures and the remaining runtime and construction methods.
