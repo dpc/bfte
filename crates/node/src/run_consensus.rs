@@ -10,6 +10,7 @@ use bfte_consensus_core::citem::CItem;
 use bfte_consensus_core::consensus_params::ConsensusParams;
 use bfte_consensus_core::msg::{WaitNotarizedBlockResponse, WaitVoteResponse};
 use bfte_consensus_core::peer::{PeerIdx, PeerPubkey};
+use bfte_consensus_core::proposal::{check_citem, select_citems};
 use bfte_consensus_core::signed::Signed;
 use bfte_consensus_core::timestamp::Timestamp;
 use bfte_util_core::is_env_var_set;
@@ -496,7 +497,11 @@ impl Node {
 
         let mut pending_citems: Vec<CItem> = Default::default();
         loop {
-            if !pending_transactions_rx.borrow().is_empty() {
+            if pending_transactions_rx
+                .borrow()
+                .iter()
+                .any(|tx| check_citem(&CItem::Transaction(tx.clone())).is_ok())
+            {
                 break;
             }
 
@@ -562,7 +567,7 @@ impl Node {
                     }
                     debug!(target: LOG_TARGET, "Got pending transactions from node-app");
 
-                    if !pending_transactions_rx.borrow().is_empty() {
+                    if pending_transactions_rx.borrow().iter().any(|tx| check_citem(&CItem::Transaction(tx.clone())).is_ok()) {
                         break;
                     }
 
@@ -619,17 +624,50 @@ impl Node {
         let consensus = self.consensus();
         let consensus_params = consensus.get_consensus_params(round).await;
         let prev_block = consensus.get_prev_notarized_block(round).await;
-        let payload = BlockPayloadRaw::encode_citems(citems);
-        (
-            BlockHeader::builder()
-                .maybe_prev(prev_block)
-                .round(round)
-                .consensus_params(&consensus_params)
-                .payload(&payload)
-                .timestamp(Timestamp::now())
-                .build(),
-            payload,
-        )
+        let selected = select_citems(citems);
+        let payload = BlockPayloadRaw::from(
+            bincode::encode_to_vec(
+                &selected,
+                bfte_consensus_core::bincode::CONSENSUS_BINCODE_CONFIG,
+            )
+            .expect("Encoding selected items"),
+        );
+        let block = BlockHeader::builder()
+            .maybe_prev(prev_block)
+            .round(round)
+            .consensus_params(&consensus_params)
+            .payload(&payload)
+            .timestamp(Timestamp::now())
+            .build();
+        let certified = WaitNotarizedBlockResponse {
+            block: bfte_consensus_core::signed::Notarized::new(
+                block,
+                (0..bfte_consensus_core::num_peers::MAX_PEERS).map(|idx| {
+                    (
+                        PeerIdx::new(idx as u8),
+                        bfte_consensus_core::Signature::ZERO,
+                    )
+                }),
+            ),
+            payload: payload.clone(),
+        };
+        crate::rpc_bincode::check_message_size(&WaitVoteResponse::Proposal {
+            block: Signed {
+                inner: block,
+                sig: bfte_consensus_core::Signature::ZERO,
+            },
+            payload: payload.clone(),
+        })
+        .expect("Local packing must fit complete proposals");
+        crate::rpc_bincode::check_message_size(&certified)
+            .expect("Local packing must fit complete notarized blocks");
+        crate::rpc_bincode::check_message_size(&crate::rpc::GetBlockResponse {
+            block: certified.block.clone(),
+        })
+        .expect("Local packing must fit finalized headers");
+        crate::rpc_bincode::check_message_size(&Some(certified))
+            .expect("Local packing must fit complete certified history");
+        (block, payload)
     }
 
     async fn request_peer_vote(

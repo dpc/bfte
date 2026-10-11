@@ -18,6 +18,61 @@ use crate::{MetaModule, tables};
 const KEY: u8 = 7;
 
 #[tokio::test(flavor = "multi_thread")]
+async fn oversized_submissions_preserve_pending_and_legacy_values_remain_replaceable() {
+    let peer = peers()[0];
+    let module = module(peer).await;
+    module
+        .propose_key_value(KEY, b"old".as_slice().into())
+        .await
+        .unwrap();
+    let oversized: Arc<[u8]> =
+        vec![1; bfte_consensus_core::bincode::RPC_MESSAGE_BYTES_LIMIT].into();
+    assert!(
+        module
+            .propose_key_value(KEY, oversized.clone())
+            .await
+            .is_err()
+    );
+    assert_eq!(&*module.get_pending_proposals().await[&KEY], b"old");
+    module
+        .db
+        .write_with_expect(|tx| {
+            tx.open_table(&tables::pending_proposals::TABLE)?
+                .insert(&KEY, &oversized)?;
+            Ok(())
+        })
+        .await;
+    let restarted = MetaModule::new(module.version, module.db, peer);
+    restarted.refresh_consensus_proposals().await;
+    assert_eq!(restarted.get_pending_proposals().await[&KEY], oversized);
+    assert!(
+        !restarted
+            .propose_citems_rx()
+            .await
+            .unwrap()
+            .borrow()
+            .is_empty()
+    );
+    restarted
+        .propose_key_value(KEY, b"replacement".as_slice().into())
+        .await
+        .unwrap();
+    assert_eq!(
+        &*restarted.get_pending_proposals().await[&KEY],
+        b"replacement"
+    );
+    assert!(
+        restarted
+            .propose_citems_rx()
+            .await
+            .unwrap()
+            .borrow()
+            .iter()
+            .all(|item| bfte_consensus_core::proposal::check_module_citem(item).is_ok())
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn removal_rechecks_updates_using_only_surviving_votes() {
     use bfte_module::effect::ModuleCItemEffect;
     use bfte_module_consensus_ctrl::effects::RemovePeerEffect;

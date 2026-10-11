@@ -22,6 +22,7 @@ pub mod msg;
 pub mod num_peers;
 pub mod peer;
 pub mod peer_set;
+pub mod proposal;
 pub mod signed;
 pub mod timestamp;
 pub mod ver;

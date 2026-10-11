@@ -190,6 +190,14 @@ pub trait IModule: Any {
     ///
     /// Module should set this watch channel to the current consensus
     /// items it wishes to be published.
+    ///
+    /// The driver may select an order-preserving subset of whole items to fit
+    /// the local block budget. This snapshot is not an atomic batch or a queue:
+    /// selection does not acknowledge items, and deferred items must remain
+    /// desired until application processing or an explicit local replacement.
+    /// Encode operations requiring atomic inclusion in one item/transaction.
+    /// Submission APIs must check `proposal::check_module_citem` from
+    /// `bfte-consensus-core` before persisting new variable-size work.
     async fn propose_citems_rx(&self) -> Option<watch::Receiver<Vec<CItemRaw>>> {
         None
     }

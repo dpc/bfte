@@ -101,8 +101,25 @@ impl MetaModule {
             .await
     }
 
+    /// Check the full value-bearing proposal, even if a compact approval could
+    /// currently be used. This leaves pending state unchanged.
+    pub fn check_proposed_value(
+        key: u8,
+        value: &Arc<[u8]>,
+    ) -> Result<(), bfte_consensus_core::proposal::ProposalItemTooLarge> {
+        bfte_consensus_core::proposal::check_module_citem(
+            &MetaCitem::ProposeValue {
+                key,
+                value: value.clone(),
+            }
+            .encode_to_raw(),
+        )
+    }
+
     /// Propose a value for a key
     pub async fn propose_key_value(&self, key: u8, value: Arc<[u8]>) -> WhateverResult<()> {
+        Self::check_proposed_value(key, &value)
+            .whatever_context("Meta value cannot fit in a block")?;
         self.db
             .write_with_expect(|dbtx| {
                 let mut tbl = dbtx.open_table(&tables::pending_proposals::TABLE)?;
@@ -112,6 +129,23 @@ impl MetaModule {
             .await;
         self.refresh_consensus_proposals().await;
         Ok(())
+    }
+
+    /// Return locally requested values, including legacy values too large to
+    /// propose. Replacing a key through `propose_key_value` keeps it
+    /// actionable.
+    pub async fn get_pending_proposals(&self) -> BTreeMap<u8, Arc<[u8]>> {
+        self.db
+            .read_with_expect(|dbtx| {
+                dbtx.open_table(&tables::pending_proposals::TABLE)?
+                    .range(..)?
+                    .map(|entry| {
+                        let (key, value) = entry?;
+                        Ok((key.value(), value.value()))
+                    })
+                    .collect()
+            })
+            .await
     }
 
     pub(crate) async fn refresh_consensus_proposals(&self) {

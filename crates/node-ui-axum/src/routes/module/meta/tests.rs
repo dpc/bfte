@@ -6,6 +6,32 @@ use axum::http::Request;
 
 use super::{MetaVoteForm, render_approval_value};
 
+#[test]
+fn pending_values_show_size_and_replacement_without_rendering_payload() {
+    let pending = std::collections::BTreeMap::from([
+        (7, std::sync::Arc::<[u8]>::from(vec![b'Z'; 1_000_001])),
+        (8, std::sync::Arc::<[u8]>::from(b"secret".as_slice())),
+    ]);
+    let html =
+        super::render_pending_values(bfte_consensus_core::module::ModuleId::new(42), &pending)
+            .into_string();
+    assert!(html.contains("/ui/module/42/meta_key/7"));
+    assert!(html.contains("1000001 bytes"));
+    assert_eq!(html.matches("(oversized;").count(), 1);
+    assert!(html.contains("6 bytes"));
+    assert!(!html.contains("ZZZ"));
+    assert!(!html.contains("secret"));
+    assert!(html.len() < 1000);
+    assert!(
+        super::render_pending_values(
+            bfte_consensus_core::module::ModuleId::new(42),
+            &Default::default()
+        )
+        .into_string()
+        .contains("No local pending values.")
+    );
+}
+
 async fn parse_vote(value: &str) -> Result<Form<MetaVoteForm>, FormRejection> {
     let body = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("value", value)
@@ -17,6 +43,34 @@ async fn parse_vote(value: &str) -> Result<Form<MetaVoteForm>, FormRejection> {
         .body(Body::from(body))
         .expect("valid form request");
     Form::<MetaVoteForm>::from_request(request, &()).await
+}
+
+#[tokio::test]
+async fn rejected_vote_form_preserves_bytes_and_explains_retry() {
+    let value = std::sync::Arc::<[u8]>::from(vec![b'X'; 1_000_000]);
+    let error = bfte_module_meta::MetaModule::check_proposed_value(7, &value)
+        .unwrap_err()
+        .to_string();
+    let html = super::render_vote_form(
+        bfte_consensus_core::module::ModuleId::new(42),
+        7,
+        Some((&value, &error)),
+    )
+    .into_string();
+    assert!(html.contains("role=\"alert\""));
+    assert!(html.contains("limit is 983288"));
+    assert!(html.contains("previous pending value has not changed"));
+    assert!(html.contains("action=\"/ui/module/42/meta_key/7/vote\""));
+    assert!(html.contains("type=\"submit\""));
+    let value_field = html
+        .split("id=\"value\" value=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    let Form(retry) = parse_vote(value_field).await.unwrap();
+    assert_eq!(retry.value.0, value);
 }
 
 #[tokio::test]

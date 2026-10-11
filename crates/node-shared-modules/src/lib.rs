@@ -7,12 +7,16 @@ use std::{future, marker, ops};
 use bfte_consensus_core::block::BlockRound;
 use bfte_consensus_core::citem::{CItem, ModuleDyn};
 use bfte_consensus_core::module::{ModuleId, ModuleKind};
+use bfte_consensus_core::proposal::select_citems;
 use bfte_module::module::{DynModuleWithConfig, IModule};
 use snafu::{OptionExt as _, Snafu};
 use tokio::select;
 use tokio::sync::{OwnedRwLockReadGuard, RwLock, RwLockReadGuard, RwLockWriteGuard, watch};
 use tokio_stream::StreamMap;
 use tokio_stream::wrappers::WatchStream;
+
+#[cfg(test)]
+mod tests;
 
 /// Shared module state
 ///
@@ -135,11 +139,13 @@ impl WeakSharedModules {
             };
             {
                 let citems = citems_rx.borrow();
-                if !citems.is_empty() {
-                    return citems
+                let selected = select_citems(
+                    citems
                         .iter()
-                        .map(|citem| CItem::PeerCItem(ModuleDyn::new(module_id, citem.clone())))
-                        .collect();
+                        .map(|citem| CItem::PeerCItem(ModuleDyn::new(module_id, citem.clone()))),
+                );
+                if !selected.is_empty() {
+                    return selected;
                 }
             }
             stream_map.insert(
@@ -154,15 +160,17 @@ impl WeakSharedModules {
         drop(read);
 
         use tokio_stream::StreamExt as _;
-        if let Some((module_id, citems)) = stream_map.next().await {
-            assert!(!citems.is_empty());
-            citems
-                .iter()
-                .map(|citem| CItem::PeerCItem(ModuleDyn::new(module_id, citem.clone())))
-                .collect()
-        } else {
-            future::pending().await
+        while let Some((module_id, citems)) = stream_map.next().await {
+            let selected = select_citems(
+                citems
+                    .iter()
+                    .map(|citem| CItem::PeerCItem(ModuleDyn::new(module_id, citem.clone()))),
+            );
+            if !selected.is_empty() {
+                return selected;
+            }
         }
+        future::pending().await
     }
 
     async fn upgrade_or_hang(&self) -> Arc<RwLock<BTreeMap<ModuleId, DynModuleWithConfig>>> {

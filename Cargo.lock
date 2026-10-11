@@ -837,6 +837,7 @@ dependencies = [
 name = "bfte-node-shared-modules"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "bfte-consensus-core",
  "bfte-module",
  "bfte-util-error",

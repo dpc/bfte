@@ -1,7 +1,10 @@
 use std::any::Any;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use axum::Form;
 use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect};
 use bfte_consensus_core::module::ModuleId;
 use bfte_module_meta::MetaModule;
@@ -26,6 +29,55 @@ fn render_approval_value(value: &[u8]) -> maud::Markup {
     }
 }
 
+fn render_pending_values(module_id: ModuleId, pending: &BTreeMap<u8, Arc<[u8]>>) -> maud::Markup {
+    html! {
+        section {
+            h2 { "Local Pending Values" }
+            p { "Pending values remain stored until processed or replaced. Oversized values cannot be proposed in full; replace them with a smaller value." }
+            @if pending.is_empty() {
+                p { "No local pending values." }
+            } @else {
+                ul {
+                    @for (key, value) in pending {
+                        li {
+                            a href=(format!("/ui/module/{module_id}/meta_key/{key}")) {
+                                "Key " (key) ": " (value.len()) " bytes — replace"
+                            }
+                            @if MetaModule::check_proposed_value(*key, value).is_err() {
+                                " (oversized; only a compact approval may fit)"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn render_vote_form(module_id: ModuleId, key: u8, rejected: Option<(&[u8], &str)>) -> maud::Markup {
+    html! {
+        section {
+            h2 { "Submit Your Vote" }
+            form
+                method="post"
+                action=(format!("/ui/module/{module_id}/meta_key/{key}/vote"))
+            {
+                @if let Some((_, error)) = rejected {
+                    p role="alert" { (error) " Submit a smaller value; your previous pending value has not changed." }
+                }
+                fieldset {
+                    label for="value" { "Value to vote for:" }
+                    input type="text" name="value" id="value"
+                        value=(rejected.map(|(value, _)| format!("0x{}", hex::encode(value))).unwrap_or_default())
+                        placeholder="Enter value (text or hex with 0x prefix)" required;
+                    small { "You can enter plain text or hex values (prefix with 0x)" }
+                }
+                input type="submit" value="Submit Vote";
+            }
+        }
+    }
+}
+
 impl UiState {
     pub(crate) async fn render_meta_module_page(
         &self,
@@ -33,6 +85,7 @@ impl UiState {
         meta_module_ref: &MetaModule,
     ) -> maud::PreEscaped<String> {
         let consensus_values = meta_module_ref.get_consensus_values().await;
+        let pending = meta_module_ref.get_pending_proposals().await;
 
         html! {
             header {
@@ -70,6 +123,8 @@ impl UiState {
                 }
             }
 
+            (render_pending_values(module_id, &pending))
+
             section {
                 h2 { "Vote on Meta Keys" }
                 p { "Select a key to vote on:" }
@@ -94,6 +149,7 @@ impl UiState {
         module_id: bfte_consensus_core::module::ModuleId,
         meta_module_ref: &MetaModule,
         key: u8,
+        rejected: Option<(&[u8], &str)>,
     ) -> maud::PreEscaped<String> {
         let votes = meta_module_ref.get_votes_for_key(key).await;
         let consensus_values = meta_module_ref.get_consensus_values().await;
@@ -162,20 +218,7 @@ impl UiState {
                 }
             }
 
-            section {
-                h2 { "Submit Your Vote" }
-                form
-                    method="post"
-                    action=(format!("/ui/module/{}/meta_key/{}/vote", module_id, key))
-                {
-                    fieldset {
-                        label for="value" { "Value to vote for:" }
-                        input type="text" name="value" id="value" placeholder="Enter value (text or hex with 0x prefix)" required;
-                        small { "You can enter plain text or hex values (prefix with 0x)" }
-                    }
-                    input type="submit" value="Submit Vote";
-                }
-            }
+            (render_vote_form(module_id, key, rejected))
         }
     }
 }
@@ -197,7 +240,7 @@ pub async fn get_meta_key(
         };
 
         let content = state
-            .render_meta_key_voting_page(module_id, meta_module_ref, key)
+            .render_meta_key_voting_page(module_id, meta_module_ref, key, None)
             .await;
         return Ok(Maud(
             state
@@ -232,6 +275,31 @@ pub async fn post_meta_vote(
                 Redirect::to(&format!("/ui/module/{module_id}/meta_key/{key}")).into_response(),
             );
         };
+
+        if let Err(error) = MetaModule::check_proposed_value(key, &form.value.0) {
+            let error = error.to_string();
+            let content = state
+                .render_meta_key_voting_page(
+                    module_id,
+                    meta_module_ref,
+                    key,
+                    Some((&form.value.0, &error)),
+                )
+                .await;
+            return Ok((
+                StatusCode::BAD_REQUEST,
+                Maud(
+                    state
+                        .render_html_page(
+                            Some(NavbarSelector::Module(module_id)),
+                            &format!("Meta Key {key} Voting"),
+                            content,
+                        )
+                        .await,
+                ),
+            )
+                .into_response());
+        }
 
         meta_module_ref
             .propose_key_value(key, form.value.0)
