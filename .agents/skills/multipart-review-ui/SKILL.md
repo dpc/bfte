@@ -6,7 +6,7 @@ only-roles: [reviewer]
 
 # BFTE UI Review
 
-Before starting, read `multipart-review` and follow its common contract. This is
+Before starting, read `multipart-review-common` and follow its common contract. This is
 a project-specific focused review extension, not a separate review workflow.
 
 ## Scope
