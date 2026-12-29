@@ -30,16 +30,20 @@ View(n,a,w) ==
          IF k = 0 THEN Old
          ELSE IF i >= 1 /\ n >= 1 /\ k \in DOMAIN w THEN w[k] ELSE <<>>]]]
 
+Pinned == View(0,0,Empty)
 Start == View(0,1,Empty)
+Sparse == View(1,1,Empty)
 Partial == View(1,1,Change(8,<<5,6,7,8>>))
+Written == View(1,1,Writes(4))
 Ready == View(1,5,Writes(4))
 Imported == View(2,5,Writes(4))
 Done == View(2,9,Writes(4))
-Slow == [i \in 0..4 |-> <<Start,Partial,Ready,Imported,Done>>[i+1]]
+Slow == [i \in 0..9 |->
+    <<Pinned,Start,Sparse,Partial,Partial,Written,Ready,Ready,Imported,Done>>[i+1]]
 Fast == [i \in 0..2 |-> <<Start,Ready,Done>>[i+1]]
-Observers == {Start,Partial,Ready,Imported,Done}
+Observers == {Pinned,Start,Sparse,Partial,Written,Ready,Imported,Done}
 
-D(votes) == INSTANCE DynamicDomain WITH
+D(votes) == INSTANCE ViewDomain WITH
     Base <- 1, Root <- 0, Real <- {4,8}, Round <- Height, Parent <- Prev,
     Dummy <- Skip, Final <- Seal, Members <- Roster, Faults <- Bad, v <- votes,
     Delay <- 4, InitialSnapshot <- Old, Absent <- <<>>, Effects <- Writes,
@@ -48,13 +52,14 @@ Votes == OldVotes \cup NewVotes
 
 \* Each trace prefix supplies a concrete witness for LocalHistory.
 Positive ==
-    /\ D(Votes)!Trace(Slow,4) /\ D(Votes)!Trace(Fast,2)
-    /\ Observers = {Slow[i] : i \in 0..4}
+    /\ D(Votes)!ViewConfig /\ D(Votes)!ViewTrace(Slow,9)
+    /\ D(Votes)!Trace(Slow,9) /\ D(Votes)!Trace(Fast,2)
+    /\ Observers = {Slow[i] : i \in 0..9}
     /\ D(Votes)!Selector
     /\ \A x \in Observers :
           /\ D(Votes)!LocalOutput(x)
           /\ \A r \in 1..12 : D(Votes)!Auth(x,r) => D(Votes)!LocalRules(x,r)
-    /\ D(Votes)!First(Slow,2,8) /\ D(Votes)!First(Fast,1,8)
+    /\ D(Votes)!First(Slow,6,8) /\ D(Votes)!First(Fast,1,8)
     /\ ~D(Votes)!Auth(Partial,8)
     /\ D(Votes)!Lookup(Partial,8) = <<5,6,7,8>>
     /\ D(Votes)!Lookup(Done,7) = Old /\ D(Votes)!Lookup(Done,8) = New
@@ -65,25 +70,44 @@ Positive ==
 \* import. Advance independently rejects crossing the horizon in one jump.
 Timing ==
     LET early == View(1,1,Change(4,New))
-        pinned == View(0,0,Empty)
+        behind == View(2,1,Writes(4))
     IN
-    /\ D(Votes)!LocalQC(4,Seal(4)) /\ D(Votes)!Applied(pinned)
-    /\ D(Votes)!Horizon(pinned) = 4 /\ D(Votes)!Auth(Ready,4)
-    /\ ~D(Votes)!Advance(pinned,Ready)
+    /\ D(Votes)!LocalQC(4,Seal(4)) /\ D(Votes)!Applied(Pinned)
+    /\ D(Votes)!Horizon(Pinned) = 4 /\ D(Votes)!Auth(Ready,4)
+    /\ ~D(Votes)!Advance(Pinned,Ready)
     /\ D(Votes)!Advance(Start,early) /\ D(Votes)!Auth(Start,4)
     /\ D(Votes)!Lookup(Start,4) # D(Votes)!Lookup(early,4)
     /\ ~D(Votes)!Applied(early)
+    /\ ~D(Votes)!ViewStep(Pinned,View(1,0,Empty))
+    /\ ~D(Votes)!ViewStep(Sparse,early)
+    /\ ~D(Votes)!ViewStep(Partial,View(1,5,Change(8,<<5,6,7,8>>)))
+    /\ ~D(Votes)!ViewStep(behind,Done)
 
 Certificates ==
     LET stale == OldVotes \cup ({5,6,7} \X {8}) \cup ({1,2,3} \X {Seal(8)})
         missing == Votes \ {<<1,Skip(7)>>}
     IN /\ D(stale)!LocalQC(8,8) /\ ~D(stale)!LocalQC(8,Seal(8))
        /\ ~D(stale)!LocalOutput(Imported)
+       /\ ~D(stale)!ViewStep(Ready,Imported)
        /\ D(missing)!LocalOutput(Imported)
        /\ ~D(missing)!LocalRules(Ready,8)
+
+\* Fit two blocks under Start's horizon by assigning rounds 2 and 4.
+\* Only the tip needs finality, but both blocks need notarizations.
+BatchRound(b) == IF b = 4 THEN 2 ELSE 4
+Batch(votes) == INSTANCE ViewDomain WITH
+    Base <- 1, Root <- 0, Real <- {4,8}, Round <- BatchRound, Parent <- Prev,
+    Dummy <- Skip, Final <- Seal, Members <- Roster, Faults <- Bad, v <- votes,
+    Delay <- 4, InitialSnapshot <- Old, Absent <- <<>>, Effects <- Writes,
+    Views <- Observers, Signers <- KeysOf
+Intermediate ==
+    LET votes == {1,2,3} \X {4,8,Seal(4)}
+        both == View(2,1,Empty)
+    IN /\ Batch(votes)!ViewStep(Start,both)
+       /\ ~Batch(votes \ {<<1,4>>})!ViewStep(Start,both)
 
 VARIABLE checked
 Init == checked = TRUE
 Next == UNCHANGED checked
-Controls == checked /\ Positive /\ Timing /\ Certificates
+Controls == checked /\ Positive /\ Timing /\ Certificates /\ Intermediate
 ====

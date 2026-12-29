@@ -98,6 +98,27 @@ this composition establishes those premises for reconfiguration in Rust.
 somewhere in `Views`. It does not establish that the view preceded
 formation or use of the certificate.
 
+For abstract `ViewDomain` transitions, `ViewSteps.tla` derives `Trace`.
+It also derives `LocalOutput` if `Views` includes every trace position.
+The model starts at frontier zero, with either unprocessed genesis or a
+virtual root with empty effects (`Base = 0`). It appends only parent-linked,
+increasing suffixes. The installing observer needs notarizations for all
+new blocks and finality for the new tip under its **old** authenticated
+snapshots. The model treats application as a separate step. It allows
+replacement of partial writes only for the earliest unfinished block and
+measures the minimum activation delay of `Delay` rounds from that block,
+not from the cursor. Finishing requires the deterministic net effects to
+be in place and advances to the actual source round plus one.
+Reopening stutters, even mid-block. The resolved index recurrence specifies
+the representation; it does not prove disk recovery or module determinism.
+
+These checks use the full signature envelope `v` rather than the signatures
+available at any given time. To model retained certificates, `Persist`
+keeps a previously authenticated lookup unchanged on the same observer's
+trace, and the signatures stay in the envelope. Rust need not reverify a
+retained certificate on activation. The checks do not prove certificate
+availability, signing discipline, or Rust refinement.
+
 Before TLAPS, `prove.py` runs a one-state TLC fixture (`Rotation.tla`)
 against the shared `RoundDomain` and `DynamicDomain` predicates. Two
 traces import sparse outputs at rounds 4 and 8, with disjoint committees
@@ -105,7 +126,11 @@ and a partial schedule write. The fixture checks concrete trace witnesses
 and bounds `Nat` to 0–13 only in TLC. It tests the abstract minimum delay,
 not Rust’s reservation formula. Negative controls cover an import at the
 old exclusive horizon, a premature write, old keys certifying new finality,
-and a missing dummy quorum.
+and a missing dummy quorum. The slow trace exercises individual view steps,
+including restarts before and after completion. For the fast trace, the
+fixture checks only the coarser `Trace` predicate. The step controls also
+reject completion with the wrong effects or a skip past an unfinished
+source.
 
 `Progress.tla` proves that accepted proposals have justification and keep
 it when the tip changes. Under `Model` and the history premise below,

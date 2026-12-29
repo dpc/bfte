@@ -11,6 +11,15 @@ Increasing(x) ==
     /\ \A i \in 1..x.len : Source(x,i) \in Nat /\ Base <= Source(x,i)
     /\ \A i,j \in 1..x.len : i < j => Source(x,i) < Source(x,j)
 
+Indexed(x) ==
+    /\ \A k \in Nat :
+          /\ x.index[-1][k] = IF k = 0 THEN InitialSnapshot ELSE Absent
+          /\ \A i \in Nat :
+                x.index[i][k] =
+                  IF i > x.len THEN x.index[x.len][k]
+                  ELSE IF k \in DOMAIN x.writes[i] THEN x.writes[i][k]
+                  ELSE x.index[i-1][k]
+
 \* Effects is the deterministic net activation-key map of a completed
 \* block (its ID binds the whole prefix). An unfinished block may issue
 \* arbitrary delayed writes. Values are resolved, ordered full snapshots.
@@ -21,13 +30,7 @@ Applied(x) ==
     /\ \A i \in 0..x.len :
           /\ Source(x,i) < x.frontier => x.writes[i] = Effects(x.chain[i])
           /\ \A k \in DOMAIN x.writes[i] : k \in Nat /\ Source(x,i) + Delay <= k
-    /\ \A k \in Nat :
-          /\ x.index[-1][k] = IF k = 0 THEN InitialSnapshot ELSE Absent
-          /\ \A i \in Nat :
-                x.index[i][k] =
-                  IF i > x.len THEN x.index[x.len][k]
-                  ELSE IF k \in DOMAIN x.writes[i] THEN x.writes[i][k]
-                  ELSE x.index[i-1][k]
+    /\ Indexed(x)
 
 Auth(x,r) == r \in Nat /\ r < x.frontier + Delay
 Extends(x,y) == Prefix(x.chain,x.len,y.chain,y.len)

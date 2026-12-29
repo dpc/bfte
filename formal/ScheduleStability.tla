@@ -38,8 +38,8 @@ LEMMA IndexStep ==
 <1>1. x.len \in Nat BY Zenon DEF Applied, Increasing
 <1>2. i > x.len => i-1 = x.len \/ (i-1 \in Nat /\ i-1 > x.len) BY Z3, <1>1
 <1>3. i > x.len => x.index[i-1][k] = x.index[x.len][k]
-      BY Z3, <1>1, <1>2 DEF Applied
-<1> QED BY Z3, <1>1, <1>3 DEF Applied
+      BY Z3, <1>1, <1>2 DEF Applied, Indexed
+<1> QED BY Z3, <1>1, <1>3 DEF Applied, Indexed
 
 THEOREM StableIndex ==
     ASSUME NEW x, NEW y, Applied(x), Applied(y), Extends(x,y),
@@ -48,7 +48,7 @@ THEOREM StableIndex ==
 <1> DEFINE Diff == {i \in 0..y.len : x.index[i][k] # y.index[i][k]}
 <1>1. x.len \in Nat /\ y.len \in Nat /\ x.len <= y.len /\ k \in Nat
       BY Z3 DEF Applied, Increasing, Extends, Prefix, Auth
-<1>2. x.index[-1][k] = y.index[-1][k] BY Z3, <1>1 DEF Applied
+<1>2. x.index[-1][k] = y.index[-1][k] BY Z3, <1>1 DEF Applied, Indexed
 <1>3. Diff \subseteq Nat BY Z3, <1>1 DEF Diff
 <1>4. Diff = {}
   <2>1. SUFFICES ASSUME Diff # {} PROVE FALSE BY Zenon
@@ -62,7 +62,7 @@ THEOREM StableIndex ==
         ELSE k \notin DOMAIN y.writes[i]
         BY Zenon, <2>3, Matching
   <2> QED BY Z3, <1>1, <2>2, <2>3, <2>4, <2>5, IndexStep DEF Diff
-<1> QED BY Z3, <1>1, <1>4 DEF Value, Applied, Diff
+<1> QED BY Z3, <1>1, <1>4 DEF Value, Applied, Indexed, Diff
 
 LEMMA Present ==
     ASSUME NEW x, Applied(x)
@@ -75,7 +75,7 @@ LEMMA Present ==
 <1>5. Missing = {}
   <2>1. SUFFICES ASSUME Missing # {} PROVE FALSE BY Zenon
   <2>2. PICK i \in Missing : \A j \in Missing : ~(j < i) BY Zenon, Minimum, <1>4, <2>1
-  <2> QED BY Z3, <1>1, <1>3, <2>2 DEF Missing, Applied
+  <2> QED BY Z3, <1>1, <1>3, <2>2 DEF Missing, Applied, Indexed
 <1> QED BY Z3, <1>1, <1>5 DEF Missing, Value
 
 LEMMA LookupKey ==
