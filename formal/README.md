@@ -121,3 +121,46 @@ at every index before allowing the next operation, retaining hidden state.
 The matching Rust trace replay must reach its terminal index to violate
 `NoComplete`. Changing a signer, parent, release, or processed frontier
 must violate `NoMismatch` at the changed step. These checks show agreement only on these traces.
+## Bounded horizon and silent leaders
+
+Run `python3 -B formal/pacing.py` to check ten deterministic schedules in
+`Pacing.tla`. The schedules reuse `BfteCore` and the fork committee and
+leaders. Each starts at processed G0 (frontier 1), with horizon 4 and maximum
+round 6. None forces timeouts. At GST, the schedules discard undelivered
+packets from D and silence D, while keeping honest archives and signatures.
+The runner requires the exact named violations and checks their witness states.
+
+* **Horizon.** In `dummy`, four dummy quorums advance the system to round 5.
+  Leaders may propose, but ordinary votes do not reach quorum. In `locked`,
+  A, C, and D notarize four blocks; B times out before importing each quorum.
+  Only A and C can sign finality. No activated output awaits processing.
+  At round 5, `NoHorizon` witnesses both node ack pacing and an independent
+  core authentication refusal, even though leader B has work. In `catch-up`,
+  B stays partitioned instead. After GST, B imports one round at a time without
+  dummies and supplies finality. All three peers then activate and process the
+  history and a new W5.
+* **Silence and recovery.** In `module`, only A has pending module work. One
+  dummy reaches both idle peers without waking them. `transaction`, `params`,
+  and `idle` distinguish proposal demand from timeout triggers. In
+  `leader-dummy`, D's dummy arrives before GST. The leader rotates once, then
+  the system stalls despite the post-dummy proposal trigger. `NoSilence`
+  covers these endpoints. In `rotate` and `include`, two peers demand work,
+  and more than f dummies wake the third peer twice. A proposes on mismatch
+  alone or with its own module item. `NoRecovery` witnesses fresh activation
+  rather than rotation alone. Item inclusion means inclusion in the symbolic
+  payload; the model does not check execution or inclusion of other peers'
+  items.
+
+`Triggers` combines `finish_round.rs` with the module wait in
+`node/src/run_consensus.rs`; `Reasons` models the separate leader task.
+Each fixture fixes the work. Module results are fresh and nonempty, and the
+self-vote watch tracks the latest notarized boundary. Virtual local expiry
+follows arming in base timeout units. At this scale, the finality-lag exponent
+in `getters.rs` does not grow, so it does not reach its cap. These checks say
+nothing about elapsed time at the production horizon of 32.
+
+`Closed` checks the stalled projection under retries and all evidence peers
+can still sign. It assumes no new demand and uses the fixture's fixed
+histories. It does not check TLC schedule exhaustion. These bounded model
+checks do not cover Rust replay, RPC timing, fair cycles, or unbounded
+liveness.
