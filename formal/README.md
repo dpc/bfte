@@ -71,8 +71,20 @@ the entire old chain. Otherwise the filter returns nothing, and the
 install ends at the incoming tip. In both cases, the installed sequence
 is a path that extends the old output and uses pre-state signatures.
 
-Preservation of `HistInv` across all actions, including output activation,
-remains open, as do append-only recovery and Rust refinement.
+`ActivationPaths.tla` proves that choosing the highest available certified
+index preserves a prefix of the chain and extends the old output.
+In `Safety.tla`, we check all nine action families and stutter.
+`CoreContinuity` establishes output extension directly between consecutive
+states, including on reopen. `HistStep` uses `InstallStep` to discharge
+`HistoryStep` and preserves `HistInv` under `Model` and `Pinned`.
+Together with `HistInit` and `OutputAgreement`, these are the induction
+obligations for fixed-committee agreement at every reachable state.
+TLAPS checks the base case, induction step, and implication; it does not
+check a temporal formula.
+
+The full `AppendOnly` predicate, which includes the `previous` snapshot
+and processed frontier, remains open. Local archive and payload guarantees
+and Rust refinement remain open.
 
 ## Bounded checks
 

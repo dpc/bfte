@@ -21,6 +21,8 @@ EXPECTED = {
     "Incoming": 160,
     "Selection": 146,
     "Retention": 225,
+    "ActivationPaths": 112,
+    "Safety": 218,
 }
 
 
