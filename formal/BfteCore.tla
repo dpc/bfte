@@ -3,7 +3,7 @@ EXTENDS Naturals, Sequences, FiniteSets
 
 \* Immutable object IDs determine committee, payload, round and parent.
 CONSTANTS Blocks, MaxRound, Anchor, Round(_), Parent(_), Leader(_),
-          Dummy(_), Final(_), Mutant
+          Dummy(_), Final(_)
 VARIABLES db, released, previous
 core == <<db, released, previous>>
 
@@ -69,7 +69,7 @@ Available(s,j) ==
 Activate(s) ==
     LET candidates == {j \in DOMAIN s.chain :
                           /\ j > Len(s.output) /\ Round(s.chain[j]) \in s.certs
-                          /\ (Mutant = "missing-parent" \/ Available(s,j))}
+                          /\ Available(s,j)}
     IN IF candidates = {} THEN s
        ELSE LET j == CHOOSE k \in candidates : \A n \in candidates : n <= k
             IN [s EXCEPT !.output = SubSeq(s.chain,1,j)]
@@ -78,13 +78,15 @@ Archive(s,c,v) ==
     [s EXCEPT !.chain = c, !.archive = @ \cup Items(c),
               !.payloads = @ \cup Items(c), !.proofs = @ \cup v]
 
+AuthNotTimedOut(s,r) == r \notin s.dummy
+
 \* finish_round: future votes aren't accepted, so a multi-round finish
 \* jumps directly past the imported tip. Authorize only the start round.
 Finish(s) ==
     LET r == s.round
         done == Boundary(s.chain)
         eligible == /\ done > r /\ At(Items(s.chain),r) # {}
-                    /\ (r \notin s.dummy \/ Mutant = "after-dummy")
+                    /\ AuthNotTimedOut(s,r)
                     /\ r >= Boundary(s.output)
         next == IF done > r THEN done
                 ELSE IF r \in Rounds /\ QC(s.votes,Dummy(r)) THEN r+1 ELSE r

@@ -118,14 +118,20 @@ def main():
     runner.check("tiny", "Tiny", tiny)
     runner.check("bootstrap", "Tiny", bootstrap)
     cases = {
-        "after-dummy": (tiny.replace('"none"', '"after-dummy"'), "DummyExclusion"),
-        "missing-parent": (tiny.replace('"none"', '"missing-parent"'), "CertifiedOutput"),
-        "genesis": (bootstrap + "  NoFinal\n", "NoFinal"),
+        "after-dummy": (
+            "TinyMutants", tiny + "CONSTANT AuthNotTimedOut <- AllowAuthAfterDummy\n",
+            "DummyExclusion",
+        ),
+        "missing-parent": (
+            "TinyMutants", tiny + "CONSTANT Available <- AllowMissingParent\n",
+            "CertifiedOutput",
+        ),
+        "genesis": ("Tiny", bootstrap + "  NoFinal\n", "NoFinal"),
     }
     for name in ("NoMixed", "NoSplit", "NoFinal", "NoInstall", "NoReplay"):
-        cases[name] = (tiny + f"  {name}\n", name)
-    for case, (config, invariant) in cases.items():
-        states = runner.check(case, "Tiny", config, expected=invariant)
+        cases[name] = ("Tiny", tiny + f"  {name}\n", name)
+    for case, (module, config, invariant) in cases.items():
+        states = runner.check(case, module, config, expected=invariant)
         if not witness(invariant, states):
             raise RuntimeError(f"{case}: missing concrete witness for {invariant}")
 
