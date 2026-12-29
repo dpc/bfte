@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from check import HERE, output
+from check import HERE, output, revision
 
 EXPECTED = {"Quorums": 0, "Intersection": 55, "Ancestry": 171}
 
@@ -77,7 +77,9 @@ def main():
     for module in EXPECTED:
         shutil.copy(HERE / f"{module}.tla", work)
     tlapm = f"{tlaps}/bin/tlapm"
-    (work / "version").write_text(f"{tlaps}\n{z3}\n")
+    metadata = f"{revision()}\n{tlaps}\n{z3}\n"
+    print(metadata, end="")
+    (work / "version").write_text(metadata)
     path = f"{z3}/bin:{tlaps}/lib/tlaps/bin:{os.environ['PATH']}"
     for module, expected in EXPECTED.items():
         check_coverage(tlapm, work, module, expected)

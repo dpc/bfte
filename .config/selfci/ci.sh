@@ -42,10 +42,16 @@ case "$SELFCI_JOB_NAME" in
   main)
     selfci job start "lint"
     selfci job start "cargo"
+    selfci job start "formal"
     ;;
 
   cargo)
     job_cargo
+    ;;
+
+  formal)
+    selfci step start "bounded consensus safety and fork replay"
+    nix develop -c bash formal/suite.sh ci
     ;;
 
   lint)

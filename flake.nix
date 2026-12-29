@@ -88,7 +88,7 @@
         legacyPackages = multiBuild;
 
         devShells = flakeboxLib.mkShells {
-          packages = [ ];
+          packages = [ pkgs.python3 ];
         };
       }
     );

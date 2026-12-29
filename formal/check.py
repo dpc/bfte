@@ -1,6 +1,7 @@
 """Run with python3 formal/check.py. Preserve inputs, logs and TLC JSON in /tmp."""
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -15,6 +16,14 @@ def output(*args):
     return subprocess.check_output(args, cwd=HERE, text=True).strip()
 
 
+def revision():
+    if tested := os.getenv("SELFCI_TESTED_COMMIT_ID"):
+        return tested
+    if (HERE.parent / ".jj").exists():
+        return output("jj", "log", "-r", "@", "--no-graph", "-T", "commit_id")
+    return output("git", "rev-parse", "HEAD")
+
+
 class Runner:
     def __init__(self):
         self.root = Path(tempfile.mkdtemp(prefix="bfte-tlc-"))
@@ -25,10 +34,7 @@ class Runner:
         ).splitlines()
         self.java = f"{jre}/bin/java"
         self.jar = jar
-        if (HERE.parent / ".jj").exists():
-            rev = output("jj", "log", "-r", "@", "--no-graph", "-T", "commit_id")
-        else:
-            rev = output("git", "rev-parse", "HEAD")
+        rev = revision()
         metadata = f"{rev}\n{output(self.java, '--version')}\n{jar}\n"
         print(metadata, end="")
         (self.root / "version").write_text(metadata)
@@ -39,6 +45,7 @@ class Runner:
         for source in HERE.glob("*.tla"):
             shutil.copy(source, work)
         (work / "run.cfg").write_text(config)
+        print(f"{case} ({module}): {' '.join(config.split())}", flush=True)
         command = [
             self.java, "-XX:+UseParallelGC", "-Xmx1g", "-jar", self.jar,
             "-workers", "1", "-fp", "0", "-seed", "1", "-config", "run.cfg",
@@ -75,7 +82,7 @@ class Runner:
             if len(states) < 2 or len(data["action"]) != len(states) - 1:
                 raise RuntimeError(f"incomplete trace: {trace}")
         elapsed = time.monotonic() - start
-        print(f"{case}: {expected or 'exhausted'}, {counts[2]} distinct, "
+        print(f"{case}: {expected or 'exhausted'}, {counts[1]} generated, {counts[2]} distinct, "
               f"depth {depth[1]}, {elapsed:.2f}s", flush=True)
         return states
 

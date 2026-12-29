@@ -78,7 +78,7 @@ def rust(root, model):
     (work / "model.json").write_text(json.dumps(model))
     with (work / "rust.log").open("w") as log:
         subprocess.run(
-            ["cargo", "test", "-p", "bfte-consensus-tests", "--test", "adversarial",
+            ["cargo", "test", "--locked", "-p", "bfte-consensus-tests", "--test", "adversarial",
              "--", "--ignored", "--exact", "support::fork::replay_fork", "--nocapture"],
             env=dict(os.environ, BFTE_TRACE_DIR=str(work)), cwd=HERE.parent,
             stdout=log, stderr=subprocess.STDOUT, timeout=180, check=True,

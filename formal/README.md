@@ -1,5 +1,10 @@
 # BFTE safety checks
 
+* `nix develop -c bash formal/suite.sh ci` runs the SelfCI `formal` job:
+  tiny safety checks, mutants, covers and bidirectional fork replay.
+* `nix develop -c bash formal/suite.sh full` adds pacing, membership,
+  real-horizon adversarial replay and TLAPS. Run this separately from CI.
+
 `python3 formal/prove.py` uses TLAPS (Zenon and Z3) to prove honest
 quorum intersection for any finite nonempty committee with fewer than
 one-third faulty members. Given `SingleChoice` and `Exclusive`, it proves

@@ -76,7 +76,7 @@ def main():
             print(output(tool, "--version"), file=version)
     with (runner.root / "rust.log").open("w") as log:
         subprocess.run(
-            ["cargo", "test", "-p", "bfte-consensus-tests", "--test", "adversarial"],
+            ["cargo", "test", "--locked", "-p", "bfte-consensus-tests", "--test", "adversarial"],
             env=dict(os.environ, BFTE_ADVERSARIAL_DIR=str(runner.root),
                      BFTE_TRACE_REVISION=revision),
             cwd=HERE.parent, stdout=log, stderr=subprocess.STDOUT, timeout=180, check=True,
