@@ -1,5 +1,5 @@
 ------------------------------ MODULE BfteCore ------------------------------
-EXTENDS Naturals, Sequences, FiniteSets
+EXTENDS Quorums, Sequences
 
 \* Immutable object IDs determine committee, payload, round and parent.
 CONSTANTS Blocks, MaxRound, Anchor, Round(_), Parent(_), Leader(_),
@@ -11,7 +11,7 @@ Peers == 0..3
 Faulty == {1}
 Honest == Peers \ Faulty
 N == Cardinality(Peers)
-Quorum == N - ((N - 1) \div 3)
+Quorum == Threshold(Peers)
 Base == IF Anchor = <<>> THEN 0 ELSE 1
 Rounds == Base..MaxRound
 Real == Blocks \ {Anchor[i] : i \in DOMAIN Anchor}
@@ -29,8 +29,8 @@ Items(c) == {c[i] : i \in DOMAIN c}
 Tip(c) == IF c = <<>> THEN "-" ELSE c[Len(c)]
 Boundary(c) == IF c = <<>> THEN 0 ELSE Round(Tip(c)) + 1
 Prefix(c,d) == Len(c) <= Len(d) /\ c = SubSeq(d,1,Len(c))
-Signers(v,b) == {i \in Peers : <<i,b>> \in v}
-QC(v,b) == Cardinality(Signers(v,b)) >= Quorum
+Signers(v,b) == Voters(Peers,v,b)
+QC(v,b) == Certified(Peers,v,b)
 Signed(i,v) == {b \in Objects : <<i,b>> \in v}
 At(bs,r) == {b \in bs : Round(b) = r}
 Pins == Items(Anchor)
@@ -231,9 +231,27 @@ Provenance == \A p \in Honest :
 
 \* Include even locally signed but not yet released facts.
 Possible == released \cup UNION {{p} \X db[p].signed : p \in Honest}
-UniqueQC == \A r \in Rounds :
-    Cardinality({b \in At(Real,r) : QC(Possible,b)}) <= 1
-NoDualQC == \A r \in Rounds : ~(QC(Possible,Dummy(r)) /\ QC(Possible,Final(r)))
+LocalSigning == \A r \in Rounds :
+    /\ SingleChoice(Peers,Faulty,Possible,At(Real,r))
+    /\ Exclusive(Peers,Faulty,Possible,Dummy(r),Final(r))
+UniqueQC == \A r \in Rounds : Unique(Peers,Possible,At(Real,r))
+NoDualQC == \A r \in Rounds : NoDual(Peers,Possible,Dummy(r),Final(r))
+
+\* A later vote may use a proposal accepted before a tip change.
+\* Check its original parent and skipped rounds, not today's tip.
+Justified(b) ==
+    LET a == Parent(b)
+        start == IF a = Tip(Anchor) THEN Base ELSE Round(a)+1
+    IN /\ a = Tip(Anchor) \/ (a \in Real /\ QC(Possible,a))
+       /\ start <= Round(b)
+       /\ \A r \in Rounds : start <= r /\ r < Round(b) => QC(Possible,Dummy(r))
+
+GapEvidence == \A p \in Honest :
+    LET s == db[p]
+    IN /\ Boundary(s.chain) <= s.round
+       /\ \A r \in Rounds :
+            r < s.round /\ At(Items(s.chain),r) = {} => QC(Possible,Dummy(r))
+       /\ \A b \in s.proposals : Justified(b)
 
 CertifiedOutput == \A p \in Honest :
     LET s == db[p]

@@ -1,4 +1,14 @@
-# Bounded BFTE safety checks
+# BFTE safety checks
+
+`python3 formal/prove.py` uses TLAPS (Zenon and Z3) to prove honest
+quorum intersection for any finite nonempty committee with fewer than
+one-third faulty members. Given `SingleChoice` and `Exclusive`, it proves
+unique real notarization and dummy/finality exclusion per round. TLC checks
+these signing premises and parent and skip evidence (`GapEvidence`) on
+bounded schedules. Preservation by all transitions, ancestry above finality
+and append-only recovery remain unproved.
+
+## Bounded checks
 
 Run `python3 formal/check.py` from the repository root with Nix flakes enabled.
 `tools.nix` uses the flake’s locked JRE and pins TLC 1.8.0 by digest. The
