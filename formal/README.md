@@ -98,8 +98,16 @@ proofs. `StorageInit` and `StorageStep` preserve these facts under `Model`
 and `Pinned`. To derive `CertifiedOutput`, `LocalOutput` also requires
 `RootLink`: if a pin exists, it is the only anchor block and its parent
 is "-". The proof covers availability of symbolic IDs. It does not
-establish byte availability or implementation durability. Full signature
-provenance and Rust refinement remain open.
+establish byte availability or implementation durability.
+
+In `Origins.tla`, `OriginsInit` and `OriginsStep` strengthen the storage
+invariant under `Model` and `Pinned`. `ConcreteOrigins` and `ConcreteTypes`
+derive the full `BfteCore` predicates `Provenance` and `TypeOK`. Local votes,
+proofs, and finality evidence use only released signatures or the local
+peer's own signatures. Each authorized round lies below the peer's round
+and has an archived block, even after chain replacement. `TypeOK` permits both
+the round and processed cursors to be as high as `MaxRound + 1`. The proofs cover states and
+steps for `Signing.Next` and stutter; they do not establish Rust refinement.
 
 ## Bounded checks
 
