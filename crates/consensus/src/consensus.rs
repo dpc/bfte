@@ -17,6 +17,8 @@ mod instance_tests;
 #[cfg(test)]
 mod membership_tests;
 mod timestamps;
+#[cfg(test)]
+mod timestamps_tests;
 mod version;
 
 use std::collections::BTreeMap;

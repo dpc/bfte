@@ -1,3 +1,6 @@
+use std::sync::Arc;
+use std::time::Duration;
+
 use bfte_consensus::consensus::Consensus;
 use bfte_consensus_core::block::{BlockHeader, BlockPayloadRaw, BlockRound};
 use bfte_consensus_core::consensus_params::ConsensusParams;
@@ -193,9 +196,9 @@ async fn join_preserves_vote_domain_and_excludes_legacy_transport() {
         .bind()
         .await
         .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+    tokio::time::timeout(Duration::from_secs(10), async {
         assert!(client.connect(id, b"bfte-p2p-v1").await.is_err());
-        let db = std::sync::Arc::new(Database::new_in_memory().await.unwrap());
+        let db = Arc::new(Database::new_in_memory().await.unwrap());
         let pool = ConnectionPool::new(db.clone(), client.clone(), invite.federation_id()).await;
         let joined = Node::consensus_join_static(db.clone(), &invite, client.clone())
             .await

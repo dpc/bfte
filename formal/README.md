@@ -94,8 +94,8 @@ starting from processed genesis and covering rounds 1–7 with an authentication
 horizon of 32. The adapter verifies leaders
 3,1,1,0,3,2,2,3 against the actual committee. A=0, D=1 (faulty), B=2, C=3.
 
-X1/X3 use ABD votes; Y2/Y4 use BCD votes. B votes normally then times out in
-rounds 1–3, imports X1 and then rewinds to Y2. After GST, D goes silent.
+X1 and X3 use votes from A, B, and D. Y2 and Y4 use votes from B, C, and D.
+B votes normally then times out in rounds 1–3, imports X1 and then rewinds to Y2. After GST, D goes silent.
 The schedule drops D's undelivered packets and retains archived signatures.
 B has pending work for round 5. The schedule does not model RPCs, require
 a particular driver timeout trigger, or establish fair or unbounded progress.

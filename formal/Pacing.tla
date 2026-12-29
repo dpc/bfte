@@ -18,10 +18,10 @@ Genesis == <<"G0">>
 \* puts A's module item in round 3. W5 and W6 are available successors.
 Chain == <<"X1","X2",IF Scenario = "include" THEN "Item3" ELSE "X3","X4","W5","W6">>
 DomainBlocks == Items(Chain) \cup Items(Genesis)
-Dum(r) == <<"D1","D2","D3","D4","D5","D6">>[r]
+DummyBlock(r) == <<"D1","D2","D3","D4","D5","D6">>[r]
 Fin(r) == <<"F1","F2","F3","F4","F5","F6">>[r]
 Height(b) == IF b = "G0" THEN 0 ELSE CHOOSE r \in 1..6 :
-                  b \in {Chain[r],Dum(r),Fin(r)}
+                  b \in {Chain[r],DummyBlock(r),Fin(r)}
 Prev(b) == IF b = "G0" THEN "-"
            ELSE IF Height(b) = 1 \/ (~Full /\ Height(b) <= 5) THEN "G0"
            ELSE Chain[Height(b)-1]

@@ -1,5 +1,6 @@
 use std::ops;
 
+use bincode::error::DecodeError;
 use bincode::{Decode, Encode};
 use serde::{Deserialize, Serialize};
 
@@ -39,19 +40,16 @@ impl TryFrom<Vec<PeerPubkey>> for PeerSet {
 }
 
 impl<C> Decode<C> for PeerSet {
-    fn decode<D: bincode::de::Decoder<Context = C>>(
-        decoder: &mut D,
-    ) -> Result<Self, bincode::error::DecodeError> {
+    fn decode<D: bincode::de::Decoder<Context = C>>(decoder: &mut D) -> Result<Self, DecodeError> {
         let count = usize::decode(decoder)?;
         if !(1..=crate::num_peers::MAX_PEERS).contains(&count) {
-            return Err(bincode::error::DecodeError::Other("Invalid committee size"));
+            return Err(DecodeError::Other("Invalid committee size"));
         }
         let mut keys = Vec::with_capacity(count);
         for _ in 0..count {
             keys.push(PeerPubkey::decode(decoder)?);
         }
-        Self::try_from(keys)
-            .map_err(|err| bincode::error::DecodeError::OtherString(err.to_string()))
+        Self::try_from(keys).map_err(|err| DecodeError::OtherString(err.to_string()))
     }
 }
 

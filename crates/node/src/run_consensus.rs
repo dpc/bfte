@@ -21,7 +21,7 @@ use bfte_util_error::fmt::FmtCompact as _;
 use bfte_util_fmt_opt::AsFmtOption as _;
 use snafu::{ResultExt as _, Whatever};
 use tokio::select;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use tracing::{debug, info, instrument, trace, warn};
 
@@ -167,10 +167,7 @@ impl Node {
         Ok(())
     }
 
-    async fn wait_for_application(
-        mut ack: tokio::sync::watch::Receiver<BlockRound>,
-        round: BlockRound,
-    ) {
+    async fn wait_for_application(mut ack: watch::Receiver<BlockRound>, round: BlockRound) {
         // Do not race too much ahead over what node-app was able to process.
         let Ok(_) = ack
             .wait_for(|node_app_ack| {

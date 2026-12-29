@@ -9,6 +9,7 @@ use bfte_consensus_core::timestamp::Timestamp;
 use bfte_db::Database;
 
 use super::{Consensus, OpenError};
+use crate::tables::{cons_params, cons_params_schedule};
 
 fn params(count: usize) -> ConsensusParams {
     let mut params = ConsensusParams::new_test_dummy();
@@ -160,7 +161,7 @@ async fn shorter_delay_cannot_overwrite_or_overtake_pending_membership() {
         db.read_with_expect(|ctx| {
             assert!(ctx.is_round_authenticated((limit - 1).into())?);
             assert!(!ctx.is_round_authenticated(limit.into())?);
-            let table = ctx.open_table(&crate::tables::cons_params::TABLE)?;
+            let table = ctx.open_table(&cons_params::TABLE)?;
             assert_eq!(
                 table.get(&intermediate.hash())?.unwrap().value(),
                 intermediate
@@ -237,7 +238,7 @@ async fn malformed_committee_is_not_normalized_on_decode_or_reopen() {
             TableDefinition::new("cons_params");
         db.write_with_expect(|ctx| {
             ctx.open_table(&table)?.insert(&hash, &legacy)?;
-            ctx.open_table(&crate::tables::cons_params_schedule::TABLE)?
+            ctx.open_table(&cons_params_schedule::TABLE)?
                 .insert(&BlockRound::ZERO, &hash)?;
             Ok(())
         })

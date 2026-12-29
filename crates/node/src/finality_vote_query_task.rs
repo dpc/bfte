@@ -13,6 +13,7 @@ use bfte_util_error::fmt::FmtCompact as _;
 use bfte_util_error::{Whatever, WhateverResult};
 use n0_future::task::AbortOnDropHandle;
 use snafu::{OptionExt as _, ResultExt as _, whatever};
+use tokio::sync::mpsc;
 use tracing::{debug, instrument};
 
 use crate::rpc::ClientRpcExt as _;
@@ -177,7 +178,7 @@ impl Node {
     >(
         consensus: &Consensus,
         recovery: &tokio::sync::Mutex<()>,
-        submissions: &tokio::sync::mpsc::Sender<BlockSubmission>,
+        submissions: &mpsc::Sender<BlockSubmission>,
         peer: PeerIdx,
         response: WaitNotarizedBlockResponse,
         fetch: impl FnMut(HistoryBlockRequest) -> F + Send,

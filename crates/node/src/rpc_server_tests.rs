@@ -8,15 +8,20 @@ use std::time::Duration;
 use bfte_consensus::consensus::Consensus;
 use bfte_consensus_core::block::{BlockHeader, BlockPayloadRaw, BlockRound};
 use bfte_consensus_core::consensus_params::ConsensusParams;
-use bfte_consensus_core::msg::{WaitNotarizedBlockRequest, WaitNotarizedBlockResponse};
+use bfte_consensus_core::msg::{
+    WaitNotarizedBlockRequest, WaitNotarizedBlockResponse, WaitVoteResponse,
+};
 use bfte_consensus_core::peer::{PeerIdx, PeerSeckey};
 use bfte_consensus_core::peer_set::PeerSet;
-use bfte_consensus_core::signed::{Notarized, Signable as _};
+use bfte_consensus_core::signed::{Notarized, Signable as _, Signed};
 use bfte_consensus_core::timestamp::Timestamp;
 use bfte_consensus_core::ver::ConsensusVersion;
 use bfte_db::Database;
+use tokio::sync::{Mutex, Notify, oneshot};
+use tokio::task::JoinSet;
 
 use crate::rpc_server::RpcServer;
+use crate::run_consensus::RoundEvent;
 
 /// A single-member committee can certify both a proposal and a later timeout.
 struct Fixture {
@@ -291,7 +296,7 @@ async fn replay_after_pull(fixture: Fixture, rounds: [u64; 3], fork: Option<Bloc
     };
     let mut tasks = JoinSet::new();
     tasks.spawn(async move { proposal(false) });
-    let processed = Arc::new(tokio::sync::Notify::new());
+    let processed = Arc::new(Notify::new());
     let requested_dummy = AtomicBool::new(false);
     let mut minima = vec![];
     let mut retired = Vec::new();
@@ -305,7 +310,7 @@ async fn replay_after_pull(fixture: Fixture, rounds: [u64; 3], fork: Option<Bloc
             minima.push(min);
             let initial = minima.len() == 1;
             let mut pulls = JoinSet::new();
-            let (worker, dropped) = tokio::sync::oneshot::channel::<()>();
+            let (worker, dropped) = oneshot::channel::<()>();
             pulls.spawn(async move {
                 let _worker = worker;
                 std::future::pending::<()>().await;
@@ -334,7 +339,7 @@ async fn replay_after_pull(fixture: Fixture, rounds: [u64; 3], fork: Option<Bloc
                         payload: BlockPayloadRaw::empty(),
                     };
                     let block = chain[usize::from(min != BlockRound::ZERO)];
-                    let lock = tokio::sync::Mutex::new(());
+                    let lock = Mutex::new(());
                     if fork.is_some() {
                         for bad in [None, Some(certified(chain[0]))] {
                             let result = crate::Node::process_block_pull(
@@ -394,7 +399,7 @@ async fn replay_after_pull(fixture: Fixture, rounds: [u64; 3], fork: Option<Bloc
 async fn driver_observes_external_advance_with_empty_or_pending_tasks() {
     for pending in [false, true] {
         let fixture = Fixture::new().await;
-        let mut tasks = tokio::task::JoinSet::new();
+        let mut tasks = JoinSet::new();
         if pending {
             tasks.spawn(std::future::pending());
         } else {
@@ -404,12 +409,12 @@ async fn driver_observes_external_advance_with_empty_or_pending_tasks() {
             let key = fixture.key;
             let id = fixture.consensus.federation_id();
             let reply = tasks.spawn(async move {
-                crate::run_consensus::RoundEvent::Vote {
+                RoundEvent::Vote {
                     peer_idx: PeerIdx::MIN,
                     peer_pubkey: key.pubkey(),
                     only_dummy: true,
-                    resp: bfte_consensus_core::msg::WaitVoteResponse::Proposal {
-                        block: bfte_consensus_core::signed::Signed::new_sign(id, block, key),
+                    resp: WaitVoteResponse::Proposal {
+                        block: Signed::new_sign(id, block, key),
                         payload: BlockPayloadRaw::empty(),
                     },
                 }
@@ -422,7 +427,7 @@ async fn driver_observes_external_advance_with_empty_or_pending_tasks() {
             &fixture.consensus,
             BlockRound::ZERO,
             tasks,
-            |_, _| tokio::task::JoinSet::new(),
+            |_, _| JoinSet::new(),
             |_, _| -> std::future::Pending<_> { panic!("Unexpected dummy retry") },
         ));
         let flag = Arc::new(WakeFlag::default());
@@ -485,7 +490,7 @@ async fn ready_self_proposal_precedes_ready_late_pull() {
                 block: Notarized::new(late, [(peer_idx, late.sign_with(id, key))]),
                 payload: BlockPayloadRaw::empty(),
             };
-            let (tx, rx) = tokio::sync::oneshot::channel();
+            let (tx, rx) = oneshot::channel();
             assert!(
                 submissions
                     .try_send((PulledBlocks::Live(peer_idx, response), tx))

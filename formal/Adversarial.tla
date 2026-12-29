@@ -11,10 +11,10 @@ Adversary == {3}
 DomainBlocks == {x[1] : x \in Items(Names)}
 Prev(b) == (CHOOSE x \in Items(Names) : x[1] = b)[2]
 Lead(r) == Trace.header.leaders[r+1]
-Dum(r) == "D" \o ToString(r)
+DummyBlock(r) == "D" \o ToString(r)
 Fin(r) == "F" \o ToString(r)
-Heights == [b \in DomainBlocks \cup {Dum(r) : r \in Rounds} \cup {Fin(r) : r \in Rounds}
-            |-> CHOOSE r \in Rounds : b \in {"X" \o ToString(r), Dum(r), Fin(r)}]
+Heights == [b \in DomainBlocks \cup {DummyBlock(r) : r \in Rounds} \cup {Fin(r) : r \in Rounds}
+            |-> CHOOSE r \in Rounds : b \in {"X" \o ToString(r), DummyBlock(r), Fin(r)}]
 Height(b) == Heights[b]
 
 View(s) == [round |-> s.round, chain |-> s.chain, output |-> s.output,
