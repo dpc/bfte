@@ -119,6 +119,34 @@ trace, and the signatures stay in the envelope. Rust need not reverify a
 retained certificate on activation. The checks do not prove certificate
 availability, signing discipline, or Rust refinement.
 
+\`SignDomain.tla\` models one durable trace per stable key. Each signing step
+uses the old view and tentative tip. At the current clock, a new choice must
+extend that tip. Raising the tip requires a real certificate and can only
+shorten or empty the trailing gap. A dummy quorum advances the clock by one.
+
+In \`SignSteps.tla\`, we prove that \`LocalSupport\` holds at acceptance and
+survives tip changes, without requiring a gap-proof guard on proposals. Every
+ordinary signature, including the leader's, has a stored choice. Finality
+requires stored authorization, which checks for a dummy decision, including
+one made in the same step. Restart preserves all four ghost components:
+choices, dummy decisions, authorizations, and possible signatures.
+
+\`SigningRules\` derives \`LocalRules\` from distinct, round-tagged statement
+kinds, the local committee's historical fault budget, and \`Origins\` for each
+nonfaulty member. A single trace must cover all of that key's nonfaulty
+signatures in \`v\`, even if the key leaves and rejoins. Faulty-round facts
+require no such witness. The signing proof requires only that its old views
+belong to \`Views\`; it does not require \`ViewTrace\`. The rotation fixture
+checks synchronized view and signer traces for both committees and rejects
+forgotten decisions, conflicting choices, dual authorization, and
+unauthenticated progress.
+
+To compose these local proofs into a global execution, we still need to link
+each key to its own view trace, derive signature origins and verification
+witnesses at each prefix, and prove that installing lower finality cannot
+drop a higher tentative tip. Neither proof tracks actual signature
+availability or pruning of signing state in Rust.
+
 Before TLAPS, `prove.py` runs a one-state TLC fixture (`Rotation.tla`)
 against the shared `RoundDomain` and `DynamicDomain` predicates. Two
 traces import sparse outputs at rounds 4 and 8, with disjoint committees

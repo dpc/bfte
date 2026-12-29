@@ -106,8 +106,75 @@ Intermediate ==
     IN /\ Batch(votes)!ViewStep(Start,both)
        /\ ~Batch(votes \ {<<1,4>>})!ViewStep(Start,both)
 
+
+\* Give the two proposals at round four the same parent.
+StatementRound(b) ==
+    IF b >= 200 THEN b-200 ELSE IF b >= 100 THEN b-100 ELSE IF b = 44 THEN 4 ELSE b
+StatementParent(b) == IF b = 44 THEN 0 ELSE Prev(b)
+S(votes) == INSTANCE SignDomain WITH
+    Base <- 1, Root <- 0, Real <- {4,8,44}, Round <- StatementRound, Parent <- StatementParent,
+    Dummy <- Skip, Final <- Seal, Members <- Roster, Faults <- Bad, v <- votes,
+    Delay <- 4, InitialSnapshot <- Old, Absent <- <<>>, Effects <- Writes,
+    Views <- Observers, Signers <- KeysOf
+
+Signer(tip,r,c,d,a,w) ==
+    [pace |-> [tip |-> tip, clock |-> r],
+     book |-> [choices |-> c, dummy |-> d, auth |-> a, signed |-> w]]
+Blank(tip,r) == Signer(tip,r,{},{},{},{})
+Timeouts == {1,2,3}
+Skips == {Skip(r) : r \in Timeouts}
+Proposed == Signer(0,4,{4},Timeouts,{},Skips)
+Authorized == Signer(4,5,{4},Timeouts,{4},Skips \cup {4})
+Sealed == [Authorized EXCEPT !.book.signed = @ \cup {Seal(4)}]
+OldTrace == [j \in 0..13 |->
+    IF j < 4 THEN Signer(0,j+1,{},1..j,{},{Skip(r) : r \in 1..j})
+    ELSE IF j < 8 THEN <<Proposed,Proposed,Authorized,Sealed>>[j-3]
+    ELSE IF j <= 10 THEN Sealed
+    ELSE Signer(4,j-5,{4},Timeouts \cup (5..(j-6)),{4},
+                Sealed.book.signed \cup {Skip(r) : r \in 5..(j-6)})]
+OldViews == [j \in 0..13 |-> IF j = 0 THEN Pinned ELSE IF j < 8 THEN Start
+                           ELSE IF j = 8 THEN Sparse ELSE IF j = 9 THEN Written ELSE Ready]
+NewTrace == [j \in 0..11 |->
+    IF j < 3 THEN Blank(0,1)
+    ELSE IF j < 7 THEN Blank(4,5)
+    ELSE IF j < 10 THEN Blank(4,j-1)
+    ELSE IF j = 10 THEN Signer(4,8,{8},{},{},{8})
+    ELSE Signer(8,9,{8},{},{8},{8,Seal(8)})]
+NewViews == [j \in 0..11 |-> Slow[IF j < 7 THEN j ELSE 6]]
+Signing ==
+    /\ S(Votes)!SignConfig
+    /\ S(Votes)!ViewTrace(OldViews,13) /\ S(Votes)!ViewTrace(NewViews,11)
+    /\ \A i \in {1,2,3} :
+          /\ S(Votes)!SignTrace(i,OldViews,OldTrace,13)
+          /\ S(Votes)!Covers(i,OldTrace[13].book)
+    /\ \A i \in {5,6,7} :
+          /\ S(Votes)!SignTrace(i,NewViews,NewTrace,11)
+          /\ S(Votes)!Covers(i,NewTrace[11].book)
+    /\ S(Votes)!SignStep(5,Ready,Blank(0,7),Blank(4,7))
+
+SignGuards ==
+    LET dual == [Authorized EXCEPT !.book.dummy = @ \cup {4}]
+        conflict == [Proposed EXCEPT !.book.choices = @ \cup {44}]
+        stale == [NewTrace[9] EXCEPT !.pace.tip = 0]
+    IN
+    /\ ~S(Votes)!SignStep(1,Start,Proposed,OldTrace[3])
+    /\ ~S(Votes)!SignStep(1,Start,Proposed,conflict)
+    /\ ~S(Votes)!SignStep(1,Start,Proposed,dual)
+    /\ ~S(Votes)!SignStep(1,Start,Authorized,[Authorized EXCEPT !.book.auth = {}])
+    /\ ~S(Votes)!SignStep(1,Start,Proposed,[Proposed EXCEPT !.book.signed = @ \cup {Seal(4)}])
+    /\ ~S(Votes)!SignStep(1,Start,OldTrace[3],[OldTrace[3] EXCEPT !.book.signed = @ \cup {4}])
+    /\ ~S(Votes)!SignStep(1,Sparse,Authorized,Sealed)
+    /\ ~S(Votes)!SignStep(5,Ready,stale,[NewTrace[10] EXCEPT !.pace.tip = 0])
+    /\ ~S(Votes)!SignStep(1,Ready,NewTrace[9],NewTrace[10])
+    /\ ~S(Votes)!SignStep(5,Written,NewTrace[9],NewTrace[10])
+    /\ ~S(Votes)!SignStep(5,Written,Blank(4,5),Blank(8,9))
+    /\ ~S(Votes \ {<<1,Skip(7)>>})!SignStep(5,Ready,NewTrace[8],NewTrace[9])
+    /\ ~S(Votes \ {<<1,4>>})!SignStep(1,Start,Proposed,Authorized)
+    /\ ~S(Votes \ {<<1,4>>})!SignStep(5,Start,Blank(0,1),Blank(4,5))
+
 VARIABLE checked
 Init == checked = TRUE
 Next == UNCHANGED checked
 Controls == checked /\ Positive /\ Timing /\ Certificates /\ Intermediate
+            /\ Signing /\ SignGuards
 ====
