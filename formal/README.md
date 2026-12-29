@@ -3,10 +3,16 @@
 `python3 formal/prove.py` uses TLAPS (Zenon and Z3) to prove honest
 quorum intersection for any finite nonempty committee with fewer than
 one-third faulty members. Given `SingleChoice` and `Exclusive`, it proves
-unique real notarization and dummy/finality exclusion per round. TLC checks
-these signing premises and parent and skip evidence (`GapEvidence`) on
-bounded schedules. Preservation by all transitions, ancestry above finality
-and append-only recovery remain unproved.
+unique real notarization and dummy/finality exclusion per round.
+
+`Ancestry.tla` also assumes every honest real vote has a notarized parent
+or the common root and dummy certificates for skipped rounds. Given these
+facts in one signature history, every higher notarization descends from
+each finalized block, even if the lower certificate forms later. Complete
+parent-linked notarized outputs ending at the root or a finalized tip agree
+up to the shorter length. TLC checks related premises on bounded schedules;
+preservation by all actions, model refinement and append-only recovery
+remain unproved.
 
 ## Bounded checks
 

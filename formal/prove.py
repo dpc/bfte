@@ -8,7 +8,7 @@ from pathlib import Path
 
 from check import HERE, output
 
-EXPECTED = 55
+EXPECTED = {"Quorums": 0, "Intersection": 55, "Ancestry": 171}
 
 
 def check_coverage(tlapm, work, module, expected):
@@ -74,24 +74,26 @@ def main():
         "nix", "build", "--impure", "--no-link", "--print-out-paths",
         "-f", "tools.nix", "tlaps", "z3",
     ).splitlines()
-    for name in ("Quorums.tla", "Intersection.tla"):
-        shutil.copy(HERE / name, work)
+    for module in EXPECTED:
+        shutil.copy(HERE / f"{module}.tla", work)
     tlapm = f"{tlaps}/bin/tlapm"
-    check_coverage(tlapm, work, "Quorums", 0)
-    check_coverage(tlapm, work, "Intersection", EXPECTED)
     (work / "version").write_text(f"{tlaps}\n{z3}\n")
     path = f"{z3}/bin:{tlaps}/lib/tlaps/bin:{os.environ['PATH']}"
-    log = work / "toolbox.log"
-    with log.open("w") as stream:
-        subprocess.run(
-            [tlapm, "--toolbox", "0", "0", "--nofp", "Intersection.tla"],
-            cwd=work, env=dict(os.environ, PATH=path), stderr=stream,
-            timeout=90, check=True,
-        )
-    count = verify(log.read_text())
-    if count != EXPECTED:
-        raise ValueError(f"expected {EXPECTED} obligations, got {count}")
-    print(f"Intersection: {count} obligations discharged")
+    for module, expected in EXPECTED.items():
+        check_coverage(tlapm, work, module, expected)
+        if not expected:
+            continue
+        log = work / f"{module}.log"
+        with log.open("w") as stream:
+            subprocess.run(
+                [tlapm, "--toolbox", "0", "0", "--nofp", f"{module}.tla"],
+                cwd=work, env=dict(os.environ, PATH=path), stderr=stream,
+                timeout=90, check=True,
+            )
+        count = verify(log.read_text())
+        if count != expected:
+            raise ValueError(f"expected {expected} obligations, got {count}")
+        print(f"{module}: {count} obligations discharged")
 
 
 if __name__ == "__main__":
