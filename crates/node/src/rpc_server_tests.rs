@@ -212,3 +212,145 @@ async fn current_round_dummy_wakes_pending_rpc() {
         .unwrap();
     assert_eq!(response.block.inner, dummy);
 }
+
+/// A single pull source must suffice even when two dummy rounds hid the
+/// leader's ancestors and its proposal arrives before either certificate.
+#[tokio::test(flavor = "multi_thread")]
+async fn driver_replays_proposal_after_pulling_multiple_parents() {
+    use bfte_consensus_core::msg::WaitVoteResponse;
+    use bfte_consensus_core::signed::Signed;
+    use tokio::task::JoinSet;
+
+    use crate::run_consensus::RoundEvent;
+
+    let fixture = Fixture::new().await;
+    let mut prev = None;
+    let chain = [0, 1, 2].map(|r| {
+        let block = BlockHeader::builder()
+            .consensus_params(&fixture.params)
+            .round(BlockRound::new(r))
+            .payload(&BlockPayloadRaw::empty())
+            .timestamp(Timestamp::ZERO)
+            .maybe_prev(prev)
+            .build();
+        prev = Some(block);
+        block
+    });
+    for parent in &chain[..2] {
+        fixture
+            .deliver(BlockHeader::new_dummy(parent.round, &fixture.params))
+            .await;
+    }
+    let key = fixture.key;
+    let peer_idx = PeerIdx::MIN;
+    let proposal = move |only_dummy| RoundEvent::Vote {
+        peer_idx,
+        peer_pubkey: key.pubkey(),
+        only_dummy,
+        resp: WaitVoteResponse::Proposal {
+            block: Signed::new_sign(chain[2], key),
+            payload: BlockPayloadRaw::empty(),
+        },
+    };
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move { proposal(false) });
+    let processed = Arc::new(tokio::sync::Notify::new());
+    let requested_dummy = AtomicBool::new(false);
+    let mut tips = vec![];
+    let driver = crate::Node::run_consensus_round_loop(
+        &fixture.consensus,
+        chain[2].round,
+        tasks,
+        |tip| {
+            tips.push(tip);
+            let mut pulls = JoinSet::new();
+            if tip != Some(chain[1]) {
+                let processed = processed.clone();
+                pulls.spawn(async move {
+                    if tip.is_none() {
+                        processed.notified().await;
+                    }
+                    let block = chain[usize::from(tip.is_some())];
+                    RoundEvent::Notarized {
+                        peer_idx,
+                        resp: WaitNotarizedBlockResponse {
+                            block: Notarized::new(block, [(peer_idx, block.sign_with(key))]),
+                            payload: BlockPayloadRaw::empty(),
+                        },
+                    }
+                });
+            }
+            pulls
+        },
+        |_, _| {
+            assert!(!requested_dummy.swap(true, Ordering::SeqCst));
+            processed.notify_one();
+            async move { proposal(true) }
+        },
+    );
+    tokio::time::timeout(Duration::from_secs(3), driver)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(tips, [None, Some(chain[0]), Some(chain[1])]);
+    assert_eq!(
+        fixture
+            .consensus
+            .get_prev_notarized_block(BlockRound::MAX)
+            .await,
+        Some(chain[2])
+    );
+}
+
+/// Round advancement outside the loop must wake it even with no tasks left.
+#[tokio::test(flavor = "multi_thread")]
+async fn driver_observes_external_advance_with_empty_or_pending_tasks() {
+    for pending in [false, true] {
+        let fixture = Fixture::new().await;
+        let mut tasks = tokio::task::JoinSet::new();
+        if pending {
+            tasks.spawn(std::future::pending());
+        } else {
+            // Drain one mismatched dummy-only reply before waiting. Accepting
+            // this otherwise valid proposal would advance the round locally.
+            let block = fixture.proposal().await;
+            let key = fixture.key;
+            let reply = tasks.spawn(async move {
+                crate::run_consensus::RoundEvent::Vote {
+                    peer_idx: PeerIdx::MIN,
+                    peer_pubkey: key.pubkey(),
+                    only_dummy: true,
+                    resp: bfte_consensus_core::msg::WaitVoteResponse::Proposal {
+                        block: bfte_consensus_core::signed::Signed::new_sign(block, key),
+                        payload: BlockPayloadRaw::empty(),
+                    },
+                }
+            });
+            while !reply.is_finished() {
+                tokio::task::yield_now().await;
+            }
+        }
+        let mut driver = pin!(crate::Node::run_consensus_round_loop(
+            &fixture.consensus,
+            BlockRound::ZERO,
+            tasks,
+            |_| tokio::task::JoinSet::new(),
+            |_, _| -> std::future::Pending<_> { panic!("Unexpected dummy retry") },
+        ));
+        let flag = Arc::new(WakeFlag::default());
+        let waker = Waker::from(flag.clone());
+        assert!(
+            driver
+                .as_mut()
+                .poll(&mut Context::from_waker(&waker))
+                .is_pending()
+        );
+        flag.notified.store(false, Ordering::SeqCst);
+        fixture.deliver(fixture.proposal().await).await;
+        assert!(flag.notified.load(Ordering::SeqCst));
+        tokio::time::timeout(Duration::from_secs(1), driver)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+}

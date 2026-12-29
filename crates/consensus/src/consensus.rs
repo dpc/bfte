@@ -27,6 +27,7 @@ use bfte_consensus_core::timestamp::Timestamp;
 use bfte_db::Database;
 use tokio::sync::watch;
 
+pub use self::handle_vote::ProcessVoteError;
 pub use self::init::*;
 
 const LOG_TARGET: &str = "bfte::consensus";

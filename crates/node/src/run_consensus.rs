@@ -4,6 +4,7 @@ use std::time::Duration;
 use std::{env, future};
 
 use backon::Retryable as _;
+use bfte_consensus::consensus::{Consensus, ProcessVoteError};
 use bfte_consensus::vote_set::VoteSet;
 use bfte_consensus_core::block::{BlockHeader, BlockPayloadRaw, BlockRound};
 use bfte_consensus_core::citem::CItem;
@@ -149,15 +150,6 @@ impl Node {
         )
         .await;
 
-        self.run_consensus_round_spawn_notarized_blocks_requests(
-            &mut round_tasks,
-            our_peer_idx,
-            round,
-            &params,
-            prev_notarized_block,
-        )
-        .await;
-
         self.run_consensus_round_spawn_timeout_vote_tasks(
             &mut round_tasks,
             our_peer_idx,
@@ -167,7 +159,17 @@ impl Node {
         )
         .await;
 
-        self.run_consensus_round_loop(round, round_tasks).await?;
+        let pool = self.connection_pool().read().await.clone();
+        Self::run_consensus_round_loop(
+            consensus,
+            round,
+            round_tasks,
+            |tip| Self::notarized_block_requests(&pool, our_peer_idx, round, &params, tip),
+            |peer_idx, peer_pubkey| {
+                Self::request_peer_vote(pool.clone(), round, peer_idx, peer_pubkey, true)
+            },
+        )
+        .await?;
 
         Ok(())
     }
@@ -241,14 +243,14 @@ impl Node {
         }
     }
 
-    async fn run_consensus_round_spawn_notarized_blocks_requests(
-        &self,
-        round_tasks: &mut JoinSet<RoundEvent>,
+    fn notarized_block_requests(
+        pool: &Arc<crate::connection_pool::ConnectionPool>,
         our_peer_idx: Option<PeerIdx>,
         round: BlockRound,
         params: &ConsensusParams,
         prev_notarized_block: Option<BlockHeader>,
-    ) {
+    ) -> JoinSet<RoundEvent> {
+        let mut pulls = JoinSet::new();
         for peer_idx in params.num_peers().peer_idx_iter() {
             if our_peer_idx.is_some_and(|our| our == peer_idx) {
                 // Skip requesting notarized block from yourself. We can't
@@ -262,8 +264,8 @@ impl Node {
                 continue;
             }
 
-            round_tasks.spawn(Self::request_peer_notarized_block(
-                self.connection_pool().read().await.clone(),
+            pulls.spawn(Self::request_peer_notarized_block(
+                pool.clone(),
                 round,
                 peer_idx,
                 *params
@@ -273,6 +275,7 @@ impl Node {
                 prev_notarized_block,
             ));
         }
+        pulls
     }
 
     async fn run_consensus_round_spawn_timeout_vote_tasks(
@@ -377,27 +380,47 @@ impl Node {
         }
     }
 
-    async fn run_consensus_round_loop(
-        &self,
+    pub(super) async fn run_consensus_round_loop<
+        F: Future<Output = RoundEvent> + Send + 'static,
+    >(
+        consensus: &Consensus,
         cur_round: BlockRound,
         mut round_tasks: JoinSet<RoundEvent>,
+        mut request_blocks: impl FnMut(Option<BlockHeader>) -> JoinSet<RoundEvent>,
+        request_dummy: impl Fn(PeerIdx, PeerPubkey) -> F,
     ) -> WhateverResult<()> {
-        let consensus = self.consensus();
-        trace!(
-            target: LOG_TARGET,
-            "Running consensus round loop…"
-        );
-
-        let current_round_rx = consensus.current_round_with_timeout_rx();
+        let mut current_round_rx = consensus.current_round_with_timeout_rx();
+        let mut votes = consensus.new_votes_rx();
+        let mut tip = consensus.get_prev_notarized_block(cur_round).await;
+        let mut pulls = request_blocks(tip);
+        let mut pending: Option<(PeerIdx, WaitVoteResponse)> = None;
         loop {
-            if current_round_rx.borrow().0 != cur_round {
-                break Ok(());
-            }
-            let event = round_tasks
-                .join_next()
-                .await
-                .expect("Always has events")
-                .whatever_context("Round logic failed")?;
+            let event = select! {
+                biased;
+                result = async { current_round_rx.wait_for(|(round, _)| *round != cur_round).await.map(drop) } => {
+                    result.whatever_context("Round watch closed")?;
+                    return Ok(());
+                }
+                Some(event) = round_tasks.join_next(), if !round_tasks.is_empty() => event,
+                Some(event) = pulls.join_next(), if !pulls.is_empty() => event,
+                result = votes.changed() => {
+                    result.whatever_context("Vote watch closed")?;
+                    // A late notarization or history install can change the parent
+                    // without changing rounds. Only restart pulls at a new tip.
+                    let next = consensus.get_prev_notarized_block(cur_round).await;
+                    if next != tip {
+                        tip = next;
+                        pulls = request_blocks(tip);
+                        if pending.as_ref().is_some_and(|(_, resp)| resp.block().does_directly_extend(tip)) {
+                            let (peer_idx, resp) = pending.take().expect("Matching proposal");
+                            if let Err(err) = consensus.process_vote_response(peer_idx, resp).await {
+                                warn!(target: LOG_TARGET, %peer_idx, err = %err.fmt_compact(), "Failed to process deferred proposal");
+                            }
+                        }
+                    }
+                    continue;
+                }
+            }.whatever_context("Round logic failed")?;
             trace!(
                 target: LOG_TARGET,
                 ?event,
@@ -407,26 +430,26 @@ impl Node {
                 RoundEvent::Vote {
                     peer_idx,
                     resp,
-                    round,
+                    only_dummy,
                     peer_pubkey,
                 } => {
                     let is_dummy = resp.block().is_dummy();
-                    if let Err(err) = consensus.process_vote_response(peer_idx, resp).await {
-                        warn!(
-                            target: LOG_TARGET,
-                            %peer_idx,
-                            err = %err.fmt_compact(),
-                            "Failed to process vote response")
+                    if resp.block().round != cur_round || (only_dummy && !is_dummy) {
+                        warn!(target: LOG_TARGET, %peer_idx, "Vote does not match request");
+                        continue;
+                    }
+                    // Only the leader can return DoesNotExtend; keep at most
+                    // its single proposal while still listening for its timeout.
+                    let proposal = resp.is_proposal().then(|| (peer_idx, resp.clone()));
+                    match consensus.process_vote_response(peer_idx, resp).await {
+                        Ok(()) => {}
+                        Err(ProcessVoteError::DoesNotExtend { .. }) => pending = proposal,
+                        Err(err) => {
+                            warn!(target: LOG_TARGET, %peer_idx, err = %err.fmt_compact(), "Failed to process vote response")
+                        }
                     }
                     if !is_dummy {
-                        round_tasks.spawn(Self::request_peer_vote(
-                            self.connection_pool().read().await.clone(),
-                            round,
-                            peer_idx,
-                            peer_pubkey,
-                            // if we already have a non-dummy vote, we only care about dummy ones
-                            true,
-                        ));
+                        round_tasks.spawn(request_dummy(peer_idx, peer_pubkey));
                     }
                 }
 
@@ -699,7 +722,7 @@ impl Node {
                 Ok(RoundEvent::Vote {
                     peer_idx,
                     resp,
-                    round,
+                    only_dummy,
                     peer_pubkey,
                 })
             }
@@ -767,7 +790,7 @@ pub(crate) enum RoundEvent {
     Vote {
         resp: WaitVoteResponse,
 
-        round: BlockRound,
+        only_dummy: bool,
         peer_idx: PeerIdx,
         peer_pubkey: PeerPubkey,
     },

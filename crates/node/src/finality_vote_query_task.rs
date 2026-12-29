@@ -156,7 +156,10 @@ impl Node {
                 .await
                 .whatever_context("Invalid certified ancestor")?;
             let block = response.block.inner;
-            if target < block.round || anchor.is_some_and(|anchor| block.round <= anchor.round) {
+            if history.is_empty() && block.round != target {
+                whatever!("Peer returned the wrong history target");
+            }
+            if anchor.is_some_and(|anchor| block.round <= anchor.round) {
                 whatever!("History does not descend toward the activated anchor");
             }
             if let Some(child) = history.last() {
