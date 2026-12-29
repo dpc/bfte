@@ -454,7 +454,7 @@ async fn driver_observes_external_advance_with_empty_or_pending_tasks() {
 async fn ready_self_proposal_precedes_ready_late_pull() {
     use bfte_consensus_core::msg::WaitVoteResponse;
     use bfte_consensus_core::signed::Signed;
-    use tokio::task::JoinSet;
+    use tokio::task::{JoinSet, LocalSet};
 
     use crate::run_consensus::{PulledBlocks, RoundEvent};
 
@@ -467,19 +467,26 @@ async fn ready_self_proposal_precedes_ready_late_pull() {
     let key = fixture.key;
     let id = fixture.consensus.federation_id();
     let peer_idx = PeerIdx::MIN;
-    let mut tasks = JoinSet::new();
-    let ready = tasks.spawn(async move {
-        RoundEvent::VoteSelfProposal {
-            peer_idx,
-            resp: WaitVoteResponse::Proposal {
-                block: Signed::new_sign(id, proposal, key),
-                payload: BlockPayloadRaw::empty(),
-            },
-        }
-    });
-    while !ready.is_finished() {
-        tokio::task::yield_now().await;
-    }
+    // A local task finishes notifying its JoinSet before we resume. On
+    // another worker, is_finished() could see completion before that wake.
+    let tasks = LocalSet::new()
+        .run_until(async move {
+            let mut tasks = JoinSet::new();
+            let ready = tasks.spawn_local(async move {
+                RoundEvent::VoteSelfProposal {
+                    peer_idx,
+                    resp: WaitVoteResponse::Proposal {
+                        block: Signed::new_sign(id, proposal, key),
+                        payload: BlockPayloadRaw::empty(),
+                    },
+                }
+            });
+            while !ready.is_finished() {
+                tokio::task::yield_now().await;
+            }
+            tasks
+        })
+        .await;
     let driver = crate::Node::run_consensus_round_loop(
         &fixture.consensus,
         proposal.round,
