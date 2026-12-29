@@ -45,6 +45,17 @@ agreement on round `r` (and allows an empty range at bootstrap). This
 does not prove that peers authenticate the same schedule or that dynamic
 transitions preserve those rules.
 
+`ScheduleStability.tla` proves equal full snapshots at round `r` when
+both observers satisfy `r < frontier + Delay` and their activated outputs
+are prefix-comparable. `CertifiedLookup` derives prefix comparability from
+`RoundAncestry` through `h`, which can be `r - 1`.
+`Applied` assumes increasing block rounds,
+a processed frontier within the output, deterministic net writes for
+completed blocks, and a shared initial snapshot. Even partial writes must
+activate at least `Delay` rounds after the source block, not the cursor.
+The proof models resolved snapshots, not hash storage. It does not yet
+derive the witnesses at first authentication or verify Rust application.
+
 `Progress.tla` proves that accepted proposals have justification and keep
 it when the tip changes. Under `Model` and the history premise below,
 `Start` and `Preserve` cover `Signing.Next` and stutter. The invariant tracks
