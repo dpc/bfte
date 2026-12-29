@@ -3,13 +3,15 @@ EXTENDS SignDomain
 
 \* The caller must supply only facts available before step j.
 \* The witness set of voters remains recoverable from this event.
-Check(x,a) ==
-    /\ a.facts \subseteq v
+CheckAt(x,a,pool) ==
+    /\ a.facts \subseteq pool
     /\ \A b \in a.checks :
           LET r == Round(b) IN
           /\ b \in Real \/ b = Dummy(r) \/ b = Final(r)
           /\ Auth(x,r) /\ IsFiniteSet(Group(x,r))
           /\ Certified(Group(x,r),a.facts,b)
+
+Check(x,a) == CheckAt(x,a,v)
 
 \* Monotone ghost cache after j steps, independent of volatile storage.
 Held(e,j,b) == \E k \in 1..j : b \in e[k].checks

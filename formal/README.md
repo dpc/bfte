@@ -156,12 +156,24 @@ use, `Persist` relies on the same observer's previously projected view
 prefix and does not require agreement. A quorum in a finite committee
 remains a quorum in `v` even if the observer no longer has those signatures.
 
-The event facts must be a subset of `v`. Their availability at check time
-is an input to the local proof, which cannot rule out facts from future
-signatures. Global composition must establish signature origins and
-availability at each prefix. It must also show that installing lower
-finality cannot drop a higher tentative tip. The proof does not model
-pruning of signing state in Rust.
+`CutDomain.tla` composes local traces in `Execution(d,n)`. Each stable
+key in `d.keys` has a view, signer and event trace. The indices are key
+first, then global tick. Keys can stutter independently. Each
+authenticated live committee must meet its historical fault budget, with
+every nonfaulty member represented. A check can use any
+subset of the previous tick's possible signatures, plus arbitrary facts
+for keys faulty at the statement's round. This models potential release,
+not delivery.
+
+In `CutSteps.tla`, `PriorSignature` rules out future nonfaulty signatures
+at each check. To apply `PrefixAgreement` at any cut k through n, bind
+`Views` to all observations through k, `v` to `Available(d,k)` and
+`Members` to any selector for those observations (`Cut(d,k)`). The proof
+derives `Premises`, valid caches at k, snapshot agreement and comparable
+outputs without relying on later agreement. For a pending installation,
+use the cut **before** the step. The proof treats lower finality installs
+as preserving a higher tentative tip and does not model Rust signing-state
+pruning.
 
 Before TLAPS, `prove.py` runs a one-state TLC fixture (`Rotation.tla`)
 against the shared `RoundDomain` and `DynamicDomain` predicates. Two

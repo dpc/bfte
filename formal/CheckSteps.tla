@@ -24,7 +24,7 @@ LEMMA CacheSound ==
 <1>2. PICK k \in 1..j : b \in e[k].checks BY Zenon, <1>1 DEF Held
 <1>3. k-1 \in 0..j BY Z3, <1>2 DEF Trace
 <1>4. Auth(u[k-1],Round(b)) /\ Certified(Group(u[k-1],Round(b)),v,b)
-       BY Zenon, <1>2, MoreFacts DEF Check
+       BY Zenon, <1>2, MoreFacts DEF Check, CheckAt
 <1>5. Auth(u[j],Round(b)) /\ Lookup(u[k-1],Round(b)) = Lookup(u[j],Round(b))
        BY Zenon, <1>3, <1>4, Persist
 <1> QED BY Zenon, <1>4, <1>5 DEF Group, Verified
