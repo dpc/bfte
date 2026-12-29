@@ -45,13 +45,28 @@ sequence with boundary `Base` and a tip that is not real.
 the modeled range, where there are no real blocks or required skipped
 rounds.
 
-`HistoryStep` remains an open premise. Each successful `InstallHistory`
-must leave a nonempty block sequence that either ends at the incoming
-tip without lowering the boundary or ends at the old real tip. For a
-lower finalized target, the proof must use pre-step ancestry to show
-that the tail is retained. The proof does not yet establish this
-premise, preservation of certified histories and outputs, append-only
-recovery, or Rust refinement.
+In `Finality.tla`, we prove without relying on `HistoryStep` that local
+evidence in `Possible`, including private signatures, backs local finality
+certificates. Under `Identifiers`, the proof covers `Init`, `Signing.Next`
+and stutter. It does not cover the full `Provenance` predicate.
+
+In `Histories.tla`, we map concrete sequences to `Ancestry` histories by
+placing the anchor tip at index zero and skipping the anchor's length.
+`HistInit` establishes `HistInv` in the initial state under `Model`.
+`HistInv` requires parent-linked notarized chains and output prefixes that
+end at the anchor or a locally certified round. `OutputAgreement` derives
+`BfteCore` agreement under `Model` and `HistInv`. In `Incoming.tla`, we use
+the same assumptions before an install. If the incoming tip would lower
+the boundary, `LowerInstall` proves that the output plus the supplied suffix
+is a prefix of the old chain and that the old tip is strictly higher.
+
+Two obligations remain: proving `HistoryStep` and showing that each step
+preserves `HistInv`. Every successful
+`InstallHistory` must leave a nonempty block sequence. That sequence must
+end either at the incoming tip without lowering the boundary or at the old
+real tip. We have not yet shown from the prefix result that `SelectSeq`
+retains the higher tail. Append-only recovery and Rust refinement are also
+open.
 
 ## Bounded checks
 

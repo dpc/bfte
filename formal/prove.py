@@ -16,6 +16,9 @@ EXPECTED = {
     "Signing": 179,
     "Progress": 312,
     "Support": 20,
+    "Finality": 131,
+    "Histories": 250,
+    "Incoming": 160,
 }
 
 
