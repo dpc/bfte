@@ -204,7 +204,28 @@ availability, or signing-state pruning.
 `PathAgreement` applies `PrefixAgreement` directly: with no mismatch,
 K defaults to N, so the instance proves agreement through N.
 
-Before TLAPS, `prove.py` runs a one-state TLC fixture (`Rotation.tla`)
+`prove.py` runs two one-state TLC fixtures before invoking TLAPS.
+
+`InstallTrace.tla` supplies one 26-step `PathExecution` with two stable
+keys, singleton committees, no faults, and `Nat` bounded to 0–26.
+The fixture also checks `Execution`, alignment, and every cut.
+The trace skips round 2 with a dummy quorum and retains tentative
+block 3 when it installs finalized block 1 below it. After a partial
+write, an overwrite, and reopens on both sides of completion, B
+replaces A at round 4. Both observers install blocks 3 and 4 together
+and check the full finality certificate for block 1 (round 1) under
+its historical committee after rotation. A signs again in round 5
+with its original durable history.
+
+The negative controls exercise transition guards, including those for
+future signatures,
+same-step certificate use, rollback, early completion, and
+out-of-committee signing. Separate `CheckAt` probes supply the
+signatures explicitly to isolate the exclusive horizon and stale
+signer check. The fixtures check fixed abstract witnesses; they do
+not explore the state space or replay the Rust implementation.
+
+`Rotation.tla` runs
 against the shared `RoundDomain` and `DynamicDomain` predicates. Two
 traces import sparse outputs at rounds 4 and 8, with disjoint committees
 and a partial schedule write. The fixture checks concrete trace witnesses

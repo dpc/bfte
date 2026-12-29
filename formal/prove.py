@@ -107,11 +107,13 @@ def verify(text):
 
 
 def main():
-    # TLC bounds only this fixture's index and round quantifiers, not the proofs.
-    Runner().check(
-        "rotation", "Rotation",
-        "INIT Init\nNEXT Next\nCONSTANT Nat <- Bound\nINVARIANT Controls\n",
-    )
+    # Only the TLC fixtures bound Nat, not the proofs.
+    runner = Runner()
+    for module in ("Rotation", "InstallTrace"):
+        runner.check(
+            module.lower(), module,
+            "INIT Init\nNEXT Next\nCONSTANT Nat <- Bound\nINVARIANT Controls\n",
+        )
     work = Path(tempfile.mkdtemp(prefix="bfte-tlaps-"))
     print("Artifacts:", work, flush=True)
     tlaps, z3, ptl = output(
