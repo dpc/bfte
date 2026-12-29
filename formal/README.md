@@ -31,7 +31,7 @@ finalized tip agree up to the shorter length. TLC checks related premises
 on bounded schedules.
 
 `Progress.tla` proves that accepted proposals have justification and keep
-it when the tip changes. Under `Model` and the open history premise below,
+it when the tip changes. Under `Model` and the history premise below,
 `Start` and `Preserve` cover `Signing.Next` and stutter. The invariant tracks
 a certified tip or root, a local round at or above the chain boundary, and
 dummy certificates for the trailing gap up to that round. It does not
@@ -60,13 +60,19 @@ the same assumptions before an install. If the incoming tip would lower
 the boundary, `LowerInstall` proves that the output plus the supplied suffix
 is a prefix of the old chain and that the old tip is strictly higher.
 
-Two obligations remain: proving `HistoryStep` and showing that each step
-preserves `HistInv`. Every successful
-`InstallHistory` must leave a nonempty block sequence. That sequence must
-end either at the incoming tip without lowering the boundary or at the old
-real tip. We have not yet shown from the prefix result that `SelectSeq`
-retains the higher tail. Append-only recovery and Rust refinement are also
-open.
+In `Retention.tla`, we prove `HistoryStep` under `Model`, `HistInv`, and
+`Pinned` (the pinned anchor has round zero; bootstrap has no anchor
+blocks). Because TLAPM treats the built-in `SelectSeq` as opaque,
+`BfteCore` spells out the prefix table from TLC 1.8.0's definition.
+We prove the recurrence and show that rounds increase along the live
+chain. If the incoming tip would lower the boundary, the filter for
+higher rounds returns the exact remaining suffix, so the install retains
+the entire old chain. Otherwise the filter returns nothing, and the
+install ends at the incoming tip. In both cases, the installed sequence
+is a path that extends the old output and uses pre-state signatures.
+
+Preservation of `HistInv` across all actions, including output activation,
+remains open, as do append-only recovery and Rust refinement.
 
 ## Bounded checks
 

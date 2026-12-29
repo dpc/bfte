@@ -19,6 +19,8 @@ EXPECTED = {
     "Finality": 131,
     "Histories": 250,
     "Incoming": 160,
+    "Selection": 146,
+    "Retention": 225,
 }
 
 

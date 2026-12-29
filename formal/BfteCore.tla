@@ -162,13 +162,21 @@ ReceiveFinal(p,r,signers) ==
        /\ Cardinality(signers) = 1 \/ QC(v,Final(r))
        /\ Commit(p,Evidence(db[p],r,v))
 
+\* Inline Sequences!SelectSeq's prefix table (TLC 1.8.0). TLAPM
+\* treats the built-in as opaque; the recurrence is needed for Retention.
+Higher(c,r) ==
+    LET F[i \in 0..Len(c)] ==
+            IF i = 0 THEN <<>>
+            ELSE IF Round(c[i]) > r THEN Append(F[i-1],c[i]) ELSE F[i-1]
+    IN F
+
 \* Supplied suffixes are sequences, not paths by construction. Each
 \* carries symbolic notarizations with opaque, ID-matched payloads.
 InstallHistory(p,h,v,tentative) ==
     LET s == db[p]
         c == s.output \o h
         target == Round(Tip(h))
-        tail == SelectSeq(s.chain,LAMBDA b : Round(b) > target)
+        tail == Higher(s.chain,target)[Len(s.chain)]
         keep == tail # <<>> /\ Parent(tail[1]) = Tip(h)
         next == IF keep THEN c \o tail ELSE c
     IN /\ h # <<>> /\ Items(h) \subseteq Real
