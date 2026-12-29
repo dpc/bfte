@@ -171,9 +171,38 @@ at each check. To apply `PrefixAgreement` at any cut k through n, bind
 `Members` to any selector for those observations (`Cut(d,k)`). The proof
 derives `Premises`, valid caches at k, snapshot agreement and comparable
 outputs without relying on later agreement. For a pending installation,
-use the cut **before** the step. The proof treats lower finality installs
-as preserving a higher tentative tip and does not model Rust signing-state
-pruning.
+use the cut **before** the step. In `Execution`, installing finality
+below the tentative tip cannot lower the tip, but `CachedPace` can
+raise it in the same tick. The next proof derives exact retention of
+the old path and pace in the lower-install branch of `PathExecution`.
+
+`PathDomain.tla` adds `d.paths[i][j]`, the logical tentative chain of
+block identities at each tick. In `PathExecution`, a tentative raise
+supplies a connected, increasing path of previously checked blocks
+extending the activated output. Finality installation supplies a checked
+suffix extending that output. `ReplacePath` keeps the old path if its
+first successor above the target directly extends the incoming tip.
+Otherwise, it replaces the path and allows a clock reset if the tip
+falls.
+
+In `RetainSteps.tla`, `BeforeInstall` uses only the pre-install cut and
+an aligned path (checked, extending the output, and matching the signer
+tip). For any pending installation no higher than that path, the incoming
+chain is a prefix of the path. If the installation is strictly lower,
+the first successor therefore passes the retention test. The old path
+needs notarization, not finality.
+
+`PathProjection.tla` derives alignment and `Execution` up to the cut
+before the first prefix mismatch, if there is one. `PathSteps.tla` binds
+the proof instance at that cut and rules out the mismatch. `PathsRefine`
+then gives `Execution` and alignment at every cut of an arbitrary trace
+`D` of length `N`. Apply `PrefixAgreement` with the cut of interest, not
+the internal contradiction witness `K`. The proof models indexed chains.
+It does not cover Rust database iteration, pinned checks, certificate
+availability, or signing-state pruning.
+
+`PathAgreement` applies `PrefixAgreement` directly: with no mismatch,
+K defaults to N, so the instance proves agreement through N.
 
 Before TLAPS, `prove.py` runs a one-state TLC fixture (`Rotation.tla`)
 against the shared `RoundDomain` and `DynamicDomain` predicates. Two
