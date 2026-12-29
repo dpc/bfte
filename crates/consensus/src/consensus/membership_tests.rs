@@ -117,19 +117,63 @@ async fn last_membership_in_a_block_wins_after_reopen() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn shorter_delay_cannot_overwrite_or_overtake_pending_membership() {
+    use super::ctx::{ConsensusReadDbOps as _, ConsensusWriteDbOps as _};
+
     for smaller in [4, 3] {
         let db = Arc::new(Database::new_in_memory().await.unwrap());
         let initial = params(5);
         let consensus = Consensus::init(&initial, db.clone(), None).await.unwrap();
         let delay = initial.consensus_params_schedulign_delay();
+        assert_eq!(delay, 37);
         schedule(&consensus, 0, smaller).await;
         schedule(&consensus, delay - 1, 6).await;
+
+        // Supply the activated boundary directly: this fixture tests schedule
+        // lookups, not the finality history that permits application progress.
+        db.write_with_expect(|ctx| {
+            ctx.update_finality_consensus((delay + 1).into())?;
+            consensus.application_processed_tx(ctx, delay.into())
+        })
+        .await;
+        let limit = delay + 32;
+        let mut authenticated = Vec::new();
+        for round in 0..limit {
+            authenticated.push(consensus.get_round_params(round.into()).await);
+        }
         schedule(&consensus, delay, 7).await;
+        let intermediate = consensus.get_round_params(BlockRound::MAX).await;
+        assert_eq!(intermediate.peers, params(7).peers);
+        drop(consensus);
+
+        let consensus = Consensus::open(db.clone()).await.unwrap();
+        assert_eq!(consensus.authenticated_round_limit().await, limit.into());
+        assert_eq!(
+            consensus.get_round_params(BlockRound::MAX).await,
+            intermediate
+        );
+        for (round, expected) in (0..limit).zip(&authenticated) {
+            assert_eq!(&consensus.get_round_params(round.into()).await, expected);
+        }
         schedule(&consensus, delay, 8).await;
         drop(consensus);
 
+        db.read_with_expect(|ctx| {
+            assert!(ctx.is_round_authenticated((limit - 1).into())?);
+            assert!(!ctx.is_round_authenticated(limit.into())?);
+            let table = ctx.open_table(&crate::tables::cons_params::TABLE)?;
+            assert_eq!(
+                table.get(&intermediate.hash())?.unwrap().value(),
+                intermediate
+            );
+            Ok(())
+        })
+        .await;
         let consensus = Consensus::open(db).await.unwrap();
         let first = delay - 1 + delay;
+        assert_eq!(intermediate.apply_round, (first + 1).into());
+        for (round, expected) in (0..limit).zip(authenticated) {
+            assert_eq!(consensus.get_round_params(round.into()).await, expected);
+        }
         for (round, scheduled, count) in [
             (first - 1, 0, smaller),
             (first, delay - 1, 6),

@@ -166,3 +166,14 @@ can still sign. It assumes no new demand and uses the fixture's fixed
 histories. It does not check TLC schedule exhaustion. These bounded model
 checks do not cover Rust replay, RPC timing, fair cycles, or unbounded
 liveness.
+
+## Membership activation
+
+`python3 -B formal/membership.py` checks two replicas applying the same
+history at different speeds, including a reopen between two effects in one
+block. `Membership.tla` scales both the authentication horizon and the
+delay base from 32 to 4. It assumes activated blocks and atomic item
+commits; it does not verify how committees authenticate history. The
+collision, inversion and missing-snapshot controls isolate pre-fix rules
+in TLC, not a replay of old Rust. `cargo test -p bfte-consensus --lib
+membership_tests` checks the current implementation at the real delay.
