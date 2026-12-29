@@ -8,10 +8,10 @@ Locked == Scenario = "locked"
 CatchUp == Scenario = "catch-up"
 Full == Locked \/ CatchUp
 DummyOnly == Scenario = "dummy"
-Rotate == Scenario \in {"include","rotate"}
+Rotate == Scenario \in {"include","rotate","params","leader-dummy"}
 ASSUME /\ Horizon = 4 /\ MaxRound = 6
        /\ Full \/ DummyOnly \/ Rotate \/
-          Scenario \in {"module","idle","transaction","params","leader-dummy"}
+          Scenario \in {"module","idle","transaction"}
 
 Genesis == <<"G0">>
 \* One opaque payload per round in each run. Only the include run
@@ -39,7 +39,7 @@ Modules(p) ==
 Transaction(p) == (Full /\ p = B /\ db[p].round = 5)
                   \/ (p = A /\ (Full \/ Scenario = "transaction"))
 \* Common pending parameter update (unchanged committee). A ready
-\* transaction wins before generate_proposal_round_task checks the schedule.
+\* transaction wins before wait_for_round_demand checks the schedule.
 Params(p) == (Full \/ Scenario = "params") /\ db[p].round < Round("G0") + N + Horizon
 Mismatch(p) == db[p].round > Boundary(db[p].chain)
 Reasons(p) ==
@@ -55,9 +55,8 @@ Triggers(p) ==
     LET s == db[p]
         r == s.round
         voters == Signers(s.votes,Dummy(r))
-    IN UNION {IF yes THEN {name} ELSE {} :
-        <<name,yes>> \in {<<"module",Modules(p)>>,
-                          <<"proposal",At(s.proposals,r) # {}>>,
+    IN Reasons(p) \cup UNION {IF yes THEN {name} ELSE {} :
+        <<name,yes>> \in {<<"proposal",At(s.proposals,r) # {}>>,
                           <<"leader",Leader(r) \in voters>>,
                           <<"many",Cardinality(voters) > N - Quorum>>}}
 CanArm(p) == Running(p) /\ db[p].round \notin db[p].dummy /\ Triggers(p) # {}
@@ -73,7 +72,7 @@ GST == Mark("gst",A,1)
 Probe == Mark("probe",B,5)
 \* Delay ordinary proposal packets past rotation; leaders can still
 \* propose in 3 and 4. The third peer wakes on two nonleader dummies
-\* in rounds 1 and 2, including in the absence of local work.
+\* in round 1. After that, mismatch also wakes idle peers.
 Skip(r,x,y,z) ==
     LET d == Dummy(r)
         l == Leader(r)
@@ -122,13 +121,13 @@ Steps ==
                  \o (IF Locked THEN Probe ELSE Recover(1) \o Recover(2)
                        \o Recover(3) \o Recover(4) \o Success(5,B,A,C))
       [] DummyOnly -> Pair \o Skip(3,A,B,C) \o Skip(4,A,B,C) \o GST \o Probe
-      [] Rotate -> GST \o Pair \o Success(3,A,B,C)
-      [] Scenario = "module" -> GST \o Expire(A,1) \o Send(A,B,"D1") \o Send(A,C,"D1")
+      [] Scenario \in {"module","transaction"} -> GST \o Expire(A,1) \o Send(A,B,"D1") \o Send(A,C,"D1")
       [] Scenario = "leader-dummy" ->
             Byz("D1") \o Send(D,A,"D1") \o Send(D,B,"D1") \o Send(D,C,"D1")
             \o GST \o Expire(A,1)
             \o Send(A,B,"D1") \o Send(A,C,"D1") \o Expire(B,1) \o Expire(C,1)
-            \o Send(B,A,"D1")
+            \o Send(B,A,"D1") \o Skip(2,A,B,C) \o Success(3,A,B,C)
+      [] Rotate -> GST \o Pair \o Success(3,A,B,C)
       [] OTHER -> GST
 
 Action(e) ==

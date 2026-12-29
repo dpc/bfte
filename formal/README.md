@@ -139,20 +139,22 @@ The runner requires the exact named violations and checks their witness states.
   B stays partitioned instead. After GST, B imports one round at a time without
   dummies and supplies finality. All three peers then activate and process the
   history and a new W5.
-* **Silence and recovery.** In `module`, only A has pending module work. One
-  dummy reaches both idle peers without waking them. `transaction`, `params`,
-  and `idle` distinguish proposal demand from timeout triggers. In
-  `leader-dummy`, D's dummy arrives before GST. The leader rotates once, then
-  the system stalls despite the post-dummy proposal trigger. `NoSilence`
-  covers these endpoints. In `rotate` and `include`, two peers demand work,
-  and more than f dummies wake the third peer twice. A proposes on mismatch
-  alone or with its own module item. `NoRecovery` witnesses fresh activation
-  rather than rotation alone. Item inclusion means inclusion in the symbolic
-  payload; the model does not check execution or inclusion of other peers'
-  items.
+* **Silence.** In `idle`, no timer arms. In `module` and `transaction`,
+  only A has eligible work. Both idle peers receive A's dummy vote, but
+  one vote is not enough to wake them. `NoSilence` covers these stalls.
+* **Recovery.** In `rotate` and `include`, two peers have module work. More
+  than f dummy votes wake the third peer. In `params`, followers wake on
+  the shared pending schedule. In `leader-dummy`, D's dummy vote arrives
+  before GST and triggers the first rotation. In all four cases, the
+  mismatch after the dummy round gives each peer a reason to time out in
+  round 2. A proposes in round 3. `NoRecovery` witnesses fresh activation
+  beyond the rotation itself.
+  Only `include` places A's module item in the symbolic payload. The model
+  does not check execution or inclusion of other peers' items.
 
-`Triggers` combines `finish_round.rs` with the module wait in
-`node/src/run_consensus.rs`; `Reasons` models the separate leader task.
+`Triggers` combines `finish_round.rs` with `Reasons` from
+`node/src/run_consensus/demand.rs`. Proposal and timeout tasks use
+`Reasons` to check local demand.
 Each fixture fixes the work. Module results are fresh and nonempty, and the
 self-vote watch tracks the latest notarized boundary. Virtual local expiry
 follows arming in base timeout units. At this scale, the finality-lag exponent

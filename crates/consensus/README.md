@@ -183,9 +183,14 @@ delay would slow healthy consensus, while removing it would let missing-history
 peers race toward committee transitions. Timeout arithmetic is pacing, not
 proof of a committee or finalized history. The existing application-ack round
 wait remains separate; certificate catch-up does not depend on producing a new
-round. Long dummy-only runs can still wait for finality/application progress.
+round. If dummy rounds or unfinalized blocks exhaust the horizon, the
+federation can stall indefinitely if peers cannot assemble or retrieve an
+in-range finality certificate that advances the processed frontier. Restoring
+connectivity and having pending work are not enough to bridge that gap.
 
-To avoid producing round and blocks without any activity, the round timeout
-is delayed until either the peer itself has pending consensus items,
-or enough dummy votes from other peers, or just the leader itself were
-already collected.
+Starting a round does not arm an idle peer's timer. A proposal, a dummy vote
+from the leader, or more than f dummy votes can arm it. Local demand that
+would trigger a leader proposal also arms the timer: eligible module items
+or transactions, a pending parameter change, or a round ahead of the local
+notarized boundary after a dummy. When f is positive, one nonleader with
+work may fail to wake idle peers.

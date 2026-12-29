@@ -1,0 +1,165 @@
+use std::pin::pin;
+use std::time::Duration;
+
+use bfte_consensus::consensus::Consensus;
+use bfte_consensus_core::block::{BlockHeader, BlockPayloadRaw, BlockRound};
+use bfte_consensus_core::citem::transaction::{
+    Transaction, TransactionSignature, TransactionUnsigned,
+};
+use bfte_consensus_core::citem::{InputRaw, ModuleDyn};
+use bfte_consensus_core::consensus_params::ConsensusParams;
+use bfte_consensus_core::module::ModuleId;
+use bfte_consensus_core::msg::WaitNotarizedBlockResponse;
+use bfte_consensus_core::peer::{PeerIdx, PeerSeckey};
+use bfte_consensus_core::proposal::PROPOSAL_PAYLOAD_BYTES_LIMIT;
+use bfte_consensus_core::signed::{Notarized, Signable as _};
+use bfte_consensus_core::timestamp::Timestamp;
+use bfte_db::Database;
+use bfte_node_shared_modules::SharedModules;
+use tokio::sync::watch;
+use tokio::time::timeout;
+
+use super::RoundDemand;
+
+struct Fixture {
+    /// Production timeout and proposal waits.
+    demand: RoundDemand,
+    /// Keep the empty module registry alive.
+    _modules: SharedModules,
+    /// Simulated application acknowledgments.
+    ack: watch::Sender<BlockRound>,
+    /// Local transaction snapshots.
+    transactions: watch::Sender<Vec<Transaction>>,
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        let consensus = Consensus::init(
+            &ConsensusParams::new_test_dummy(),
+            Database::new_in_memory().await.unwrap().into(),
+            None,
+        )
+        .await
+        .unwrap();
+        let modules = SharedModules::default();
+        let (ack, ack_rx) = watch::channel(BlockRound::ZERO);
+        let (transactions, tx_rx) = watch::channel(vec![]);
+        Self {
+            demand: RoundDemand {
+                consensus: consensus.into(),
+                modules: modules.downgrade(),
+                ack: ack_rx,
+                transactions: tx_rx,
+            },
+            _modules: modules,
+            ack,
+            transactions,
+        }
+    }
+
+    async fn advance(&self, dummy: bool) -> BlockRound {
+        let consensus = &self.demand.consensus;
+        let (round, params) = consensus.get_current_round_and_params().await;
+        let payload = BlockPayloadRaw::empty();
+        let block = if dummy {
+            BlockHeader::new_dummy(round, &params)
+        } else {
+            BlockHeader::builder()
+                .round(round)
+                .consensus_params(&params)
+                .timestamp(Timestamp::ZERO)
+                .payload(&payload)
+                .build()
+        };
+        let key = PeerSeckey::from([1; 32]);
+        consensus
+            .process_notarized_block_response(
+                PeerIdx::MIN,
+                WaitNotarizedBlockResponse {
+                    block: Notarized::new(block, [(PeerIdx::MIN, block.sign_with(key))]),
+                    payload,
+                },
+            )
+            .await
+            .unwrap();
+        let next = round.next_expect();
+        assert_eq!(
+            *consensus.current_round_with_timeout_rx().borrow(),
+            (next, false)
+        );
+        next
+    }
+}
+
+fn transaction(size: usize) -> Transaction {
+    Transaction {
+        inner: TransactionUnsigned {
+            nonce: Default::default(),
+            inputs: vec![ModuleDyn::new(
+                ModuleId::new(1),
+                InputRaw(vec![0; size].into()),
+            )],
+            outputs: vec![],
+        },
+        signature: TransactionSignature::ZERO,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_eligible_transactions_arm_idle_timeout() {
+    let f = Fixture::new().await;
+    let mut arm = pin!(f.demand.wait_for_timeout_trigger(BlockRound::ZERO));
+    assert!(timeout(Duration::from_millis(50), &mut arm).await.is_err());
+    f.transactions
+        .send_replace(vec![transaction(PROPOSAL_PAYLOAD_BYTES_LIMIT)]);
+    assert!(timeout(Duration::from_millis(50), &mut arm).await.is_err());
+    f.transactions.send_modify(|txs| txs.push(transaction(1)));
+    timeout(Duration::from_secs(1), arm).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn post_dummy_mismatch_arms_without_peer_activity() {
+    let f = Fixture::new().await;
+    let round = f.advance(true).await;
+    timeout(
+        Duration::from_secs(1),
+        f.demand.wait_for_timeout_trigger(round),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn app_ack_wakes_both_waiters_after_initial_schedule_probe() {
+    let f = Fixture::new().await;
+    let round = f.advance(false).await;
+    let consensus = &f.demand.consensus;
+    let mut arm = pin!(f.demand.wait_for_timeout_trigger(round));
+    let mut propose = pin!(f.demand.wait_for_round_demand(round));
+    tokio::select! {
+        _ = &mut arm => panic!("idle timeout armed"),
+        _ = &mut propose => panic!("idle proposal triggered"),
+        _ = tokio::time::sleep(Duration::from_millis(60)) => {}
+    }
+    consensus
+        .db()
+        .write_with_expect(|ctx| {
+            consensus.consensus_params_change_tx(
+                ctx,
+                BlockRound::ZERO,
+                Timestamp::ZERO,
+                ConsensusParams::new_test_dummy().peers,
+            )
+        })
+        .await;
+    tokio::select! {
+        _ = &mut arm => panic!("timeout armed before ack"),
+        _ = &mut propose => panic!("proposal triggered before ack"),
+        _ = tokio::time::sleep(Duration::from_millis(30)) => {}
+    }
+    f.ack.send_replace(round);
+    let (_, items) = timeout(Duration::from_secs(1), async { tokio::join!(arm, propose) })
+        .await
+        .unwrap();
+    assert!(items.is_empty());
+}

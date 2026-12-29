@@ -11,10 +11,9 @@ use bfte_consensus_core::citem::CItem;
 use bfte_consensus_core::consensus_params::ConsensusParams;
 use bfte_consensus_core::msg::{WaitNotarizedBlockResponse, WaitVoteResponse};
 use bfte_consensus_core::peer::{PeerIdx, PeerPubkey};
-use bfte_consensus_core::proposal::{check_citem, select_citems};
+use bfte_consensus_core::proposal::select_citems;
 use bfte_consensus_core::signed::Signed;
 use bfte_consensus_core::timestamp::Timestamp;
-use bfte_util_core::is_env_var_set;
 use bfte_util_error::WhateverResult;
 use bfte_util_error::fmt::FmtCompact as _;
 use bfte_util_fmt_opt::AsFmtOption as _;
@@ -22,12 +21,14 @@ use snafu::{ResultExt as _, Whatever};
 use tokio::select;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
-use tokio::time::sleep;
 use tracing::{debug, info, instrument, trace, warn};
 
 use crate::envs::BFTE_TEST_ROUND_DELAY;
 use crate::rpc::ClientRpcExt as _;
 use crate::{LOG_TARGET, Node, RPC_BACKOFF};
+
+mod demand;
+use demand::RoundDemand;
 
 impl Node {
     pub async fn run_consensus(self: Arc<Self>) {
@@ -295,8 +296,6 @@ impl Node {
         existing_dummy_votes: VoteSet,
     ) {
         let consensus = self.consensus();
-        let current_round_with_timeout_rx = consensus.current_round_with_timeout_rx();
-
         if let Some(our_peer_idx) = our_peer_idx {
             if !existing_dummy_votes.contains(our_peer_idx) {
                 // Pre-sign timeout vote, but release it later
@@ -305,31 +304,11 @@ impl Node {
                     self.get_peer_secret_expect(),
                 );
 
-                let modules = self.weak_shared_modules.clone();
-                let mut current_round_with_timeout_rx = current_round_with_timeout_rx.clone();
+                let demand = RoundDemand::new(self);
                 let consensus = consensus.clone();
-                let finality_consensus_rx = consensus.finality_consensus_rx();
-                let node_app_ack_rx = self.node_app_ack_rx.clone();
-
                 round_tasks.spawn({
                     async move {
-                        let wait_for_consensus_timeout_async = current_round_with_timeout_rx
-                            .wait_for(|(r, timeout_enabled)| {
-                                *r == round
-                                    && (*timeout_enabled || is_env_var_set("BFTE_FORCE_TIMEOUT"))
-                            });
-
-                        // We cast a timeout vote if consensus tells us so, or
-                        // we have own citems to broadcast
-                        select! {
-                            _ = wait_for_consensus_timeout_async => {
-                                debug!(target: LOG_TARGET, "Starting round timeout due consensus state");
-                            },
-                            _= modules.wait_fresh_consensus_proposal(finality_consensus_rx, node_app_ack_rx) => {
-                                debug!(target: LOG_TARGET, "Starting round timeout due to own pending citems")
-                            },
-                        };
-
+                        demand.wait_for_timeout_trigger(round).await;
                         let duration = consensus.get_current_round_timeout().await;
 
                         debug!(
@@ -523,118 +502,11 @@ impl Node {
         cur_round: BlockRound,
         our_peer_idx: PeerIdx,
     ) -> RoundEvent {
-        let mut node_app_ack_rx = self.node_app_ack_rx.clone();
-        let consensus = self.consensus();
-        let mut pending_transactions_rx = self.pending_transactions_rx.clone();
-        let mut finality_consensus_rx = consensus.finality_consensus_rx();
-        let finality_self_vote_rx = consensus.finality_self_vote_rx();
-
-        // TODO: is this needed?
-        node_app_ack_rx.mark_unchanged();
-        finality_consensus_rx.mark_unchanged();
-        pending_transactions_rx.mark_unchanged();
-
-        let mut pending_citems: Vec<CItem> = Default::default();
-        loop {
-            if pending_transactions_rx
-                .borrow()
-                .iter()
-                .any(|tx| check_citem(&CItem::Transaction(tx.clone())).is_ok())
-            {
-                break;
-            }
-
-            let wait_pending_params_change_async = async {
-                // If consensus has any params changes pending, we want to produce
-                // a round, even if empty, just to trigger the change in a timely maner.
-                sleep(Duration::from_millis(20)).await;
-                if !self
-                    .consensus()
-                    .has_pending_consensus_params_change(cur_round)
-                    .await
-                {
-                    future::pending().await
-                }
-            };
-
-            let mut finality_consensus_rx = finality_consensus_rx.clone();
-            finality_consensus_rx.mark_unchanged();
-            let finality_consensus_2_rx = finality_consensus_rx.clone();
-            let node_app_ack_rx = node_app_ack_rx.clone();
-
-            let wait_finality_self_vote_mismatch_async = async {
-                sleep(Duration::from_millis(1)).await;
-
-                if cur_round <= *finality_self_vote_rx.borrow() {
-                    future::pending().await
-                }
-            };
-
-            debug!(target: LOG_TARGET, %cur_round, "Awaiting new block proposal trigger…");
-            select! {
-                // We check proposed citems from our modules with priority,
-                // and add pending transactions to this list.
-                biased;
-
-                // If the finality was increased, we want to wait for the node_app
-                // to catch up to the new height immediately and retry
-                _ = finality_consensus_rx.changed() => {
-                    debug!(target: LOG_TARGET, "Finality consensus changed");
-                    continue;
-                },
-
-                // If we get any pending citems, we're done
-                //
-                // Since we already have these citems, we record them
-                // in a local variable and break.
-                citems = self.weak_shared_modules.wait_fresh_consensus_proposal(finality_consensus_2_rx, node_app_ack_rx) => {
-
-                    debug!(target: LOG_TARGET, citems_len = citems.len(), "Got citems from modules");
-                    if !citems.is_empty() {
-                        pending_citems = citems;
-                        break;
-                    }
-
-                    continue;
-                },
-
-                // If there are any pending transactions, we break.
-                _res = pending_transactions_rx.changed() => {
-                    if _res.is_err() {
-                        // If we're shutting down, just sleep and get dropped
-                        future::pending().await
-                    }
-                    debug!(target: LOG_TARGET, "Got pending transactions from node-app");
-
-                    if pending_transactions_rx.borrow().iter().any(|tx| check_citem(&CItem::Transaction(tx.clone())).is_ok()) {
-                        break;
-                    }
-
-                    continue;
-                },
-
-                _ = wait_finality_self_vote_mismatch_async => {
-                    // If the previous round was a dummy, we want to propose
-                    // a block, even if empty, just so all the peers can agree
-                    // on the notarization&finalization ASAP.
-                    debug!(
-                        target: LOG_TARGET,
-                        "Proposing block, because previous round was a dummy"
-                    );
-                    break;
-                }
-                _ = wait_pending_params_change_async => {
-                    debug!(
-                        target: LOG_TARGET,
-                        "Proposing block, just to advance params change"
-                    );
-                    break;
-                }
-            };
-        }
-
+        let mut pending_citems = RoundDemand::new(&self)
+            .wait_for_round_demand(cur_round)
+            .await;
         pending_citems.extend(
-            pending_transactions_rx
+            self.pending_transactions_rx
                 .borrow()
                 .iter()
                 .map(|tx| CItem::Transaction(tx.to_owned())),

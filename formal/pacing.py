@@ -42,7 +42,7 @@ def witness(case, states):
                 == [["transaction"], ["params"]], "missing leader proposal triggers")
         if case == "locked":
             require(b["chain"] == history and not b["auth"] and b["dummy"] == [1, 2, 3, 4]
-                    and [e["triggers"] for e in arms] == [["proposal"]] * 4,
+                    and [set(e["triggers"]) for e in arms] == [{"proposal", "params"}] * 4,
                     "B did not lock before catch-up")
         else:
             lag = gst["db"]["2"]
@@ -50,27 +50,32 @@ def witness(case, states):
                     and [e["block"] for e in events if e["action"] == "pull"] == history[1:]
                     and all(p["output"] == history + ["W5"] and p["processed"] == 6
                             for p in peers.values()), "missing fresh activation after catch-up")
-    elif case in ("include", "rotate"):
+    elif case in ("include", "rotate", "params", "leader-dummy"):
         target = "Item3" if case == "include" else "X3"
         proposal, = (e for e in events if e["action"] == "proposal")
-        require(set(proposal["demand"]["0"]) == ({"module", "mismatch"} if case == "include"
-                                                else {"mismatch"})
-                and sum(e["triggers"] == ["many"] for e in arms) == 2
+        reasons = {"mismatch"}
+        if case == "include":
+            reasons.add("module")
+        if case == "params":
+            reasons.add("params")
+            require(all(e["triggers"] == ["params"] for e in arms[:2]),
+                    "scheduled params alone did not wake followers")
+        elif case == "leader-dummy":
+            require(arms[0]["triggers"] == ["leader"], "missing leader wake")
+        else:
+            require(arms[2]["triggers"] == ["many"], "missing f+1 wake")
+        require(len(arms) == 6 and all("mismatch" in e["triggers"] for e in arms[3:])
+                and set(proposal["demand"]["0"]) == reasons
                 and all(p["dummy"] == [1, 2] and p["output"] == ["G0", target]
                         and p["processed"] == 4 for p in peers.values()), "wrong rotation")
-    elif case == "leader-dummy":
-        require(arms[0]["triggers"] == ["leader"]
-                and all(p["round"] == 2 and p["dummy"] == [1] for p in peers.values()),
-                "missing leader wake or mismatch stall")
-    elif case == "module":
-        require(len(arms) == 1 and arms[0]["triggers"] == ["module"]
+    elif case in ("module", "transaction"):
+        require(len(arms) == 1 and arms[0]["triggers"] == [case]
                 and last["released"] == [[0, "D1"]]
                 and all(p["votes"] == [[0, "D1"]] and p["round"] == 1
-                        for p in peers.values()), "missing isolated module timeout")
+                        for p in peers.values()), "missing isolated timeout")
     else:
-        demand = gst["event"]["demand"]
-        require(not arms and not last["released"] and demand["0"] == (
-            [] if case == "idle" else [case]), "wrong idle or pending demand")
+        require(not arms and not last["released"] and not any(gst["event"]["demand"].values()),
+                "idle peer woke")
 
 
 def main():
@@ -78,8 +83,8 @@ def main():
     config = (HERE / "Pacing.cfg").read_text()
     for expected, cases in {
         "NoHorizon": ("dummy", "locked"),
-        "NoRecovery": ("catch-up", "rotate", "include"),
-        "NoSilence": ("module", "transaction", "params", "idle", "leader-dummy"),
+        "NoRecovery": ("catch-up", "rotate", "include", "params", "leader-dummy"),
+        "NoSilence": ("module", "transaction", "idle"),
     }.items():
         for case in cases:
             cfg = config + f'  {expected}\nCONSTANT Scenario = "{case}"\n'
