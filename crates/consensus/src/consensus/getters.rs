@@ -410,8 +410,9 @@ impl Consensus {
         Some(block)
     }
 
-    /// Schedule a full membership, rejecting unsupported peer counts as a
-    /// logical transaction error.
+    /// Schedule full memberships in application order. The last snapshot in a
+    /// block wins. A shorter delay after a committee shrinks must not let a
+    /// later block overwrite or overtake an earlier block's pending change.
     pub fn consensus_params_change_tx(
         &self,
         ctx: &WriteTransactionCtx,
@@ -424,12 +425,23 @@ impl Consensus {
 
         let prev_mid_block = ctx.get_prev_notarized_block(round.half())?;
 
-        let new_consensus_params = current_params.make_change(
+        let mut new_consensus_params = current_params.make_change(
             round,
             block_timestamp,
             new_peer_set,
             prev_mid_block.map(|b| (b.round, b.hash())),
         );
+
+        if ctx.has_pending_consensus_params_change(round)? {
+            let latest = ctx.get_consensus_params(BlockRound::MAX)?;
+            new_consensus_params.apply_round = if latest.schedule_round == round {
+                latest.apply_round
+            } else {
+                new_consensus_params
+                    .apply_round
+                    .max(latest.apply_round.next_expect())
+            };
+        }
 
         info!(
             target: LOG_TARGET,

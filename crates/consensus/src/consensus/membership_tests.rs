@@ -101,3 +101,79 @@ async fn scheduling_rejects_oversized_membership_as_a_logical_error() {
         initial
     );
 }
+
+async fn schedule(consensus: &Consensus, round: u64, count: usize) {
+    consensus
+        .db()
+        .write_with_expect_falliable(|ctx| {
+            consensus.consensus_params_change_tx(
+                ctx,
+                round.into(),
+                Timestamp::ZERO,
+                params(count).peers,
+            )
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn last_membership_in_a_block_wins_after_reopen() {
+    let db = Arc::new(Database::new_in_memory().await.unwrap());
+    let initial = params(4);
+    let consensus = Consensus::init(&initial, db.clone(), None).await.unwrap();
+    schedule(&consensus, 0, 5).await;
+    schedule(&consensus, 0, 3).await;
+    drop(consensus);
+
+    let consensus = Consensus::open(db).await.unwrap();
+    let activation = initial.consensus_params_schedulign_delay();
+    assert_eq!(
+        consensus.get_round_params((activation - 1).into()).await,
+        initial
+    );
+    let active = consensus.get_round_params(activation.into()).await;
+    assert_eq!(active.peers, params(3).peers);
+    assert_eq!(active.apply_round, activation.into());
+    assert!(
+        !consensus
+            .has_pending_consensus_params_change(activation.into())
+            .await
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shorter_delay_cannot_overwrite_or_overtake_pending_membership() {
+    for smaller in [4, 3] {
+        let db = Arc::new(Database::new_in_memory().await.unwrap());
+        let initial = params(5);
+        let consensus = Consensus::init(&initial, db.clone(), None).await.unwrap();
+        let delay = initial.consensus_params_schedulign_delay();
+        schedule(&consensus, 0, smaller).await;
+        schedule(&consensus, delay - 1, 6).await;
+        schedule(&consensus, delay, 7).await;
+        schedule(&consensus, delay, 8).await;
+        drop(consensus);
+
+        let consensus = Consensus::open(db).await.unwrap();
+        let first = delay - 1 + delay;
+        for (round, scheduled, count) in [
+            (first - 1, 0, smaller),
+            (first, delay - 1, 6),
+            (first + 1, delay, 8),
+        ] {
+            let active = consensus.get_round_params(round.into()).await;
+            assert_eq!(active.peers, params(count).peers);
+            assert_eq!(active.schedule_round, scheduled.into());
+            assert_eq!(
+                active.apply_round,
+                if scheduled == 0 { delay } else { round }.into()
+            );
+        }
+        assert!(
+            !consensus
+                .has_pending_consensus_params_change((first + 1).into())
+                .await
+        );
+    }
+}

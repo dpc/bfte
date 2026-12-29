@@ -166,10 +166,12 @@ application state cannot be repaired by changing its database version.
 
 BFTE implements some improvements to Simplex consensus.
 
-Peer member set can change via application level voting. This is achieved
-by delaying changes to the consensus a fixed amount of rounds and maintaining
-a "schedule". Verification must still authenticate the relevant application
-history before using that schedule.
+Application votes can change the committee. Each block schedules its final
+membership snapshot with a minimum delay based on the active committee size.
+To preserve block order, a later change waits until at least one round after
+the preceding change if the minimum delay would let it take effect sooner.
+Verifiers must still authenticate the relevant application history before
+using that schedule.
 
 Round timeouts intentionally apply exponential finality-lag backpressure:
 `lag = max(0, current_round - finality_boundary - committee_size)`, and
