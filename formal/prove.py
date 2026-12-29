@@ -17,6 +17,7 @@ EXPECTED = {
     "RoundAncestry": 188,
     "ScheduleStability": 147,
     "FirstAuthentication": 108,
+    "DynamicAgreement": 202,
     "Signing": 167,
     "Progress": 312,
     "Support": 20,

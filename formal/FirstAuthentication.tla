@@ -71,7 +71,7 @@ LEMMA Persist ==
        /\ Auth(t[j-1],r) /\ Lookup(t[i],r) = Lookup(t[j-1],r)
        BY Zenon, <1>4 DEF Trace, Lost
 <1>6. Auth(t[j],r) BY Z3, <1>5 DEF Advance, Auth, Applied
-<1> QED BY Zenon, <1>3, <1>5, <1>6, Forward DEF Advance, Lost
+<1> QED BY Z3, <1>3, <1>5, <1>6, Forward DEF Advance, Lost
 
 \* For round induction: lift only this whole activated output to
 \* Output(r-1,...), not the processed prefix or a later observation.

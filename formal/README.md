@@ -70,9 +70,33 @@ becomes possible. Partial writes from that block cannot affect rounds
 below 8. Finishing the block moves the frontier to 5 and authenticates
 rounds 5 through 8 together.
 
-Three steps remain: use historical local evidence to lift witness
-outputs to certified outputs through `r - 1`, prove schedule agreement
-by induction on rounds, and verify the trace assumptions against Rust.
+`DynamicAgreement.tla` proves `SnapshotAgreement` by induction on rounds.
+`Views` includes historical observations along each local trace.
+For each authenticated round, `Selector` can pick any observed committee,
+independent of its choices in other rounds. It requires neither agreement
+nor a committee for unseen rounds.
+If `r` were the first round with a disagreement, every earlier live round
+would have an observer. Agreement in those rounds lets the proof transfer
+each local certificate to the selected committee. Both first-authentication
+outputs therefore satisfy `CertifiedLookup` through `r - 1`, ruling out
+the disagreement even at bootstrap.
+The theorem proves equality of full authenticated snapshots, including peer
+order. Pending schedules and speculative lookups are outside its scope.
+
+`OutputAgreement` proves prefix agreement for any increasing, parent-linked
+outputs from the common anchor that have local notarizations and tip
+finality, even before activation. Each certificate, including imports and
+dummy gaps supporting honest votes, needs a quorum under some historically
+authenticated snapshot for the certificate's round in the same signature
+history. `Signers` maps snapshots to stable member keys.
+`Premises` assumes these local output and signing rules at historical
+views, the per-round fault bounds above, and the trace assumptions of
+`FirstAuthentication`. Neither the fixed-committee transition proof nor
+this composition establishes those premises for reconfiguration in Rust.
+
+`LocalQC` requires an authenticated view for the certificate’s round
+somewhere in `Views`. It does not establish that the view preceded
+formation or use of the certificate.
 
 `Progress.tla` proves that accepted proposals have justification and keep
 it when the tip changes. Under `Model` and the history premise below,
