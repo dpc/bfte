@@ -1,5 +1,9 @@
 -------------------------------- MODULE Tiny --------------------------------
-EXTENDS BfteCore
+EXTENDS ProofDomain
+
+\* Witness the proof premises at both anchor settings.
+ASSUME Committee(Peers,Faulty) /\ Model /\ Pinned /\ RootLink
+
 CONSTANT Bootstrap
 VARIABLES scenario, pc
 

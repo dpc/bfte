@@ -25,10 +25,6 @@ THEOREM HonestIntersection ==
 <1>9. ~(A \cap B \in SUBSET F) BY Z3, <1>8, <1>6, <1>7
 <1> QED BY Zenon, <1>9
 
-Committee(P,F) ==
-    /\ IsFiniteSet(P) /\ Cardinality(P) > 0
-    /\ F \in SUBSET P /\ 3*Cardinality(F) < Cardinality(P)
-
 THEOREM CommonSigner ==
   ASSUME NEW P, NEW F, NEW v, Committee(P,F), NEW x, NEW y, Certified(P,v,x), Certified(P,v,y)
   PROVE \E i \in P \ F : <<i,x>> \in v /\ <<i,y>> \in v

@@ -1,6 +1,10 @@
 ------------------------------ MODULE Quorums ------------------------------
 EXTENDS Naturals, FiniteSets
 
+Committee(P,F) ==
+    /\ IsFiniteSet(P) /\ Cardinality(P) > 0
+    /\ F \in SUBSET P /\ 3*Cardinality(F) < Cardinality(P)
+
 Threshold(P) == Cardinality(P) - ((Cardinality(P)-1) \div 3)
 Voters(P,v,b) == {i \in P : <<i,b>> \in v}
 Certified(P,v,b) == Cardinality(Voters(P,v,b)) >= Threshold(P)

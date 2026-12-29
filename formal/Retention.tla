@@ -1,9 +1,6 @@
 ---- MODULE Retention ----
 EXTENDS Incoming, Selection
 
-\* Vacuous at bootstrap. The pinned G0 has round zero.
-Pinned == \A i \in 1..Offset : Round(Anchor[i]) = 0 /\ Base = 1
-
 LEMMA Adjacent ==
     ASSUME Model, ProgressInv, Pinned, NEW c, Path(c,Possible)
     PROVE /\ \A i \in 1..Len(c) : Round(c[i]) \in Nat

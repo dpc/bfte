@@ -190,8 +190,6 @@ THEOREM StorageStep ==
 
 \* The concrete CertifiedOutput also checks the pin's parent. Neither
 \* this nor an upper bound on anchor length is needed for AppendOnly.
-RootLink == \A i \in 1..Offset : i = 1 /\ Parent(Anchor[i]) = "-"
-
 LEMMA OutputLinks ==
     ASSUME Model, Pinned, RootLink, ProgressInv, NEW c, Path(c,Possible)
     PROVE \A j \in DOMAIN c :

@@ -10,8 +10,11 @@ quorum intersection for any finite nonempty committee with fewer than
 one-third faulty members. Given `SingleChoice` and `Exclusive`, it proves
 unique real notarization and dummy/finality exclusion per round.
 
-`Signing.tla` establishes those signing premises for `BfteCore`'s four
-peers and one fault. `Initial`, `Step`, `SigningDiscipline` and
+`Signing.tla` establishes those signing premises for `BfteCore` under
+`CommitteeOK`. This assumption carries through the induction: `Peers`
+and its faulty subset are fixed but arbitrary within the same size and
+fault bounds as the intersection theorem. It excludes reconfiguration.
+`Initial`, `Step`, `SigningDiscipline` and
 `Certificates` cover `Init` and arbitrary sequences of steps, each a
 stutter or an action from one of the nine core action families. This
 scope extends beyond TLC schedules.
@@ -99,6 +102,11 @@ establish byte availability or implementation durability. Full signature
 provenance and Rust refinement remain open.
 
 ## Bounded checks
+
+TLC checks `Committee(Peers,Faulty)` and the shared `ProofDomain.tla`
+premises (`Model`, `Pinned`, `RootLink`) before exploring `Tiny` with
+either anchor. This witnesses that the assumptions hold together for
+both fixtures, not that the schedules exhaust `Signing.Next`.
 
 Run `python3 formal/check.py` from the repository root with Nix flakes enabled.
 `tools.nix` uses the flake’s locked JRE and pins TLC 1.8.0 by digest. The

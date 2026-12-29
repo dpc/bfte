@@ -2,13 +2,11 @@
 EXTENDS Quorums, Sequences
 
 \* Immutable object IDs determine committee, payload, round and parent.
-CONSTANTS Blocks, MaxRound, Anchor, Round(_), Parent(_), Leader(_),
+CONSTANTS Peers, Faulty, Blocks, MaxRound, Anchor, Round(_), Parent(_), Leader(_),
           Dummy(_), Final(_)
 VARIABLES db, released, previous
 core == <<db, released, previous>>
 
-Peers == 0..3
-Faulty == {1}
 Honest == Peers \ Faulty
 N == Cardinality(Peers)
 Quorum == Threshold(Peers)

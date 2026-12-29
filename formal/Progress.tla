@@ -1,12 +1,6 @@
 ---- MODULE Progress ----
 EXTENDS Signing, SequenceTheorems
 
-Model ==
-    /\ Identifiers /\ MaxRound \in Nat /\ Base \in Rounds
-    /\ Tip(Anchor) \notin Real /\ Boundary(Anchor) = Base
-    /\ Anchor \in Seq(Blocks)
-    /\ \A b \in Real : Round(b) \in Rounds
-
 Data == {"chain", "votes", "round", "proposals"}
 
 Trailing(c,n,w) ==

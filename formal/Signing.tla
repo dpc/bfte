@@ -1,13 +1,7 @@
 ---- MODULE Signing ----
-EXTENDS BfteCore, Intersection
+EXTENDS ProofDomain, Intersection
 
-\* Require distinct statement IDs explicitly; no cardinality argument
-\* about possibly infinite block sets is needed.
-Identifiers ==
-    \A r \in Rounds :
-        /\ Round(Dummy(r)) = r /\ Round(Final(r)) = r
-        /\ Dummy(r) \notin Real /\ Final(r) \notin Real
-        /\ Dummy(r) # Final(r)
+ASSUME CommitteeOK == Committee(Peers,Faulty)
 
 Fields == {"proposals", "signed", "dummy", "auth"}
 Safe(s) ==
@@ -236,11 +230,8 @@ BY Z3, Owned DEF LocalSigning, SingleChoice, Exclusive, Inv, Honest, Safe, At
 THEOREM Growth == Post => Possible \subseteq Possible'
 BY Z3 DEF Post, Possible
 
-LEMMA Finite == IsFiniteSet(Peers) /\ Cardinality(Peers) = 4
-<1>1. 0 \in Int /\ 3 \in Int BY Z3
-<1>2. IsFiniteSet(0..3) /\ Cardinality(0..3) = IF 0 > 3 THEN 0 ELSE 3-0+1
-      BY Zenon, <1>1, FS_Interval
-<1> QED BY Z3, <1>2 DEF Peers
+LEMMA Finite == IsFiniteSet(Peers) /\ Cardinality(Peers) \in Nat
+BY Zenon, CommitteeOK, FS_CardinalityType DEF Committee
 
 THEOREM MoreFacts ==
     ASSUME NEW u, NEW v, NEW b, u \subseteq v, QC(u,b)
@@ -258,10 +249,6 @@ THEOREM StillJustified ==
     ASSUME NEW b, Post, Justified(b)
     PROVE Justified(b)'
 BY Zenon, Growth, MoreFacts DEF Justified
-
-THEOREM CommitteeOK == Committee(Peers,Faulty)
-<1>1. Cardinality(Faulty) = 1 BY Zenon, FS_Singleton DEF Faulty
-<1> QED BY Z3, <1>1, Finite DEF Committee, Faulty, Peers
 
 THEOREM Certificates == Inv => UniqueQC /\ NoDualQC
 BY Zenon, CommitteeOK, SigningDiscipline, UniqueFromChoice, NoDualFromExclusion

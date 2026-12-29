@@ -11,9 +11,10 @@ from check import HERE, output, revision
 EXPECTED = {
     "Quorums": 0,
     "BfteCore": 0,
+    "ProofDomain": 0,
     "Intersection": 63,
     "Ancestry": 171,
-    "Signing": 179,
+    "Signing": 167,
     "Progress": 312,
     "Support": 20,
     "Finality": 131,

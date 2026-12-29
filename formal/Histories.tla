@@ -3,7 +3,6 @@ EXTENDS Finality
 
 \* Concrete indices start at 1. The common anchor contributes no
 \* live blocks, whether empty at bootstrap or pinned to G0.
-Offset == Len(Anchor)
 Width(c) == Len(c)-Offset
 View(c) == [i \in 0..Width(c) |-> IF i = 0 THEN Tip(Anchor) ELSE c[Offset+i]]
 Matches(c,d) == Len(c) <= Len(d) /\ \A i \in 1..Len(c) : c[i] = d[i]
