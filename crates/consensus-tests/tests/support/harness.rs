@@ -16,6 +16,8 @@ use bfte_consensus_core::ver::ConsensusVersion;
 use bfte_db::Database;
 use bfte_util_error::BoxedErrorResult;
 
+use super::trace::{Action, Trace};
+
 /// Explicit network traffic; only the scheduler decides when it is delivered.
 #[derive(Clone)]
 pub enum Message {
@@ -52,6 +54,8 @@ pub struct Harness {
     step: usize,
     /// Leave application acknowledgements to the trace scheduler.
     pub manual_ack: bool,
+    /// Optional projected replay log.
+    pub(super) trace: Option<Trace>,
 }
 
 impl Harness {
@@ -83,6 +87,7 @@ impl Harness {
             directory,
             step: 0,
             manual_ack: false,
+            trace: None,
         };
         for peer in 0..4 {
             let node = Consensus::init(
@@ -164,7 +169,9 @@ impl Harness {
                 .await?;
         }
         self.observe().await;
-        Ok(Message::Vote(response))
+        let msg = Message::Vote(response);
+        self.record(from, from, Action::Local(&msg)).await;
+        Ok(msg)
     }
 
     /// Sign only votes actually authorized by this honest peer's durable state.
@@ -180,10 +187,13 @@ impl Harness {
             })
             .await?;
         self.observe().await;
-        Ok(Message::Finality(WaitFinalityVoteResponse {
-            updates: updates.into_inner().unwrap(),
+        let updates = updates.into_inner().unwrap();
+        let msg = Message::Finality(WaitFinalityVoteResponse {
+            updates,
             certificates: Vec::new(),
-        }))
+        });
+        self.record(peer, peer, Action::Local(&msg)).await;
+        Ok(msg)
     }
 
     /// Read actual retained certificates from a peer, rather than synthesizing
@@ -269,8 +279,11 @@ impl Harness {
         }
         let count = history.len();
         history.reverse();
-        self.node(to).install_finality_history(history).await?;
+        self.node(to)
+            .install_finality_history(history.clone())
+            .await?;
         self.observe().await;
+        self.record(from, to, Action::Install(&history)).await;
         Ok(count)
     }
 
@@ -303,7 +316,7 @@ impl Harness {
     /// Deliver immediately, checking every honest prefix after the transition.
     pub async fn send(&mut self, from: usize, to: usize, message: Message) -> BoxedErrorResult<()> {
         self.step += 1;
-        match message {
+        match message.clone() {
             Message::Vote(response) => {
                 self.node(to)
                     .process_vote_response(PeerIdx::new(from.try_into()?), response)
@@ -321,6 +334,7 @@ impl Harness {
             }
         }
         self.observe().await;
+        self.record(from, to, Action::Deliver(&message)).await;
         Ok(())
     }
 
@@ -333,6 +347,7 @@ impl Harness {
         self.nodes[peer] = Some(node);
         self.step += 1;
         self.observe().await;
+        self.record(peer, peer, Action::Reopen).await;
         Ok(())
     }
 

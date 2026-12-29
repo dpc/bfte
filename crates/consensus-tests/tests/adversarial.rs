@@ -12,6 +12,7 @@ use bfte_consensus_core::signed::Signed;
 use bfte_consensus_core::timestamp::Timestamp;
 use bfte_util_error::BoxedErrorResult;
 use support::harness::{Harness, Message};
+use support::trace::Action;
 
 /// Resume under an explicit reliable, fixed-committee, non-dummy proposal
 /// phase. Rotation changes delivery order; all honest signers still commit
@@ -143,6 +144,7 @@ async fn partitioned_round(
 async fn selective_revelation_restart_and_reliable_recovery() -> BoxedErrorResult<()> {
     for schedule in 0..7 {
         let mut h = Harness::new().await?;
+        h.start_trace(format!("timeout-{schedule}"));
         let d = h.byzantine;
         let next_leader = h.params.leader_idx(1.into()).as_usize();
         let a = h.honest().into_iter().find(|p| *p != next_leader).unwrap();
@@ -227,12 +229,13 @@ async fn selective_revelation_restart_and_reliable_recovery() -> BoxedErrorResul
             let Message::History(target) = h.history(b, parent.round.to_number()).await else {
                 unreachable!()
             };
-            assert!(
+            assert!(matches!(
                 h.node(a)
-                    .process_notarized_block_response(PeerIdx::new(b.try_into()?), target)
-                    .await
-                    .is_err()
-            );
+                    .process_notarized_block_response(PeerIdx::new(b.try_into()?), target.clone())
+                    .await,
+                Err(ProcessNotarizedBlockError::WrongParent)
+            ));
+            h.record(b, a, Action::WrongParent(&target)).await;
             assert_eq!(h.recover_history(b, a, true).await?, 4);
             h.restart(a).await?;
             let abandoned = h
@@ -246,6 +249,7 @@ async fn selective_revelation_restart_and_reliable_recovery() -> BoxedErrorResul
                 parent = reliable_round(&mut h, round, Some(parent), &[], 0).await?;
                 round += 1;
             }
+            h.finish_trace();
             continue;
         }
 
@@ -283,6 +287,7 @@ async fn selective_revelation_restart_and_reliable_recovery() -> BoxedErrorResul
             assert_eq!(h.outputs[peer].len(), 4);
             assert_eq!(h.outputs[peer].last(), Some(&parent));
         }
+        h.finish_trace();
     }
     Ok(())
 }
@@ -294,6 +299,7 @@ async fn selective_revelation_restart_and_reliable_recovery() -> BoxedErrorResul
 #[test_log::test(tokio::test(flavor = "multi_thread"))]
 async fn dummy_only_bootstrap_stops_at_existing_horizon() -> BoxedErrorResult<()> {
     let mut h = Harness::new().await?;
+    h.start_trace("dummy".into());
     let limit = ConsensusParams::CONSENSUS_PARAMS_CORE_APPLY_DELAY_BASE;
     for round in 0..limit {
         let dummy = BlockHeader::new_dummy(round.into(), &h.params);
@@ -309,6 +315,11 @@ async fn dummy_only_bootstrap_stops_at_existing_horizon() -> BoxedErrorResult<()
             }
         }
     }
+    check_horizon(&mut h, limit).await
+}
+
+async fn check_horizon(h: &mut Harness, limit: u64) -> BoxedErrorResult<()> {
+    assert_eq!(limit, 32);
     for peer in h.honest() {
         h.restart(peer).await?;
         assert_eq!(h.node(peer).get_current_round().await, limit.into());
@@ -336,6 +347,108 @@ async fn dummy_only_bootstrap_stops_at_existing_horizon() -> BoxedErrorResult<()
             .await
             .unwrap_err();
         assert_eq!(format!("{error:?}"), "UnauthenticatedRound");
+        h.record(peer, peer, Action::Unauthenticated(limit.into()))
+            .await;
+    }
+    h.finish_trace();
+    Ok(())
+}
+
+/// A nonleader is the only peer to time out each round. Rotate that role
+/// when necessary so all proposals still originate at the real leader.
+/// In the control, withhold the final two QCs from the same peer until the
+/// others saturate.
+#[tokio::test(flavor = "multi_thread")]
+async fn notarized_horizon_and_unlocked_catch_up() -> BoxedErrorResult<()> {
+    let limit = ConsensusParams::CONSENSUS_PARAMS_CORE_APPLY_DELAY_BASE;
+    assert_eq!(limit, 32);
+    for locked in [true, false] {
+        let mut h = Harness::new().await?;
+        h.start_trace(if locked { "locked" } else { "catch-up" }.into());
+        let d = h.byzantine;
+        let lag = h
+            .honest()
+            .into_iter()
+            .find(|p| (limit - 2..limit).all(|r| h.params.leader_idx(r.into()).as_usize() != *p))
+            .unwrap();
+        let mut parent = None;
+        let mut pending = vec![];
+        for r in 0..limit {
+            let leader = h.params.leader_idx(r.into()).as_usize();
+            let late = if r >= limit - 2 {
+                lag
+            } else {
+                h.honest().into_iter().find(|p| *p != leader).unwrap()
+            };
+            let active: Vec<_> = h.honest().into_iter().filter(|p| *p != late).collect();
+            let b = h.block(r, parent);
+            let proposal = h.release(leader, b, true).await?;
+            let mut votes = vec![];
+            for p in [active[0], active[1], d] {
+                if p != leader {
+                    if p != d {
+                        h.send(leader, p, proposal.clone()).await?;
+                    }
+                    votes.push((p, h.release(p, b, false).await?));
+                }
+            }
+            let timeout = locked || r < limit - 2;
+            if timeout {
+                h.send(leader, late, proposal).await?;
+                h.release(late, b, false).await?;
+                h.release(late, BlockHeader::new_dummy(r.into(), &h.params), false)
+                    .await?;
+            }
+            let mut finals = vec![];
+            for &p in &active {
+                for (src, v) in &votes {
+                    if p != *src {
+                        h.send(*src, p, v.clone()).await?;
+                    }
+                }
+                assert_eq!(h.node(p).get_current_round().await, b.round.next_expect());
+                let f = h.sign_finality(p).await?;
+                assert!(
+                    matches!(&f, Message::Finality(m) if m.updates.len() == 1 && m.updates[0].inner.0 == b.round)
+                );
+                finals.push((p, f));
+            }
+            if timeout {
+                let history = h.history(active[0], r).await;
+                h.send(active[0], late, history).await?;
+                assert!(
+                    matches!(h.sign_finality(late).await?, Message::Finality(m) if m.updates.is_empty())
+                );
+            } else {
+                pending.push((b, finals));
+            }
+            assert!(h.outputs.iter().all(Vec::is_empty));
+            parent = Some(b);
+        }
+        if locked {
+            check_horizon(&mut h, limit).await?;
+            continue;
+        }
+        assert_eq!(h.node(lag).get_current_round().await, (limit - 2).into());
+        for (b, mut finals) in pending {
+            let source = finals[0].0;
+            let Message::History(history) = h.history(source, b.round.to_number()).await else {
+                unreachable!()
+            };
+            assert_eq!(history.block.inner, b);
+            h.send(source, lag, Message::History(history)).await?;
+            finals.push((lag, h.sign_finality(lag).await?));
+            for p in h.honest() {
+                for (src, f) in &finals {
+                    if *src != p {
+                        h.send(*src, p, f.clone()).await?;
+                    }
+                }
+                assert_eq!(h.outputs[p].last(), Some(&b));
+            }
+        }
+        reliable_round(&mut h, limit, parent, &[], 0).await?;
+        h.finish_trace();
     }
     Ok(())
 }
