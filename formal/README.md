@@ -53,8 +53,26 @@ are prefix-comparable. `CertifiedLookup` derives prefix comparability from
 a processed frontier within the output, deterministic net writes for
 completed blocks, and a shared initial snapshot. Even partial writes must
 activate at least `Delay` rounds after the source block, not the cursor.
-The proof models resolved snapshots, not hash storage. It does not yet
-derive the witnesses at first authentication or verify Rust application.
+The proof models resolved snapshots, not hash storage.
+
+`FirstAuthentication.tla` derives a witness for any authenticated `r`
+on a finite local trace from the anchor. The proof assumes `Applied`
+throughout the trace, append-only output, a nondecreasing frontier, and
+authentication of each new tip **before** the frontier advances, including
+on imports. This check establishes that the new tip's round is within
+the old horizon; it does not verify the tip's certificate.
+At first authentication, the entire activated suffix lies below `r`,
+and its lookup matches the observer's later lookup. The processed
+prefix needs no separate tip finality certificate. For example, with
+pinned genesis, `Base = 1`, and `Delay = 4`, processing genesis moves
+the frontier from 0 to 1. At that point, importing round 4 across a gap
+becomes possible. Partial writes from that block cannot affect rounds
+below 8. Finishing the block moves the frontier to 5 and authenticates
+rounds 5 through 8 together.
+
+Three steps remain: use historical local evidence to lift witness
+outputs to certified outputs through `r - 1`, prove schedule agreement
+by induction on rounds, and verify the trace assumptions against Rust.
 
 `Progress.tla` proves that accepted proposals have justification and keep
 it when the tip changes. Under `Model` and the history premise below,
