@@ -103,6 +103,7 @@ THEOREM InstallResult ==
     ASSUME Model, ProgressInv, HistInv, Pinned, NEW p \in Honest, NEW h \in Seq(Real),
            NEW v, NEW a, InstallHistory(p,h,v,a)
     PROVE /\ HistoryShape(p,h)
+          /\ InstallChain(p,h) \in {db[p].chain, db[p].output \o h}
           /\ Path(InstallChain(p,h),Possible) /\ Prefix(db[p].output,InstallChain(p,h))
 <1> DEFINE c == db[p].output \o h
            d == db[p].chain

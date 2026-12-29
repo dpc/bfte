@@ -23,6 +23,8 @@ EXPECTED = {
     "Retention": 225,
     "ActivationPaths": 112,
     "Safety": 218,
+    "Recovery": 165,
+    "Storage": 293,
 }
 
 
@@ -105,7 +107,7 @@ def main():
             subprocess.run(
                 [tlapm, "--toolbox", "0", "0", "--nofp", f"{module}.tla"],
                 cwd=work, env=dict(os.environ, PATH=path), stderr=stream,
-                timeout=90, check=True,
+                timeout=240, check=True,
             )
         count = verify(log.read_text())
         if count != expected:

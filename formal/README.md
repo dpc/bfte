@@ -82,9 +82,21 @@ obligations for fixed-committee agreement at every reachable state.
 TLAPS checks the base case, induction step, and implication; it does not
 check a temporal formula.
 
-The full `AppendOnly` predicate, which includes the `previous` snapshot
-and processed frontier, remains open. Local archive and payload guarantees
-and Rust refinement remain open.
+`Recovery.tla` proves the full `AppendOnly` predicate under `Model` and
+`Pinned` (`RecoverInit`, `RecoverStep`, `AppendSafety`). At each step,
+the previous output remains a prefix of the new output. The processed
+frontier is either `Base` or one past the round of a block that remains
+in the output. Because live rounds increase strictly, the frontier cannot
+exceed the output boundary.
+
+`Storage.tla` proves that the archive contains every chain block. Each
+archived block has a local payload and either a pin or a quorum in local
+proofs. `StorageInit` and `StorageStep` preserve these facts under `Model`
+and `Pinned`. To derive `CertifiedOutput`, `LocalOutput` also requires
+`RootLink`: if a pin exists, it is the only anchor block and its parent
+is "-". The proof covers availability of symbolic IDs. It does not
+establish byte availability or implementation durability. Full signature
+provenance and Rust refinement remain open.
 
 ## Bounded checks
 
