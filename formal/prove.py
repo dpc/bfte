@@ -14,6 +14,7 @@ EXPECTED = {
     "ProofDomain": 0,
     "Intersection": 63,
     "Ancestry": 171,
+    "RoundAncestry": 188,
     "Signing": 167,
     "Progress": 312,
     "Support": 20,

@@ -33,6 +33,18 @@ later. Complete parent-linked notarized outputs ending at the root or a
 finalized tip agree up to the shorter length. TLC checks related premises
 on bounded schedules.
 
+`RoundAncestry.tla` proves `AncestryQC` and output prefix `Agreement`
+conditional on one committee schedule and signature history through round
+`h`. Each round in `Base..h` uses its own committee, including for parent
+and skipped-round certificates. Committees need not overlap. Fewer than
+one third of each committee may be faulty for that round, counting keys
+that can violate its signing rules even after removal. The remaining
+members must respect the same signing and justification rules as above.
+Taking `h = r - 1` requires no
+agreement on round `r` (and allows an empty range at bootstrap). This
+does not prove that peers authenticate the same schedule or that dynamic
+transitions preserve those rules.
+
 `Progress.tla` proves that accepted proposals have justification and keep
 it when the tip changes. Under `Model` and the history premise below,
 `Start` and `Preserve` cover `Signing.Next` and stutter. The invariant tracks
