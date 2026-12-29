@@ -8,7 +8,13 @@ from pathlib import Path
 
 from check import HERE, output, revision
 
-EXPECTED = {"Quorums": 0, "Intersection": 55, "Ancestry": 171}
+EXPECTED = {
+    "Quorums": 0,
+    "BfteCore": 0,
+    "Intersection": 63,
+    "Ancestry": 171,
+    "Signing": 179,
+}
 
 
 def check_coverage(tlapm, work, module, expected):

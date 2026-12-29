@@ -10,14 +10,28 @@ quorum intersection for any finite nonempty committee with fewer than
 one-third faulty members. Given `SingleChoice` and `Exclusive`, it proves
 unique real notarization and dummy/finality exclusion per round.
 
-`Ancestry.tla` also assumes every honest real vote has a notarized parent
-or the common root and dummy certificates for skipped rounds. Given these
-facts in one signature history, every higher notarization descends from
-each finalized block, even if the lower certificate forms later. Complete
-parent-linked notarized outputs ending at the root or a finalized tip agree
-up to the shorter length. TLC checks related premises on bounded schedules;
-preservation by all actions, model refinement and append-only recovery
-remain unproved.
+`Signing.tla` establishes those signing premises for `BfteCore`'s four
+peers and one fault. `Initial`, `Step`, `SigningDiscipline` and
+`Certificates` cover `Init` and arbitrary sequences of steps, each a
+stutter or an action from one of the nine core action families. This
+scope extends beyond TLC schedules.
+`Signing.Next` quantifies over typed inputs, including in-range rounds
+for `SignFinal`, and excludes test probes. The proof requires disjoint
+real, dummy and finality IDs, with dummy and finality IDs bound to their
+rounds. It covers all modeled rounds without fixing `MaxRound`. The
+union of private and released signatures grows monotonically, so
+certificates and existing proposal justifications persist.
+
+`Ancestry.tla` also assumes that each honest real vote has a notarized
+parent (or the common root) and dummy certificates for skipped rounds.
+Given these premises in one signature history, every higher notarization
+descends from each finalized block, even if the lower certificate forms
+later. Complete parent-linked notarized outputs ending at the root or a
+finalized tip agree up to the shorter length. TLC checks related premises
+on bounded schedules.
+Still unproved: justification of new proposals, the bridge from modeled
+rounds to `Ancestry`'s natural numbers, preservation of certified histories
+and outputs, append-only recovery and Rust refinement.
 
 ## Bounded checks
 

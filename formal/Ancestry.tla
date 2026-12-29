@@ -1,6 +1,6 @@
 ---- MODULE Ancestry ----
 EXTENDS Intersection, WellFoundedInduction
-CONSTANTS Real, Root, Base, Round(_), Parent(_), Dummy(_), Final(_)
+CONSTANTS P, F, v, Real, Root, Base, Round(_), Parent(_), Dummy(_), Final(_)
 
 AtRound(r) == {b \in Real : Round(b) = r}
 QC(b) == Certified(P,v,b)
@@ -17,7 +17,7 @@ Justified(b) ==
           Base <= r /\ (a = Root \/ Round(a) < r) /\ r < Round(b) => QC(Dummy(r))
 
 Evidence ==
-    /\ Committee
+    /\ Committee(P,F)
     /\ Root \notin Real
     /\ Base \in Nat
     /\ \A b \in Real : Round(b) \in Nat /\ Base <= Round(b)
@@ -33,7 +33,7 @@ THEOREM LocalStep ==
 <1>1. Round(x) \in Nat /\ Round(b) \in Nat /\ Base <= Round(x)
        BY Zenon DEF Evidence, Finalized, Notarized
 <1>2. Unique(P,v,AtRound(Round(x))) /\ NoDual(P,v,Dummy(Round(x)),Final(Round(x)))
-       BY Zenon, <1>1, UniqueQC, NoDualQC DEF Evidence
+       BY Zenon, <1>1, UniqueFromChoice, NoDualFromExclusion DEF Evidence
 <1>3. Round(x) = Round(b) => b = x
        BY Zenon, <1>2 DEF AtRound, Unique, Notarized, Finalized, QC
 <1>4. ~QC(Dummy(Round(x))) BY Zenon, <1>2 DEF NoDual, Finalized, QC

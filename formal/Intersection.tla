@@ -1,9 +1,8 @@
 ---- MODULE Intersection ----
 EXTENDS Quorums, Integers, FiniteSetTheorems, TLAPS
-CONSTANTS P, F, v
 
 THEOREM HonestIntersection ==
-  ASSUME IsFiniteSet(P), Cardinality(P) > 0,
+  ASSUME NEW P, NEW F, IsFiniteSet(P), Cardinality(P) > 0,
          F \in SUBSET P, 3*Cardinality(F) < Cardinality(P),
          NEW A \in SUBSET P, NEW B \in SUBSET P,
          Cardinality(A) >= Threshold(P),
@@ -26,12 +25,12 @@ THEOREM HonestIntersection ==
 <1>9. ~(A \cap B \in SUBSET F) BY Z3, <1>8, <1>6, <1>7
 <1> QED BY Zenon, <1>9
 
-Committee ==
+Committee(P,F) ==
     /\ IsFiniteSet(P) /\ Cardinality(P) > 0
     /\ F \in SUBSET P /\ 3*Cardinality(F) < Cardinality(P)
 
 THEOREM CommonSigner ==
-  ASSUME Committee, NEW x, NEW y, Certified(P,v,x), Certified(P,v,y)
+  ASSUME NEW P, NEW F, NEW v, Committee(P,F), NEW x, NEW y, Certified(P,v,x), Certified(P,v,y)
   PROVE \E i \in P \ F : <<i,x>> \in v /\ <<i,y>> \in v
 <1>1. Voters(P,v,x) \in SUBSET P /\ Voters(P,v,y) \in SUBSET P
        BY Zenon DEF Voters
@@ -39,13 +38,18 @@ THEOREM CommonSigner ==
        BY Z3, <1>1, HonestIntersection DEF Committee, Certified
 <1> QED BY Zenon, <1>2 DEF Voters
 
-THEOREM UniqueQC ==
-  ASSUME Committee, NEW bs, SingleChoice(P,F,v,bs)
+THEOREM UniqueFromChoice ==
+  ASSUME NEW P, NEW F, NEW v, Committee(P,F), NEW bs, SingleChoice(P,F,v,bs)
   PROVE Unique(P,v,bs)
-BY Zenon, CommonSigner DEF SingleChoice, Unique
+<1>1. ASSUME NEW x \in bs, NEW y \in bs, Certified(P,v,x), Certified(P,v,y)
+      PROVE x = y
+  <2>1. PICK i \in P \ F : <<i,x>> \in v /\ <<i,y>> \in v
+         BY Zenon, <1>1, CommonSigner
+  <2> QED BY Zenon, <1>1, <2>1 DEF SingleChoice
+<1> QED BY Zenon, <1>1 DEF Unique
 
-THEOREM NoDualQC ==
-  ASSUME Committee, NEW d, NEW f, Exclusive(P,F,v,d,f)
+THEOREM NoDualFromExclusion ==
+  ASSUME NEW P, NEW F, NEW v, Committee(P,F), NEW d, NEW f, Exclusive(P,F,v,d,f)
   PROVE NoDual(P,v,d,f)
 BY Zenon, CommonSigner DEF Exclusive, NoDual
 =============================================================================
