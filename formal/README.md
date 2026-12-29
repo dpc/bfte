@@ -21,7 +21,7 @@ scope extends beyond TLC schedules.
 `Signing.Next` quantifies over typed inputs, including in-range rounds
 for `SignFinal`, and excludes test probes. The proof requires disjoint
 real, dummy and finality IDs, with dummy and finality IDs bound to their
-rounds. It covers all modeled rounds without fixing `MaxRound`. The
+rounds. It covers all modeled rounds for arbitrary finite `MaxRound`. The
 union of private and released signatures grows monotonically, so
 certificates and existing proposal justifications persist.
 
@@ -82,8 +82,6 @@ states, including on reopen. `HistStep` uses `InstallStep` to discharge
 `HistoryStep` and preserves `HistInv` under `Model` and `Pinned`.
 Together with `HistInit` and `OutputAgreement`, these are the induction
 obligations for fixed-committee agreement at every reachable state.
-TLAPS checks the base case, induction step, and implication; it does not
-check a temporal formula.
 
 `Recovery.tla` proves the full `AppendOnly` predicate under `Model` and
 `Pinned` (`RecoverInit`, `RecoverStep`, `AppendSafety`). At each step,
@@ -108,6 +106,19 @@ peer's own signatures. Each authorized round lies below the peer's round
 and has an archived block, even after chain replacement. `TypeOK` permits both
 the round and processed cursors to be as high as `MaxRound + 1`. The proofs cover states and
 steps for `Signing.Next` and stutter; they do not establish Rust refinement.
+
+In `Temporal.tla`, TLAPS combines these results to prove
+`FixedCommitteeSafety` under `CommitteeOK`, `Model`, `Pinned`, `RootLink`,
+and the assumptions of `BfteCore`:
+`Init /\ [][Next]_core => []ConcreteSafety /\ [][Continuity]_core`.
+The proof covers all eleven `BfteCore` state predicates listed in `Tiny.cfg`
+and output extension between successive states, without assuming a schedule
+or fairness. `Choices` derives the cardinality and dummy checks from `Inv`.
+For `GapEvidence`, `InsideGap` uses the justification of the first later
+block for gaps inside the chain; `ProgressInv` covers the trailing gap.
+The temporal step uses LS4 (PTL). `tools.nix` builds LS4 and its translator.
+
+The behavior can be arbitrarily long, even though `MaxRound` is finite.
 
 ## Bounded checks
 

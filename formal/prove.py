@@ -27,6 +27,7 @@ EXPECTED = {
     "Recovery": 165,
     "Storage": 293,
     "Origins": 319,
+    "Temporal": 128,
 }
 
 
@@ -89,17 +90,17 @@ def verify(text):
 def main():
     work = Path(tempfile.mkdtemp(prefix="bfte-tlaps-"))
     print("Artifacts:", work, flush=True)
-    tlaps, z3 = output(
+    tlaps, z3, ptl = output(
         "nix", "build", "--impure", "--no-link", "--print-out-paths",
-        "-f", "tools.nix", "tlaps", "z3",
+        "-f", "tools.nix", "tlaps", "z3", "ptl",
     ).splitlines()
     for module in EXPECTED:
         shutil.copy(HERE / f"{module}.tla", work)
     tlapm = f"{tlaps}/bin/tlapm"
-    metadata = f"{revision()}\n{tlaps}\n{z3}\n"
+    metadata = f"{revision()}\n{tlaps}\n{z3}\n{ptl}\n"
     print(metadata, end="")
     (work / "version").write_text(metadata)
-    path = f"{z3}/bin:{tlaps}/lib/tlaps/bin:{os.environ['PATH']}"
+    path = f"{ptl}/bin:{z3}/bin:{tlaps}/lib/tlaps/bin:{os.environ['PATH']}"
     for module, expected in EXPECTED.items():
         check_coverage(tlapm, work, module, expected)
         if not expected:
