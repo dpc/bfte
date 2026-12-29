@@ -137,7 +137,7 @@ async fn get_database_status(state: &ArcUiState) -> WhateverResult<(String, bool
 }
 
 pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
-    let peer_set = get_peer_set(&state).await.unwrap_or_default();
+    let peer_set = get_peer_set(&state).await;
     let peer_pubkey = get_peer_pubkey(&state)
         .await
         .unwrap_or_else(|_| "Not available".to_string());
@@ -155,14 +155,14 @@ pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
 
             section {
                 h3 { "Peers" }
-                @if peer_set.is_empty() {
-                    p { "No peers connected." }
-                } @else {
+                @if let Ok(peer_set) = peer_set {
                     ul {
                         @for peer in &peer_set {
                             li { (format!("{peer}")) }
                         }
                     }
+                } @else {
+                    p { "No peers connected." }
                 }
             }
 

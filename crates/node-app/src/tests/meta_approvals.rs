@@ -82,7 +82,7 @@ async fn check_rejected_meta_item(oversized_claim: bool) {
     let db = Arc::new(Database::new_in_memory().await.unwrap());
     let [a, b, c, d] = [1, 2, 3, 4].map(|seed| PeerSeckey::from([seed; 32]).pubkey());
     let mut params = super::params();
-    params.peers = [a, b, c, d].into_iter().collect();
+    params.peers = PeerSet::new([a, b, c, d]).unwrap();
     let consensus = Arc::new(Consensus::init(&params, db.clone(), None).await.unwrap());
     db.write_with_expect(NodeApp::init_tables_dbtx).await;
     let version = ConsensusVersion::new(0, 0);
@@ -257,7 +257,7 @@ async fn check_peer_removal(existing_value: bool) {
     let [a, b, c, d, removed] = [1, 2, 3, 4, 5].map(|seed| PeerSeckey::from([seed; 32]).pubkey());
     let mut params = super::params();
     params.init_core_module_cons_version = ConsensusVersion::new(0, 1);
-    params.peers = [a, b, c, d, removed].into_iter().collect();
+    params.peers = PeerSet::new([a, b, c, d, removed]).unwrap();
     let consensus = Arc::new(Consensus::init(&params, db.clone(), None).await.unwrap());
     let mut app = NodeApp::new(
         db.clone(),
@@ -362,7 +362,7 @@ async fn check_peer_removal(existing_value: bool) {
         )
         .await;
     }
-    assert_eq!(peers.unwrap(), PeerSet::from_iter([a, b, c, d]));
+    assert_eq!(peers.unwrap(), PeerSet::new([a, b, c, d]).unwrap());
     assert_eq!(&*meta.get_consensus_values().await[&7], b"X");
     assert!(meta.get_votes_for_key(7).await.is_empty());
     assert_eq!(

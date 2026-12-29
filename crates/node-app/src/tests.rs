@@ -18,7 +18,9 @@ use bfte_consensus_core::timestamp::Timestamp;
 use bfte_consensus_core::ver::ConsensusVersion;
 use bfte_db::Database;
 use bfte_db::error::{DbTxResult, TxSnafu};
-use bfte_module::effect::{CItemEffect, EffectId, EffectKindExt as _, ModuleCItemEffect};
+use bfte_module::effect::{
+    CItemEffect, EffectId, EffectKind as _, EffectKindExt as _, ModuleCItemEffect,
+};
 use bfte_module::module::config::ModuleConfig;
 use bfte_module::module::db::{ModuleReadTransaction, ModuleWriteTransactionCtx};
 use bfte_module::module::{DynModuleWithConfig, IModule};
@@ -74,14 +76,17 @@ impl IModule for CountingModule {
             .encode(),
         ];
         if citem.get(2) == Some(&1) {
-            effects.push(
-                ConsensusParamsChange {
-                    peer_set: (0..=MAX_PEERS)
+            effects.push(CItemEffect {
+                effect_id: ConsensusParamsChange::EFFECT_ID,
+                raw: bincode::encode_to_vec(
+                    (0..=MAX_PEERS)
                         .map(|idx| PeerSeckey::from([idx as u8; 32]).pubkey())
-                        .collect(),
-                }
-                .encode(),
-            );
+                        .collect::<Vec<_>>(),
+                    bincode::config::standard(),
+                )
+                .unwrap()
+                .into(),
+            });
         }
         Ok(effects)
     }
@@ -146,7 +151,7 @@ impl INodeAppApi for TestApi {
 fn params() -> ConsensusParams {
     ConsensusParams {
         prev_mid_block: None,
-        peers: [PeerSeckey::from([1; 32]).pubkey()].into_iter().collect(),
+        peers: PeerSet::new([PeerSeckey::from([1; 32]).pubkey()]).unwrap(),
         consensus_params_format_version: ConsensusParams::FORMAT_VERSION,
         init_core_module_cons_version: ConsensusVersion::new(1, 0),
         timestamp: Timestamp::ZERO,
@@ -407,8 +412,7 @@ async fn oversized_membership_effect_rolls_back_the_entire_item() {
         .unwrap_err();
     assert!(matches!(
         error,
-        crate::process_citem::ProcessCItemError::InvalidMembership { source }
-            if source.count == MAX_PEERS + 1
+        crate::process_citem::ProcessCItemError::InvalidMembership { .. }
     ));
     assert_eq!(app.load_cur_round_and_idx().await, cursor);
     assert_counts(&app, 3, None, 0).await;

@@ -78,7 +78,7 @@ async fn removal_rechecks_updates_using_only_surviving_votes() {
     use bfte_module_consensus_ctrl::effects::RemovePeerEffect;
 
     let [a, b, c, d, e] = [1, 2, 3, 4, 5].map(|seed| PeerSeckey::from([seed; 32]).pubkey());
-    let before = PeerSet::from_iter([a, b, c, d, e]);
+    let before = PeerSet::new([a, b, c, d, e]).unwrap();
     for (removed, voters, completes) in [
         (e, vec![a, b, c], true),
         (c, vec![a, b, c], false),
@@ -132,7 +132,7 @@ async fn removal_rechecks_updates_using_only_surviving_votes() {
         assert_eq!(&*module.get_consensus_values().await[&KEY], b"X");
         assert_eq!(module.get_consensus_values().await.len(), 1);
         assert_eq!(module.get_votes_for_key(KEY).await.len(), voters.len());
-        let after = PeerSet::from_iter([a, b, c, d, e].into_iter().filter(|p| *p != removed));
+        let after = PeerSet::new([a, b, c, d, e].into_iter().filter(|p| *p != removed)).unwrap();
         module
             .db
             .write_with_expect_falliable(|tx| {
@@ -184,7 +184,7 @@ async fn removal_rechecks_multiple_unset_keys_in_one_transaction() {
 
     let [a, b, c, d, removed] = [1, 2, 3, 4, 5].map(|seed| PeerSeckey::from([seed; 32]).pubkey());
     let module = module(d).await;
-    let before = PeerSet::from_iter([a, b, c, d, removed]);
+    let before = PeerSet::new([a, b, c, d, removed]).unwrap();
     for key in [7, 8, 9] {
         module
             .propose_key_value(key, b"X".as_slice().into())
@@ -226,7 +226,7 @@ async fn removal_rechecks_multiple_unset_keys_in_one_transaction() {
         .write_with_expect_falliable(|tx| {
             module.process_effects(
                 tx,
-                &PeerSet::from_iter([a, b, c, d]),
+                &PeerSet::new([a, b, c, d]).unwrap(),
                 &[ModuleCItemEffect::new(
                     bfte_module_consensus_ctrl::KIND,
                     RemovePeerEffect { peer: removed }.encode(),
@@ -288,7 +288,7 @@ fn approval(peer: PeerPubkey, value: &[u8]) -> MetaCitem {
 }
 
 async fn apply(module: &MetaModule, peer: PeerPubkey, item: &MetaCitem) -> Vec<CItemEffect> {
-    apply_with_peers(module, peer, &PeerSet::from_iter(peers()), item).await
+    apply_with_peers(module, peer, &PeerSet::new(peers()).unwrap(), item).await
 }
 
 async fn apply_with_peers(
@@ -333,7 +333,7 @@ async fn reject_unchanged(module: &MetaModule, peer: PeerPubkey, item: &MetaCite
                         tx,
                         BlockRound::ZERO,
                         peer,
-                        &PeerSet::from_iter(peers()),
+                        &PeerSet::new(peers()).unwrap(),
                         &item.encode_to_raw()
                     )
                     .is_err()

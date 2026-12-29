@@ -7,6 +7,7 @@ use bfte_consensus_core::msg::{
     WaitNotarizedBlockRequest, WaitNotarizedBlockResponse, WaitVoteResponse,
 };
 use bfte_consensus_core::peer::{PeerIdx, PeerSeckey};
+use bfte_consensus_core::peer_set::PeerSet;
 use bfte_consensus_core::signed::{Notarized, Signable as _, Signed};
 use bfte_consensus_core::timestamp::Timestamp;
 use bfte_db::Database;
@@ -36,7 +37,7 @@ async fn setup() -> (Consensus, ConsensusParams, Vec<PeerSeckey>) {
     let mut keys: Vec<_> = (1..=4).map(|byte| PeerSeckey::from([byte; 32])).collect();
     keys.sort_unstable_by_key(|key| key.pubkey());
     let mut params = ConsensusParams::new_test_dummy();
-    params.peers = keys.iter().map(|key| key.pubkey()).collect();
+    params.peers = PeerSet::new(keys.iter().map(|key| key.pubkey())).unwrap();
     let consensus = Consensus::init(
         &params,
         Database::new_in_memory().await.unwrap().into(),
@@ -173,4 +174,20 @@ async fn sufficiently_signed_malformed_dummy_reaches_notarized_content_gate() {
             }
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn invalid_local_peer_index_rejects_vote_without_recording_it() {
+    let (consensus, params, keys) = setup().await;
+    let round = BlockRound::ZERO;
+    let block = Signed::new_sign(BlockHeader::new_dummy(round, &params), keys[0]);
+    for idx in [PeerIdx::new(4), PeerIdx::MAX] {
+        assert!(matches!(
+            consensus
+                .process_vote_response(idx, WaitVoteResponse::Vote { block })
+                .await,
+            Err(ProcessVoteError::InvalidSignature)
+        ));
+    }
+    assert_eq!(consensus.get_peers_with_dummy_votes(round).await.len(), 0);
 }

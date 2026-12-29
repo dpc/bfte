@@ -3,7 +3,6 @@ use std::collections::BTreeMap;
 use bfte_consensus_core::block::{BlockHeader, BlockRound};
 use bfte_consensus_core::citem::CItem;
 use bfte_consensus_core::module::ModuleId;
-use bfte_consensus_core::num_peers::TooManyPeers;
 use bfte_consensus_core::peer::PeerPubkey;
 use bfte_consensus_core::peer_set::PeerSet;
 use bfte_consensus_core::timestamp::Timestamp;
@@ -27,7 +26,7 @@ use crate::tables::BlockCItemIdx;
 #[derive(Debug, Snafu)]
 pub enum ProcessCItemError {
     InvalidMembership {
-        source: TooManyPeers,
+        source: bincode::error::DecodeError,
     },
     UnknownModuleId {
         module_id: ModuleId,
@@ -243,8 +242,9 @@ impl NodeApp {
 
             if effect.inner().effect_id == ConsensusParamsChange::EFFECT_ID {
                 // Decode the consensus change event
-                let change =
-                    ConsensusParamsChange::decode(effect.inner()).expect("Can't fail to decode");
+                let change = ConsensusParamsChange::decode(effect.inner())
+                    .context(InvalidMembershipSnafu)
+                    .context(TxSnafu)?;
 
                 // Modify the copy of peer_set in memory (will get reverted if processing fails
                 // later)
@@ -252,11 +252,12 @@ impl NodeApp {
 
                 // Process the change in the core consensus (dbtx will get rolled back if
                 // processing fails later)
-                self.consensus
-                    .consensus_params_change_tx(dbtx, round, block_timestamp, change.peer_set)
-                    .map_err(|err| {
-                        err.map(|source| ProcessCItemError::InvalidMembership { source })
-                    })?;
+                self.consensus.consensus_params_change_tx(
+                    dbtx,
+                    round,
+                    block_timestamp,
+                    change.peer_set,
+                )?;
             }
         }
         Ok(())

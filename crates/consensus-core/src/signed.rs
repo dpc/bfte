@@ -92,7 +92,12 @@ where
         peer_idx: PeerIdx,
         peer_keys: &[PeerPubkey],
     ) -> result::Result<(), InvalidSignatureError> {
-        self.verify_signature(peer_keys[peer_idx.as_usize()], self.sig)
+        self.verify_signature(
+            *peer_keys
+                .get(peer_idx.as_usize())
+                .context(InvalidSignatureSnafu)?,
+            self.sig,
+        )
     }
 
     pub fn verify_sig_peer_pubkey(
@@ -153,12 +158,14 @@ where
 
         let hash = self.sign_hash();
 
-        for (peer_idx, sig) in &self.sigs {
-            verify_hash_signature(hash, consensus_params.peers[peer_idx.as_usize()], *sig)
+        for (&peer_idx, &sig) in &self.sigs {
+            let key = consensus_params
+                .peers
+                .get(peer_idx.as_usize())
+                .context(InvalidPeerSignatureSnafu { peer_idx })?;
+            verify_hash_signature(hash, *key, sig)
                 .ok()
-                .context(InvalidPeerSignatureSnafu {
-                    peer_idx: *peer_idx,
-                })?;
+                .context(InvalidPeerSignatureSnafu { peer_idx })?;
         }
         Ok(())
     }

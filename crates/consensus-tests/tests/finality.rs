@@ -11,6 +11,7 @@ use bfte_consensus_core::msg::{
 };
 use bfte_consensus_core::num_peers::MAX_PEERS;
 use bfte_consensus_core::peer::{PeerIdx, PeerSeckey};
+use bfte_consensus_core::peer_set::PeerSet;
 use bfte_consensus_core::proposal::PROPOSAL_PAYLOAD_BYTES_LIMIT;
 use bfte_consensus_core::signed::{Notarized, Signable as _, Signed};
 use bfte_consensus_core::timestamp::Timestamp;
@@ -33,7 +34,7 @@ impl Fixture {
         Self {
             params: ConsensusParams {
                 prev_mid_block: None,
-                peers: keys.iter().map(|key| key.pubkey()).collect(),
+                peers: PeerSet::new(keys.iter().map(|key| key.pubkey())).unwrap(),
                 consensus_params_format_version: ConsensusParams::FORMAT_VERSION,
                 init_core_module_cons_version: ConsensusVersion::new(1, 0),
                 timestamp: Timestamp::ZERO,
@@ -921,16 +922,16 @@ async fn certificates_use_round_specific_authenticated_membership() -> BoxedErro
     sign(&node, fixture.keys[0]).await?;
     let replacement = PeerSeckey::generate();
     node.db()
-        .write_with_expect_falliable(|ctx| {
+        .write_with_expect(|ctx| {
             node.consensus_params_change_tx(
                 ctx,
                 BlockRound::ZERO,
                 Timestamp::ZERO,
-                [replacement.pubkey()].into_iter().collect(),
+                PeerSet::new([replacement.pubkey()]).unwrap(),
             )?;
-            Ok(node.application_processed_tx(ctx, 1.into())?)
+            node.application_processed_tx(ctx, 1.into())
         })
-        .await?;
+        .await;
     for round in 1..33_u64 {
         notarize(&node, &fixture.keys).await?;
         sign(&node, fixture.keys[0]).await?;

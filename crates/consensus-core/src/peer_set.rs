@@ -3,11 +3,59 @@ use std::ops;
 use bincode::{Decode, Encode};
 use serde::{Deserialize, Serialize};
 
-use crate::num_peers::{NumPeers, ToNumPeers};
+use crate::num_peers::{NumPeers, ToNumPeers, TooManyPeers};
 use crate::peer::PeerPubkey;
 
-#[derive(Debug, Clone, Encode, Decode, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// A nonempty committee in strictly increasing public-key order.
+#[derive(Debug, Clone, Encode, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Vec<PeerPubkey>")]
 pub struct PeerSet(Vec<PeerPubkey>);
+
+/// A committee cannot assign exactly one index to each voting identity.
+#[derive(Debug, snafu::Snafu)]
+pub enum InvalidPeerSet {
+    #[snafu(display("A committee needs at least one peer"))]
+    Empty,
+    #[snafu(display("Peer keys must be distinct and sorted"))]
+    Noncanonical,
+    #[snafu(transparent)]
+    Capacity { source: TooManyPeers },
+}
+
+/// Validate the original order without changing signed or persisted data.
+impl TryFrom<Vec<PeerPubkey>> for PeerSet {
+    type Error = InvalidPeerSet;
+
+    fn try_from(keys: Vec<PeerPubkey>) -> Result<Self, Self::Error> {
+        if keys.is_empty() {
+            return Err(InvalidPeerSet::Empty);
+        }
+        NumPeers::check_capacity(keys.len())?;
+        if !keys.is_sorted_by(|a, b| a < b) {
+            return Err(InvalidPeerSet::Noncanonical);
+        }
+        Ok(Self(keys))
+    }
+}
+
+impl<C> Decode<C> for PeerSet {
+    fn decode<D: bincode::de::Decoder<Context = C>>(
+        decoder: &mut D,
+    ) -> Result<Self, bincode::error::DecodeError> {
+        let count = usize::decode(decoder)?;
+        if !(1..=crate::num_peers::MAX_PEERS).contains(&count) {
+            return Err(bincode::error::DecodeError::Other("Invalid committee size"));
+        }
+        let mut keys = Vec::with_capacity(count);
+        for _ in 0..count {
+            keys.push(PeerPubkey::decode(decoder)?);
+        }
+        Self::try_from(keys)
+            .map_err(|err| bincode::error::DecodeError::OtherString(err.to_string()))
+    }
+}
+
+bincode::impl_borrow_decode!(PeerSet);
 
 impl ops::Deref for PeerSet {
     type Target = [PeerPubkey];
@@ -18,46 +66,23 @@ impl ops::Deref for PeerSet {
 }
 
 impl PeerSet {
-    pub fn new() -> Self {
-        Self(vec![])
+    /// Build a committee from local input, counting repeated keys only once.
+    pub fn new(peers: impl IntoIterator<Item = PeerPubkey>) -> Result<Self, InvalidPeerSet> {
+        let mut keys: Vec<_> = peers.into_iter().collect();
+        keys.sort_unstable();
+        keys.dedup();
+        Self::try_from(keys)
     }
 
+    /// Return voting identities in peer-index order.
     pub fn as_slice(&self) -> &[PeerPubkey] {
         &self.0
-    }
-
-    pub fn insert(&mut self, peer_pubkey: PeerPubkey) -> bool {
-        if self.0.binary_search(&peer_pubkey).is_ok() {
-            return false;
-        }
-        self.0.push(peer_pubkey);
-        self.0.sort_unstable();
-        true
-    }
-
-    pub fn remove(&mut self, peer_pubkey: PeerPubkey) -> bool {
-        if let Ok(index) = self.0.binary_search(&peer_pubkey) {
-            self.0.swap_remove(index);
-
-            self.0.sort_unstable();
-            true
-        } else {
-            false
-        }
     }
 }
 
 impl ToNumPeers for PeerSet {
     fn to_num_peers(&self) -> NumPeers {
         self.0.to_num_peers()
-    }
-}
-
-impl FromIterator<PeerPubkey> for PeerSet {
-    fn from_iter<T: IntoIterator<Item = PeerPubkey>>(iter: T) -> Self {
-        let mut items = Vec::from_iter(iter);
-        items.sort_unstable();
-        Self(items)
     }
 }
 
@@ -78,19 +103,6 @@ impl<'a> IntoIterator for &'a PeerSet {
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.as_slice().iter()
-    }
-}
-
-impl<const N: usize> From<[PeerPubkey; N]> for PeerSet {
-    fn from(mut value: [PeerPubkey; N]) -> Self {
-        value.sort_unstable();
-        Self(value.to_vec())
-    }
-}
-impl From<Vec<PeerPubkey>> for PeerSet {
-    fn from(mut value: Vec<PeerPubkey>) -> Self {
-        value.sort_unstable();
-        Self(value)
     }
 }
 

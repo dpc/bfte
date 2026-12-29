@@ -16,6 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use bfte_consensus_core::module::ModuleId;
 use bfte_consensus_core::peer::PeerSeckey;
+use bfte_consensus_core::peer_set::PeerSet;
 use bfte_db::Database;
 use bfte_module::module::{DynModule, DynModuleInit, IModuleInit, ModuleInitArgs};
 use bfte_module_consensus_ctrl::{ConsensusCtrlModule, ConsensusCtrlModuleInit};
@@ -46,16 +47,24 @@ async fn fixtures() -> BTreeMap<String, String> {
         bfte_module_meta::KIND,
         Arc::new(bfte_module_meta::MetaModuleInit) as DynModuleInit,
     )]);
-    let module = init
-        .init(ModuleInitArgs::new(
-            module_id,
-            db.clone(),
-            init.max_supported_version(),
-            inits.clone(),
-            peer,
-        ))
-        .await
-        .unwrap();
+    let args = ModuleInitArgs::new(
+        module_id,
+        db.clone(),
+        init.max_supported_version(),
+        inits.clone(),
+        peer,
+    );
+    args.db
+        .write_with_expect(|tx| {
+            init.bootstrap_consensus(
+                tx,
+                module_id,
+                init.max_supported_version(),
+                PeerSet::new([peer]).unwrap(),
+            )
+        })
+        .await;
+    let module = init.init(args).await.unwrap();
     let state = Arc::new(
         UiState::new(
             db,

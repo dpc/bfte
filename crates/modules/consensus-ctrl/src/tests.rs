@@ -26,7 +26,7 @@ async fn decisive_add_vote_checks_capacity_without_changing_state() -> BoxedErro
             .collect();
         let setup = MultiPeerTestSetup::bootstrap_with_peers(peers.clone()).await?;
         let core = setup.core_module();
-        let peer_set: PeerSet = peers.clone().into();
+        let peer_set: PeerSet = PeerSet::new(peers.clone()).unwrap();
         let candidate = PeerSeckey::generate().pubkey();
         let threshold = peer_set.to_num_peers().threshold();
         core.db
@@ -88,7 +88,7 @@ async fn pending_membership_changes_use_fresh_capacity() -> BoxedErrorResult<()>
         .collect();
     let setup = MultiPeerTestSetup::bootstrap_with_peers(peers.clone()).await?;
     let core = setup.core_module();
-    let initial: PeerSet = peers.clone().into();
+    let initial: PeerSet = PeerSet::new(peers.clone()).unwrap();
     let first = PeerSeckey::generate().pubkey();
     let second = PeerSeckey::generate().pubkey();
     let added = core
@@ -186,7 +186,7 @@ impl TestSetup {
         let module_config = module_db
             .write_with_expect(|module_dbtx| {
                 let module_init = ConsensusCtrlModuleInit;
-                let peer_set: PeerSet = vec![peer_pubkey].into();
+                let peer_set: PeerSet = PeerSet::new(vec![peer_pubkey]).unwrap();
                 module_init.bootstrap_consensus(
                     module_dbtx,
                     module_id,
@@ -233,7 +233,7 @@ impl MultiPeerTestSetup {
         let module_config = module_db
             .write_with_expect(|module_dbtx| {
                 let module_init = ConsensusCtrlModuleInit;
-                let peer_set: PeerSet = peer_pubkeys.clone().into();
+                let peer_set: PeerSet = PeerSet::new(peer_pubkeys.clone()).unwrap();
                 module_init.bootstrap_consensus(
                     module_dbtx,
                     module_id,
@@ -283,7 +283,7 @@ async fn test_vote_add_peer_produces_effect() -> BoxedErrorResult<()> {
     let citem_raw = vote_citem.encode_to_raw();
 
     // Get current peer set (should only contain the initial peer)
-    let peer_set: PeerSet = vec![setup.peer_pubkey].into();
+    let peer_set: PeerSet = PeerSet::new(vec![setup.peer_pubkey]).unwrap();
 
     // Process the citem through the module using the IModule trait
     let effects = setup
@@ -370,7 +370,7 @@ async fn test_two_peers_voting_to_add_third() -> BoxedErrorResult<()> {
     let citem_raw = vote_citem.encode_to_raw();
 
     // Get current peer set (should contain both initial peers)
-    let peer_set: PeerSet = vec![peer1_pubkey, peer2_pubkey].into();
+    let peer_set: PeerSet = PeerSet::new(vec![peer1_pubkey, peer2_pubkey]).unwrap();
 
     // First peer votes to add the new peer - should not reach threshold yet
     let effects1 = setup
@@ -497,7 +497,7 @@ async fn test_two_peers_voting_to_remove_one() -> BoxedErrorResult<()> {
     let citem_raw = vote_citem.encode_to_raw();
 
     // Get current peer set (should contain both initial peers)
-    let peer_set: PeerSet = vec![peer1_pubkey, peer2_pubkey].into();
+    let peer_set: PeerSet = PeerSet::new(vec![peer1_pubkey, peer2_pubkey]).unwrap();
 
     // First peer votes to remove peer2 - should not reach threshold yet
     let effects1 = setup
@@ -599,4 +599,27 @@ async fn test_two_peers_voting_to_remove_one() -> BoxedErrorResult<()> {
     );
 
     Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn init_rejects_missing_membership_before_recording_version() {
+    let db = Arc::new(Database::new_in_memory().await.unwrap());
+    let id = ModuleId::new(0);
+    let init = ConsensusCtrlModuleInit;
+    let args = ModuleInitArgs::new(
+        id,
+        db.clone(),
+        init.max_supported_version(),
+        BTreeMap::new(),
+        PeerSeckey::generate().pubkey(),
+    );
+    assert!(matches!(
+        init.init(args).await,
+        Err(bfte_module::module::ModuleInitError::InvalidConfig)
+    ));
+    assert!(
+        !ModuleDatabase::new(id, db)
+            .write_with_expect(|tx| init.is_bootstrapped(tx))
+            .await
+    );
 }

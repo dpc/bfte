@@ -9,6 +9,7 @@ use bfte_consensus_core::block::BlockRound;
 use bfte_consensus_core::citem::{CItem, CItemRaw, ModuleDyn};
 use bfte_consensus_core::module::{ModuleId, ModuleKind};
 use bfte_consensus_core::peer::{PeerPubkey, PeerSeckey};
+use bfte_consensus_core::peer_set::PeerSet;
 use bfte_consensus_core::ver::{ConsensusVersion, ConsensusVersionMajor, ConsensusVersionMinor};
 use bfte_db::Database;
 use bfte_module::module::{IModule, IModuleInit, ModuleInitArgs, ModuleInitResult};
@@ -66,9 +67,7 @@ async fn setup() -> (NodeApp, Arc<VersionedInit>, PeerPubkey) {
     let mut params = super::params();
     params.init_core_module_cons_version = ConsensusVersion::new(0, 1);
     let other = PeerSeckey::from([2; 32]).pubkey();
-    params.peers = [PeerSeckey::from([1; 32]).pubkey(), other]
-        .into_iter()
-        .collect();
+    params.peers = PeerSet::new([PeerSeckey::from([1; 32]).pubkey(), other]).unwrap();
     let consensus = Arc::new(Consensus::init(&params, db.clone(), None).await.unwrap());
     let init = Arc::new(VersionedInit {
         queries: AtomicUsize::new(0),

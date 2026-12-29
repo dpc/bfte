@@ -80,15 +80,20 @@ impl ConsensusCtrlModule {
             .collect()
     }
 
-    fn get_peer_set_dbtx<'s>(dbtx: &impl ModuleReadableTransaction<'s>) -> DbResult<PeerSet> {
+    pub(crate) fn peer_keys<'s>(
+        dbtx: &impl ModuleReadableTransaction<'s>,
+    ) -> DbResult<Vec<PeerPubkey>> {
         let tbl = dbtx.open_table(&tables::peers::TABLE)?;
+        let keys = tbl
+            .range(..)?
+            .map(|kv| kv.map(|(k, _)| k.value()))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(keys)
+    }
 
-        tbl.range(..)?
-            .map(|kv| {
-                let (k, _) = kv?;
-                Ok(k.value())
-            })
-            .collect()
+    fn get_peer_set_dbtx<'s>(dbtx: &impl ModuleReadableTransaction<'s>) -> DbResult<PeerSet> {
+        Ok(PeerSet::new(Self::peer_keys(dbtx)?)
+            .expect("Initialized membership must be nonempty and within capacity"))
     }
 
     pub async fn set_pending_add_peer_vote(&self, peer_to_add: PeerPubkey) -> WhateverResult<()> {
@@ -437,13 +442,7 @@ impl ConsensusCtrlModule {
         &self,
         dbtx: &impl ModuleReadableTransaction<'dbtx>,
     ) -> DbResult<PeerSet> {
-        let tbl = dbtx.open_table(&tables::peers::TABLE)?;
-        tbl.range(..)?
-            .map(|kv| {
-                let (k, _) = kv?;
-                Ok(k.value())
-            })
-            .collect()
+        Self::get_peer_set_dbtx(dbtx)
     }
 
     /// Check for module version upgrades and append effects for any upgrades

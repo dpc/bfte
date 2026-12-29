@@ -6,6 +6,7 @@ use bfte_consensus_core::msg::{
 };
 use bfte_consensus_core::num_peers::NumPeers;
 use bfte_consensus_core::peer::{PeerIdx, PeerPubkey, PeerSeckey};
+use bfte_consensus_core::peer_set::PeerSet;
 use bfte_consensus_core::signed::{Notarized, Signable as _, Signed};
 use bfte_consensus_core::timestamp::Timestamp;
 use bfte_consensus_core::ver::ConsensusVersion;
@@ -38,7 +39,7 @@ impl Setup {
 
         let cons_params = ConsensusParams {
             prev_mid_block: None,
-            peers: seckeys.iter().map(|s| s.pubkey()).collect(),
+            peers: PeerSet::new(seckeys.iter().map(|s| s.pubkey())).unwrap(),
             consensus_params_format_version: ConsensusParams::FORMAT_VERSION,
             init_core_module_cons_version,
             timestamp: Timestamp::now(),
@@ -777,4 +778,18 @@ async fn finality_consensus_progression() -> WhateverResult<()> {
     );
 
     Ok(())
+}
+
+#[test]
+fn serde_preserves_peer_indices_or_rejects_the_committee() {
+    let mut keys = [1, 2].map(|n| PeerSeckey::from([n; 32]).pubkey());
+    keys.sort_unstable();
+    let [a, b] = keys;
+    let peers = PeerSet::new(keys).unwrap();
+    let encoded = serde_json::to_string(&peers).unwrap();
+    assert_eq!(serde_json::from_str::<PeerSet>(&encoded).unwrap(), peers);
+    for malformed in [vec![], vec![a, a], vec![b, a]] {
+        let encoded = serde_json::to_string(&malformed).unwrap();
+        assert!(serde_json::from_str::<PeerSet>(&encoded).is_err());
+    }
 }

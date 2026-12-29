@@ -10,6 +10,7 @@ use bfte_consensus_core::block::{BlockHeader, BlockPayloadRaw, BlockRound};
 use bfte_consensus_core::consensus_params::ConsensusParams;
 use bfte_consensus_core::msg::{WaitNotarizedBlockRequest, WaitNotarizedBlockResponse};
 use bfte_consensus_core::peer::{PeerIdx, PeerSeckey};
+use bfte_consensus_core::peer_set::PeerSet;
 use bfte_consensus_core::signed::{Notarized, Signable as _};
 use bfte_consensus_core::timestamp::Timestamp;
 use bfte_consensus_core::ver::ConsensusVersion;
@@ -32,7 +33,7 @@ impl Fixture {
         let key = PeerSeckey::generate();
         let params = ConsensusParams {
             prev_mid_block: None,
-            peers: vec![key.pubkey()].into(),
+            peers: PeerSet::new(vec![key.pubkey()]).unwrap(),
             consensus_params_format_version: ConsensusParams::FORMAT_VERSION,
             init_core_module_cons_version: ConsensusVersion::new(1, 0),
             timestamp: Timestamp::ZERO,

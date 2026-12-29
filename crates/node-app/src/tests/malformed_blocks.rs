@@ -12,6 +12,7 @@ use bfte_consensus_core::msg::{
     WaitFinalityVoteRequest, WaitFinalityVoteResponse, WaitNotarizedBlockRequest, WaitVoteResponse,
 };
 use bfte_consensus_core::peer::{PeerIdx, PeerPubkey, PeerSeckey};
+use bfte_consensus_core::peer_set::PeerSet;
 use bfte_consensus_core::signed::Signed;
 use bfte_consensus_core::ver::ConsensusVersion;
 use bfte_db::Database;
@@ -249,7 +250,7 @@ async fn check_history(name: &str, payload: BlockPayloadRaw, rejected: bool) {
     let mut keys: Vec<_> = (1..=4).map(|n| PeerSeckey::from([n; 32])).collect();
     keys.sort_by_key(|key| key.pubkey());
     let mut params = super::params();
-    params.peers = keys.iter().map(|key| key.pubkey()).collect();
+    params.peers = PeerSet::new(keys.iter().map(|key| key.pubkey())).unwrap();
     params.init_core_module_cons_version = ConsensusVersion::new(0, 1);
     let byzantine = params.leader_idx(BlockRound::ZERO).as_usize();
     let mut apps = Vec::new();

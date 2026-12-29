@@ -64,11 +64,11 @@ fn block_header_fixture() {
     for (round, hash_fixture) in [
         (
             0,
-            hex!("6724e30b6f8b84d9caa9a777fe41662400a8afdd2134b59a00a0a9cb72d98e90"),
+            hex!("9cdd532d9ac13470cd87553c57f68e30bdebf2b1720efc9c4e33128976161ace"),
         ),
         (
             1,
-            hex!("14ef6ce40bf4d1d5204bf9c7a8d6b7b087bdadaf807a886131f8841eb7fedf72"),
+            hex!("23e7d72d7637057879682b5bb3b8d030aeca671586dfc61de7c2de0262512dd2"),
         ),
     ] {
         let block = BlockHeader::new_dummy(round.into(), &ConsensusParams::new_test_dummy());

@@ -12,8 +12,8 @@ use snafu::{ResultExt as _, Snafu};
 use crate::bincode::CONSENSUS_BINCODE_CONFIG;
 use crate::block::{BlockHash, BlockRound};
 use crate::framed_payload_define;
-use crate::num_peers::{NumPeers, ToNumPeers as _, TooManyPeers};
-use crate::peer::{PeerIdx, PeerPubkey};
+use crate::num_peers::{NumPeers, ToNumPeers as _};
+use crate::peer::{PeerIdx, PeerPubkey, PeerSeckey};
 use crate::peer_set::PeerSet;
 use crate::signed::Hashable;
 use crate::timestamp::Timestamp;
@@ -106,12 +106,12 @@ impl ConsensusParams {
     /// consensus changes are applied on the core consensus.
     pub const CONSENSUS_PARAMS_CORE_APPLY_DELAY_BASE: u64 = 32;
 
-    /// New, empty, zeroed, possibly nonsensical consensus params
+    /// Deterministic single-peer consensus parameters
     ///
     /// Useful mostly for testing.
     pub fn new_test_dummy() -> Self {
         Self {
-            peers: PeerSet::new(),
+            peers: PeerSet::new([PeerSeckey::from([1; 32]).pubkey()]).unwrap(),
             prev_mid_block: None,
             consensus_params_format_version: 0,
             init_core_module_cons_version: ConsensusVersion::new(0, 0),
@@ -197,7 +197,6 @@ impl ConsensusParams {
             .fail();
         }
 
-        NumPeers::check_capacity(decoded.peers.len()).context(InvalidMembershipSnafu)?;
         Ok(decoded)
     }
 
@@ -215,7 +214,6 @@ impl Hashable for ConsensusParams {}
 
 #[derive(Snafu, Debug)]
 pub enum ConsensusParamsDecodeError {
-    InvalidMembership { source: TooManyPeers },
     Bincode { source: bincode::error::DecodeError },
     MismatchedFormatVersion { version: u8 },
     UnknownVersion { version: ConsensusVersion },

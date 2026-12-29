@@ -5,12 +5,14 @@ use async_trait::async_trait;
 use bfte_consensus_core::module::{ModuleId, ModuleKind};
 use bfte_consensus_core::peer_set::PeerSet;
 use bfte_consensus_core::ver::{ConsensusVersion, ConsensusVersionMajor, ConsensusVersionMinor};
+use bfte_db::error::TxSnafu;
 use bfte_module::module::config::ModuleConfig;
 use bfte_module::module::db::{DbResult, ModuleReadableTransaction, ModuleWriteTransactionCtx};
 use bfte_module::module::{
-    IModule, IModuleInit, ModuleInitArgs, ModuleInitResult, UnsupportedVersionSnafu,
+    IModule, IModuleInit, ModuleInitArgs, ModuleInitError, ModuleInitResult,
+    UnsupportedVersionSnafu,
 };
-use snafu::ensure;
+use snafu::{ResultExt as _, ensure};
 use tokio::sync::watch;
 use tracing::debug;
 
@@ -116,10 +118,14 @@ impl IModuleInit for ConsensusCtrlModuleInit {
         let (propose_citems_tx, propose_citems_rx) = watch::channel(Vec::new());
 
         args.db
-            .write_with_expect(|dbtx| {
-                ConsensusCtrlModule::init_db_tx(dbtx, args.module_consensus_version)
+            .write_with_expect_falliable(|dbtx| {
+                PeerSet::new(ConsensusCtrlModule::peer_keys(dbtx)?)
+                    .map_err(|_| ModuleInitError::InvalidConfig)
+                    .context(TxSnafu)?;
+                ConsensusCtrlModule::init_db_tx(dbtx, args.module_consensus_version)?;
+                Ok(())
             })
-            .await;
+            .await?;
 
         let module = ConsensusCtrlModule {
             db: args.db,

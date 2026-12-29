@@ -48,6 +48,9 @@ impl IBaseUiApi for BfteBaseUiApi {
         let consensus = match Consensus::open(self.db.clone()).await {
             Ok(c) => c,
             Err(OpenError::NotInitialized) => return Ok(None),
+            Err(error @ OpenError::InvalidStoredParams { .. }) => {
+                return Err(error).whatever_context("Invalid consensus database");
+            }
             Err(error @ OpenError::UnsupportedOpenDatabase) => {
                 return Err(error).whatever_context(
                     "Legacy consensus database is incompatible; start a fresh federation",

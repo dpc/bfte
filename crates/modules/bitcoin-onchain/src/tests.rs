@@ -201,7 +201,7 @@ impl TestSetup {
         Self {
             db,
             module,
-            peer_set: peers.clone().into(),
+            peer_set: PeerSet::new(peers.clone()).unwrap(),
             peers,
         }
     }
@@ -228,7 +228,7 @@ impl TestSetup {
     }
 
     async fn membership(&mut self, members: &[usize]) {
-        self.peer_set = members.iter().map(|i| self.peers[*i]).collect();
+        self.peer_set = PeerSet::new(members.iter().map(|i| self.peers[*i])).unwrap();
         let effect = ModuleCItemEffect::new(
             bfte_module_consensus_ctrl::KIND,
             ConsensusParamsChange {

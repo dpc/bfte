@@ -1,23 +1,23 @@
 use std::sync::Arc;
 
 use bfte_consensus_core::block::BlockRound;
-use bfte_consensus_core::consensus_params::{ConsensusParams, ConsensusParamsDecodeError};
+use bfte_consensus_core::consensus_params::ConsensusParams;
 use bfte_consensus_core::num_peers::MAX_PEERS;
 use bfte_consensus_core::peer::PeerSeckey;
+use bfte_consensus_core::peer_set::PeerSet;
 use bfte_consensus_core::timestamp::Timestamp;
 use bfte_db::Database;
 
-use super::{Consensus, InitError, OpenError};
+use super::{Consensus, OpenError};
 
 fn params(count: usize) -> ConsensusParams {
     let mut params = ConsensusParams::new_test_dummy();
-    params.peers = (0..count)
-        .map(|idx| {
-            let mut bytes = [0; 32];
-            bytes[..8].copy_from_slice(&(idx as u64).to_le_bytes());
-            PeerSeckey::from(bytes).pubkey()
-        })
-        .collect();
+    params.peers = PeerSet::new((0..count).map(|idx| {
+        let mut bytes = [0; 32];
+        bytes[..8].copy_from_slice(&(idx as u64).to_le_bytes());
+        PeerSeckey::from(bytes).pubkey()
+    }))
+    .unwrap();
     params
 }
 
@@ -33,20 +33,11 @@ fn decoded_membership_capacity() {
     for (idx, peer) in accepted.iter_peers() {
         assert_eq!(accepted.find_peer_idx(peer), Some(idx));
     }
-    assert!(matches!(
-        ConsensusParams::from_raw(&params(MAX_PEERS + 1).to_raw()),
-        Err(ConsensusParamsDecodeError::InvalidMembership { source })
-            if source.count == MAX_PEERS + 1
-    ));
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn initialization_checks_membership_before_persistence() {
+async fn initialization_accepts_maximum_membership() {
     let db = Arc::new(Database::new_in_memory().await.unwrap());
-    assert!(matches!(
-        Consensus::init(&params(MAX_PEERS + 1), db.clone(), None).await,
-        Err(InitError::InvalidMembership { source }) if source.count == MAX_PEERS + 1
-    ));
     assert!(matches!(
         Consensus::open(db.clone()).await,
         Err(OpenError::NotInitialized)
@@ -60,11 +51,11 @@ async fn initialization_checks_membership_before_persistence() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn scheduling_rejects_oversized_membership_as_a_logical_error() {
+async fn scheduling_accepts_maximum_membership() {
     let db = Arc::new(Database::new_in_memory().await.unwrap());
     let initial = params(MAX_PEERS - 1);
     let consensus = Consensus::init(&initial, db.clone(), None).await.unwrap();
-    db.write_with_expect_falliable(|ctx| {
+    db.write_with_expect(|ctx| {
         consensus.consensus_params_change_tx(
             ctx,
             BlockRound::ZERO,
@@ -72,29 +63,12 @@ async fn scheduling_rejects_oversized_membership_as_a_logical_error() {
             params(MAX_PEERS).peers,
         )
     })
-    .await
-    .unwrap();
+    .await;
     let scheduled = consensus.get_consensus_params(BlockRound::MAX).await;
     assert_eq!(scheduled.peers.len(), MAX_PEERS);
     assert_eq!(
         scheduled.apply_round,
         BlockRound::from(initial.consensus_params_schedulign_delay())
-    );
-    let rejected = db
-        .write_with_expect_falliable(|ctx| {
-            consensus.consensus_params_change_tx(
-                ctx,
-                BlockRound::from(1),
-                Timestamp::ZERO,
-                params(MAX_PEERS + 1).peers,
-            )
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(rejected.count, MAX_PEERS + 1);
-    assert_eq!(
-        consensus.get_consensus_params(BlockRound::MAX).await,
-        scheduled
     );
     assert_eq!(
         consensus.get_consensus_params(BlockRound::ZERO).await,
@@ -105,7 +79,7 @@ async fn scheduling_rejects_oversized_membership_as_a_logical_error() {
 async fn schedule(consensus: &Consensus, round: u64, count: usize) {
     consensus
         .db()
-        .write_with_expect_falliable(|ctx| {
+        .write_with_expect(|ctx| {
             consensus.consensus_params_change_tx(
                 ctx,
                 round.into(),
@@ -113,8 +87,7 @@ async fn schedule(consensus: &Consensus, round: u64, count: usize) {
                 params(count).peers,
             )
         })
-        .await
-        .unwrap();
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -176,4 +149,70 @@ async fn shorter_delay_cannot_overwrite_or_overtake_pending_membership() {
                 .await
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn malformed_committee_is_not_normalized_on_decode_or_reopen() {
+    use bfte_consensus_core::bincode::CONSENSUS_BINCODE_CONFIG;
+    use bfte_consensus_core::consensus_params::{ConsensusParamsHash, ConsensusParamsRaw};
+    use redb_bincode::TableDefinition;
+
+    let initial = params(2);
+    let a = initial.peers[0];
+    let b = initial.peers[1];
+    let mut oversized: Vec<_> = (0..=u8::MAX)
+        .map(|n| PeerSeckey::from([n; 32]).pubkey())
+        .collect();
+    oversized.sort_unstable();
+    for peers in [vec![], vec![a, b, b, b], vec![b, a], oversized] {
+        let legacy = (
+            initial.consensus_params_format_version,
+            initial.init_core_module_cons_version,
+            initial.timestamp,
+            initial.schedule_round,
+            initial.apply_round,
+            initial.prev_mid_block,
+            peers,
+        );
+        let bytes = bincode::encode_to_vec(&legacy, CONSENSUS_BINCODE_CONFIG).unwrap();
+        let raw = ConsensusParamsRaw::from(bytes);
+        assert!(ConsensusParams::from_raw(&raw).is_err());
+
+        let db = Arc::new(Database::new_in_memory().await.unwrap());
+        let hash = raw.hash();
+        type LegacyParams = (
+            u8,
+            bfte_consensus_core::ver::ConsensusVersion,
+            Timestamp,
+            BlockRound,
+            BlockRound,
+            Option<(BlockRound, bfte_consensus_core::block::BlockHash)>,
+            Vec<bfte_consensus_core::peer::PeerPubkey>,
+        );
+        let table: TableDefinition<ConsensusParamsHash, LegacyParams> =
+            TableDefinition::new("cons_params");
+        db.write_with_expect(|ctx| {
+            ctx.open_table(&table)?.insert(&hash, &legacy)?;
+            ctx.open_table(&crate::tables::cons_params_schedule::TABLE)?
+                .insert(&BlockRound::ZERO, &hash)?;
+            Ok(())
+        })
+        .await;
+        assert!(
+            matches!(Consensus::open(db.clone()).await, Err(OpenError::InvalidStoredParams { hash: bad, .. }) if bad == hash)
+        );
+        assert!(matches!(
+            Consensus::init(&initial, db.clone(), None).await,
+            Err(super::InitError::StoredValidation { .. })
+        ));
+        db.read_with_expect(|ctx| {
+            assert_eq!(ctx.open_table(&table)?.get(&hash)?.unwrap().value(), legacy);
+            Ok(())
+        })
+        .await;
+    }
+
+    let mut trailing = bincode::encode_to_vec(initial, CONSENSUS_BINCODE_CONFIG).unwrap();
+    trailing.push(0);
+    assert!(ConsensusParams::from_raw(&trailing.into()).is_err());
 }

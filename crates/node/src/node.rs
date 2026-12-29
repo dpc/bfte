@@ -14,6 +14,7 @@ use bfte_consensus_core::citem::transaction::Transaction;
 use bfte_consensus_core::consensus_params::ConsensusParams;
 use bfte_consensus_core::federation_id::FederationId;
 use bfte_consensus_core::peer::PeerPubkey;
+use bfte_consensus_core::peer_set::{InvalidPeerSet, PeerSet};
 use bfte_consensus_core::timestamp::Timestamp;
 use bfte_consensus_core::ver::ConsensusVersion;
 use bfte_db::Database;
@@ -96,6 +97,10 @@ pub struct Node {
 
 #[derive(Debug, Snafu)]
 pub enum NodeInitError {
+    #[snafu(transparent)]
+    InvalidCommittee {
+        source: InvalidPeerSet,
+    },
     Db {
         source: DbError,
     },
@@ -392,7 +397,7 @@ impl Node {
 
         let params = ConsensusParams {
             prev_mid_block: None,
-            peers: [vec![pubkey], extra_peers].concat().into(),
+            peers: PeerSet::new(std::iter::once(pubkey).chain(extra_peers))?,
             consensus_params_format_version: ConsensusParams::FORMAT_VERSION,
             init_core_module_cons_version,
             timestamp: Timestamp::now(),

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use bfte_consensus::consensus::{Consensus, InitError, OpenError};
+use bfte_consensus::consensus::{Consensus, OpenError};
 use bfte_consensus_core::block::BlockRound;
 use bfte_consensus_core::num_peers::MAX_PEERS;
 use bfte_consensus_core::peer::PeerSeckey;
@@ -29,8 +29,8 @@ async fn initial_capacity_includes_local_peer_and_extras() {
             ConsensusVersion::new(1, 0)
         )
         .await,
-        Err(NodeInitError::ConsensusInit {
-            source: InitError::InvalidMembership { source }
+        Err(NodeInitError::InvalidCommittee {
+            source: bfte_consensus_core::peer_set::InvalidPeerSet::Capacity { source }
         }) if source.count == MAX_PEERS + 1
     ));
     assert!(matches!(
@@ -40,7 +40,7 @@ async fn initial_capacity_includes_local_peer_and_extras() {
     let consensus = Node::consensus_init_static(
         db,
         secret,
-        extras[..MAX_PEERS - 1].to_vec(),
+        [extras[..MAX_PEERS - 1].to_vec(), vec![local, extras[0]]].concat(),
         ConsensusVersion::new(1, 0),
     )
     .await

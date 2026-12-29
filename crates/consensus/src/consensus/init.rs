@@ -3,8 +3,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use bfte_consensus_core::block::{BlockHash, BlockRound};
-use bfte_consensus_core::consensus_params::ConsensusParams;
-use bfte_consensus_core::num_peers::{NumPeers, TooManyPeers};
+use bfte_consensus_core::consensus_params::{ConsensusParams, ConsensusParamsHash};
 use bfte_consensus_core::peer::PeerPubkey;
 use bfte_db::Database;
 use bfte_db::ctx::WriteTransactionCtx;
@@ -21,8 +20,8 @@ use crate::tables::{
 
 #[derive(Debug, Snafu)]
 pub enum InitError {
-    InvalidMembership {
-        source: TooManyPeers,
+    StoredValidation {
+        source: OpenError,
     },
     AlreadyInitialized,
     /// Initialization cannot replace an existing same-round trust constraint.
@@ -46,6 +45,11 @@ type InitResult<T> = Result<T, InitError>;
 pub enum OpenError {
     NotInitialized,
     UnsupportedOpenDatabase,
+    #[snafu(display("Invalid stored consensus parameters {hash}: {source}"))]
+    InvalidStoredParams {
+        hash: ConsensusParamsHash,
+        source: bincode::error::DecodeError,
+    },
 }
 type OpenResult<T> = Result<T, OpenError>;
 
@@ -137,9 +141,8 @@ impl Consensus {
         params: &ConsensusParams,
         pinned: Option<(BlockRound, BlockHash)>,
     ) -> Result<BlockRound, DbTxError<InitError>> {
-        NumPeers::check_capacity(params.peers.len())
-            .context(InvalidMembershipSnafu)
-            .context(TxSnafu)?;
+        Self::validate_stored_params(ctx)
+            .map_err(|err| err.map(|source| InitError::StoredValidation { source }))?;
         if ctx.get_consensus_params_opt(BlockRound::ZERO)?.is_some()
             && ctx
                 .open_table(&crate::tables::cons_db_version::TABLE)?
@@ -185,7 +188,20 @@ impl Consensus {
         Ok(ctx.get_current_round()?)
     }
 
+    // Check future committees too, before any infallible table reads.
+    fn validate_stored_params(ctx: &WriteTransactionCtx) -> Result<(), DbTxError<OpenError>> {
+        for entry in ctx.open_table(&tables::cons_params::TABLE)?.range(..)? {
+            let (hash, params) = entry?;
+            params
+                .value_try()
+                .context(InvalidStoredParamsSnafu { hash: hash.value() })
+                .context(TxSnafu)?;
+        }
+        Ok(())
+    }
+
     fn open_tx(ctx: &WriteTransactionCtx) -> Result<BlockRound, DbTxError<OpenError>> {
+        Self::validate_stored_params(ctx)?;
         let Some(_) = ctx.get_consensus_params_opt(BlockRound::ZERO)? else {
             return NotInitializedSnafu.fail().context(TxSnafu);
         };
