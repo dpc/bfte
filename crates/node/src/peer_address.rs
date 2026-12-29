@@ -20,6 +20,7 @@ pub struct AddressUpdate {
 impl Hashable for AddressUpdate {}
 
 impl Signable for AddressUpdate {
+    type Context = ();
     const TAG: [u8; 4] = *b"adup";
 }
 

@@ -86,7 +86,7 @@ impl Consensus {
         WaitNotarizedBlockResponse { block, payload }: WaitNotarizedBlockResponse,
     ) -> Result<(), DbTxError<ProcessNotarizedBlockError>> {
         let cur_round = ctx.get_current_round()?;
-        verify_block(ctx, &block, &payload)?;
+        self.verify_block(ctx, &block, &payload)?;
 
         if block.is_dummy() {
             // We only accept notarized dummy blocks for the current round
@@ -185,7 +185,7 @@ impl Consensus {
                 if response.block.is_dummy() {
                     return WrongParentSnafu.fail().context(TxSnafu);
                 }
-                verify_block(ctx, &response.block, &response.payload)
+                self.verify_block(ctx, &response.block, &response.payload)
             })
             .await
     }
@@ -316,7 +316,7 @@ impl Consensus {
                 }
                 .context(TxSnafu);
             }
-            verify_block(ctx, &response.block, &response.payload)?;
+            self.verify_block(ctx, &response.block, &response.payload)?;
             if !block.does_directly_extend(previous) {
                 return WrongParentSnafu.fail().context(TxSnafu);
             }
@@ -391,33 +391,34 @@ impl Consensus {
         self.notify_new_votes(ctx);
         Ok(())
     }
-}
 
-fn verify_block(
-    ctx: &impl ConsensusReadDbOps,
-    block: &Notarized<BlockHeader>,
-    payload: &BlockPayloadRaw,
-) -> Result<(), DbTxError<ProcessNotarizedBlockError>> {
-    if !ctx.is_round_authenticated(block.round)? {
-        return UnauthenticatedRoundSnafu.fail().context(TxSnafu);
-    }
-    let params = ctx.get_consensus_params(block.round)?;
-    if block
-        .sigs
-        .keys()
-        .any(|idx| idx.as_usize() >= params.peers.len())
-    {
-        return Err(InvalidNotarizationError::NotEnoughSignatures)
+    fn verify_block(
+        &self,
+        ctx: &impl ConsensusReadDbOps,
+        block: &Notarized<BlockHeader>,
+        payload: &BlockPayloadRaw,
+    ) -> Result<(), DbTxError<ProcessNotarizedBlockError>> {
+        if !ctx.is_round_authenticated(block.round)? {
+            return UnauthenticatedRoundSnafu.fail().context(TxSnafu);
+        }
+        let params = ctx.get_consensus_params(block.round)?;
+        if block
+            .sigs
+            .keys()
+            .any(|idx| idx.as_usize() >= params.peers.len())
+        {
+            return Err(InvalidNotarizationError::NotEnoughSignatures)
+                .context(InvalidSignaturesSnafu)
+                .context(TxSnafu);
+        }
+        block
+            .verify_sigs(self.federation_id, &params)
             .context(InvalidSignaturesSnafu)
-            .context(TxSnafu);
+            .context(TxSnafu)?;
+        block
+            .verify_with_content(params.hash(), params.len(), payload)
+            .context(InvalidNotarizedContentSnafu)
+            .context(TxSnafu)?;
+        Ok(())
     }
-    block
-        .verify_sigs(&params)
-        .context(InvalidSignaturesSnafu)
-        .context(TxSnafu)?;
-    block
-        .verify_with_content(params.hash(), params.len(), payload)
-        .context(InvalidNotarizedContentSnafu)
-        .context(TxSnafu)?;
-    Ok(())
 }

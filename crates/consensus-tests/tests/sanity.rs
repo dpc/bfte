@@ -115,7 +115,7 @@ async fn proposal_rechecks_round_after_leaders_vote_was_buffered() -> BoxedError
         .timestamp(Timestamp::ZERO)
         .payload(&payload)
         .build();
-    let proposal = Signed::new_sign(header, seckeys[leader.as_usize()]);
+    let proposal = Signed::new_sign(params.hash().into(), header, seckeys[leader.as_usize()]);
 
     for buffered_votes in [1, params.num_peers().threshold()] {
         let observer = temp_consensus(&params, None).await?;
@@ -134,7 +134,7 @@ async fn proposal_rechecks_round_after_leaders_vote_was_buffered() -> BoxedError
                         block: if peer == leader {
                             proposal
                         } else {
-                            Signed::new_sign(header, seckeys[peer.as_usize()])
+                            Signed::new_sign(params.hash().into(), header, seckeys[peer.as_usize()])
                         },
                     },
                 )
@@ -197,7 +197,7 @@ async fn timeout_fork_must_not_finalize_incompatible_prefixes() -> BoxedErrorRes
         peer.process_vote_response(
             d,
             WaitVoteResponse::Proposal {
-                block: Signed::new_sign(x, keys[d.as_usize()]),
+                block: Signed::new_sign(setup.consensus.federation_id(), x, keys[d.as_usize()]),
                 payload: payload.clone(),
             },
         )
@@ -207,7 +207,7 @@ async fn timeout_fork_must_not_finalize_incompatible_prefixes() -> BoxedErrorRes
     cb.process_vote_response(
         b,
         WaitVoteResponse::Vote {
-            block: Signed::new_sign(x, keys[b.as_usize()]),
+            block: Signed::new_sign(setup.consensus.federation_id(), x, keys[b.as_usize()]),
         },
     )
     .await?;
@@ -215,7 +215,7 @@ async fn timeout_fork_must_not_finalize_incompatible_prefixes() -> BoxedErrorRes
         ca.process_vote_response(
             voter,
             WaitVoteResponse::Vote {
-                block: Signed::new_sign(x, keys[voter.as_usize()]),
+                block: Signed::new_sign(setup.consensus.federation_id(), x, keys[voter.as_usize()]),
             },
         )
         .await?;
@@ -228,7 +228,11 @@ async fn timeout_fork_must_not_finalize_incompatible_prefixes() -> BoxedErrorRes
             peer.process_vote_response(
                 voter,
                 WaitVoteResponse::Vote {
-                    block: Signed::new_sign(dummy, keys[voter.as_usize()]),
+                    block: Signed::new_sign(
+                        setup.consensus.federation_id(),
+                        dummy,
+                        keys[voter.as_usize()],
+                    ),
                 },
             )
             .await?;
@@ -244,7 +248,11 @@ async fn timeout_fork_must_not_finalize_incompatible_prefixes() -> BoxedErrorRes
         peer.process_vote_response(
             next_leader,
             WaitVoteResponse::Proposal {
-                block: Signed::new_sign(y, keys[next_leader.as_usize()]),
+                block: Signed::new_sign(
+                    setup.consensus.federation_id(),
+                    y,
+                    keys[next_leader.as_usize()],
+                ),
                 payload: payload.clone(),
             },
         )
@@ -253,21 +261,32 @@ async fn timeout_fork_must_not_finalize_incompatible_prefixes() -> BoxedErrorRes
             peer.process_vote_response(
                 voter,
                 WaitVoteResponse::Vote {
-                    block: Signed::new_sign(y, keys[voter.as_usize()]),
+                    block: Signed::new_sign(
+                        setup.consensus.federation_id(),
+                        y,
+                        keys[voter.as_usize()],
+                    ),
                 },
             )
             .await?;
         }
     }
     for (voter, peer) in [(a, &ca), (b, &cb), (c, &cc)] {
-        peer.sign_finality_votes(|vote| Signed::new_sign(vote, keys[voter.as_usize()]))
-            .await?;
+        peer.sign_finality_votes(|vote| {
+            Signed::new_sign(
+                setup.consensus.federation_id(),
+                vote,
+                keys[voter.as_usize()],
+            )
+        })
+        .await?;
     }
     for voter in [c, d] {
         cb.process_finality_vote_update_response(
             keys[voter.as_usize()].pubkey(),
             WaitFinalityVoteResponse {
                 updates: vec![Signed::new_sign(
+                    setup.consensus.federation_id(),
                     FinalityVoteUpdate(y.round),
                     keys[voter.as_usize()],
                 )],
@@ -297,7 +316,12 @@ async fn timeout_fork_must_not_finalize_incompatible_prefixes() -> BoxedErrorRes
         WaitNotarizedBlockResponse {
             block: Notarized::new(
                 y,
-                [b, c, d].map(|idx| (idx, y.sign_with(keys[idx.as_usize()]))),
+                [b, c, d].map(|idx| {
+                    (
+                        idx,
+                        y.sign_with(setup.consensus.federation_id(), keys[idx.as_usize()]),
+                    )
+                }),
             ),
             payload,
         },
@@ -334,7 +358,7 @@ async fn starting_consensus_and_generating_first_block_via_vote() -> BoxedErrorR
         .process_vote_response(
             PeerIdx::from(0),
             WaitVoteResponse::Proposal {
-                block: Signed::new_sign(block, setup.seckey()),
+                block: Signed::new_sign(setup.consensus.federation_id(), block, setup.seckey()),
                 payload,
             },
         )
@@ -347,7 +371,9 @@ async fn starting_consensus_and_generating_first_block_via_vote() -> BoxedErrorR
 
     setup
         .consensus
-        .sign_finality_votes(|vote| Signed::new_sign(vote, setup.seckey()))
+        .sign_finality_votes(|vote| {
+            Signed::new_sign(setup.consensus.federation_id(), vote, setup.seckey())
+        })
         .await?;
     assert_eq!(
         BlockRound::from(1),
@@ -385,7 +411,13 @@ async fn starting_consensus_and_generating_first_block_via_notarization() -> Box
         .process_notarized_block_response(
             PeerIdx::from(0),
             WaitNotarizedBlockResponse {
-                block: Notarized::new(block, [(PeerIdx::from(0), block.sign_with(setup.seckey()))]),
+                block: Notarized::new(
+                    block,
+                    [(
+                        PeerIdx::from(0),
+                        block.sign_with(setup.consensus.federation_id(), setup.seckey()),
+                    )],
+                ),
                 payload,
             },
         )
@@ -398,7 +430,9 @@ async fn starting_consensus_and_generating_first_block_via_notarization() -> Box
 
     setup
         .consensus
-        .sign_finality_votes(|vote| Signed::new_sign(vote, setup.seckey()))
+        .sign_finality_votes(|vote| {
+            Signed::new_sign(setup.consensus.federation_id(), vote, setup.seckey())
+        })
         .await?;
     assert_eq!(
         BlockRound::from(1),
@@ -435,7 +469,7 @@ async fn two_peers_first_round() -> WhateverResult<()> {
         .process_vote_response(
             PeerIdx::from(1),
             WaitVoteResponse::Proposal {
-                block: Signed::new_sign(block, setup.seckeys[1]),
+                block: Signed::new_sign(setup.consensus.federation_id(), block, setup.seckeys[1]),
                 payload,
             },
         )
@@ -457,7 +491,7 @@ async fn two_peers_first_round() -> WhateverResult<()> {
         .process_vote_response(
             PeerIdx::from(0),
             WaitVoteResponse::Vote {
-                block: Signed::new_sign(block, setup.seckeys[0]),
+                block: Signed::new_sign(setup.consensus.federation_id(), block, setup.seckeys[0]),
             },
         )
         .await
@@ -479,6 +513,7 @@ async fn two_peers_first_round() -> WhateverResult<()> {
             setup.seckeys[1].pubkey(),
             WaitFinalityVoteResponse {
                 updates: vec![Signed::new_sign(
+                    setup.consensus.federation_id(),
                     FinalityVoteUpdate::new(0.into()),
                     setup.seckeys[1],
                 )],
@@ -519,7 +554,11 @@ async fn four_peers_threshold_voting() -> WhateverResult<()> {
         .process_vote_response(
             leader_idx,
             WaitVoteResponse::Proposal {
-                block: Signed::new_sign(block, setup.seckeys[usize::from(leader_idx)]),
+                block: Signed::new_sign(
+                    setup.consensus.federation_id(),
+                    block,
+                    setup.seckeys[usize::from(leader_idx)],
+                ),
                 payload: BlockPayloadRaw::empty(),
             },
         )
@@ -546,7 +585,11 @@ async fn four_peers_threshold_voting() -> WhateverResult<()> {
         .process_vote_response(
             voter1,
             WaitVoteResponse::Vote {
-                block: Signed::new_sign(block, setup.seckeys[usize::from(voter1)]),
+                block: Signed::new_sign(
+                    setup.consensus.federation_id(),
+                    block,
+                    setup.seckeys[usize::from(voter1)],
+                ),
             },
         )
         .await
@@ -564,7 +607,11 @@ async fn four_peers_threshold_voting() -> WhateverResult<()> {
         .process_vote_response(
             voter2,
             WaitVoteResponse::Vote {
-                block: Signed::new_sign(block, setup.seckeys[usize::from(voter2)]),
+                block: Signed::new_sign(
+                    setup.consensus.federation_id(),
+                    block,
+                    setup.seckeys[usize::from(voter2)],
+                ),
             },
         )
         .await
@@ -602,7 +649,7 @@ async fn dummy_votes_advance_round() -> WhateverResult<()> {
             .process_vote_response(
                 PeerIdx::from(idx as u8),
                 WaitVoteResponse::Vote {
-                    block: Signed::new_sign(dummy_block, *seckey),
+                    block: Signed::new_sign(setup.consensus.federation_id(), dummy_block, *seckey),
                 },
             )
             .await
@@ -654,7 +701,11 @@ async fn non_leader_proposal_rejected() -> WhateverResult<()> {
         .process_vote_response(
             non_leader_idx,
             WaitVoteResponse::Proposal {
-                block: Signed::new_sign(block, setup.seckeys[usize::from(non_leader_idx)]),
+                block: Signed::new_sign(
+                    setup.consensus.federation_id(),
+                    block,
+                    setup.seckeys[usize::from(non_leader_idx)],
+                ),
                 payload: BlockPayloadRaw::empty(),
             },
         )
@@ -696,7 +747,7 @@ async fn multi_round_block_chain() -> WhateverResult<()> {
             .process_vote_response(
                 PeerIdx::from(0),
                 WaitVoteResponse::Proposal {
-                    block: Signed::new_sign(block, setup.seckey()),
+                    block: Signed::new_sign(setup.consensus.federation_id(), block, setup.seckey()),
                     payload: BlockPayloadRaw::empty(),
                 },
             )
@@ -745,7 +796,7 @@ async fn wrong_round_vote_rejected() -> WhateverResult<()> {
         .process_vote_response(
             PeerIdx::from(0),
             WaitVoteResponse::Proposal {
-                block: Signed::new_sign(block, setup.seckey()),
+                block: Signed::new_sign(setup.consensus.federation_id(), block, setup.seckey()),
                 payload: BlockPayloadRaw::empty(),
             },
         )
@@ -784,7 +835,11 @@ async fn finality_consensus_progression() -> WhateverResult<()> {
         .process_vote_response(
             leader_idx,
             WaitVoteResponse::Proposal {
-                block: Signed::new_sign(block, setup.seckeys[usize::from(leader_idx)]),
+                block: Signed::new_sign(
+                    setup.consensus.federation_id(),
+                    block,
+                    setup.seckeys[usize::from(leader_idx)],
+                ),
                 payload: BlockPayloadRaw::empty(),
             },
         )
@@ -802,7 +857,11 @@ async fn finality_consensus_progression() -> WhateverResult<()> {
             .process_vote_response(
                 idx,
                 WaitVoteResponse::Vote {
-                    block: Signed::new_sign(block, setup.seckeys[usize::from(idx)]),
+                    block: Signed::new_sign(
+                        setup.consensus.federation_id(),
+                        block,
+                        setup.seckeys[usize::from(idx)],
+                    ),
                 },
             )
             .await
@@ -817,7 +876,9 @@ async fn finality_consensus_progression() -> WhateverResult<()> {
 
     setup
         .consensus
-        .sign_finality_votes(|vote| Signed::new_sign(vote, setup.seckey()))
+        .sign_finality_votes(|vote| {
+            Signed::new_sign(setup.consensus.federation_id(), vote, setup.seckey())
+        })
         .await
         .whatever_context("Failed to sign local finality")?;
     // Collect attestations for exactly round zero.
@@ -828,6 +889,7 @@ async fn finality_consensus_progression() -> WhateverResult<()> {
                 setup.seckeys[idx].pubkey(),
                 WaitFinalityVoteResponse {
                     updates: vec![Signed::new_sign(
+                        setup.consensus.federation_id(),
                         FinalityVoteUpdate::new(0.into()),
                         setup.seckeys[idx],
                     )],

@@ -8,10 +8,10 @@ use bfte_invite::Invite;
 use bfte_node_core::address::PeerAddress;
 use bfte_util_error::{Whatever, WhateverResult};
 use iroh::endpoint::Connection;
-use snafu::{ResultExt as _, Snafu};
+use snafu::{ResultExt as _, Snafu, whatever};
 use tracing::{debug, warn};
 
-use crate::connection_pool::{ALPN_BFTE_V1, ConnectionPool};
+use crate::connection_pool::{ALPN_BFTE_V2, ConnectionPool};
 use crate::rpc::ClientRpcExt as _;
 use crate::{LOG_TARGET, Node};
 
@@ -51,7 +51,7 @@ impl Node {
         let endpoint_id: iroh_base::EndpointId =
             peer_iroh_addr.try_into().context(IrohAddressSnafu)?;
         let mut conn = iroh_endpoint
-            .connect(endpoint_id, ALPN_BFTE_V1)
+            .connect(endpoint_id, ALPN_BFTE_V2)
             .await
             .context(IrohConnectionSnafu)?;
 
@@ -83,6 +83,10 @@ impl Node {
 
         let init_consensus_params = ConsensusParams::from_raw(&init_consensus_params_raw)
             .whatever_context("Failed to parse init consensus params")?;
+
+        if init_consensus_params.hash() != init_consensus_params_hash {
+            whatever!("Canonical initial parameters do not match the invited federation");
+        }
 
         // Get addresses for all other initial peers
         for peer_pubkey in init_consensus_params.peers.as_slice() {

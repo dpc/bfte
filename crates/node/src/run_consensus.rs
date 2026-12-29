@@ -300,6 +300,7 @@ impl Node {
             if !existing_dummy_votes.contains(our_peer_idx) {
                 // Pre-sign timeout vote, but release it later
                 let dummy_vote = Signed::new_sign(
+                    consensus.federation_id(),
                     BlockHeader::new_dummy(round, params),
                     self.get_peer_secret_expect(),
                 );
@@ -346,7 +347,11 @@ impl Node {
                     async move {
                         loop {
                             if let Some(proposal) = consensus.get_proposal(round).await {
-                                let signed = Signed::new_sign(proposal, our_seckey);
+                                let signed = Signed::new_sign(
+                                    consensus.federation_id(),
+                                    proposal,
+                                    our_seckey,
+                                );
 
                                 debug!(
                                     target: LOG_TARGET,
@@ -517,7 +522,7 @@ impl Node {
 
         let seckey = self.get_peer_secret_expect();
         let resp = WaitVoteResponse::Proposal {
-            block: Signed::new_sign(block, seckey),
+            block: Signed::new_sign(self.consensus().federation_id(), block, seckey),
             payload,
         };
 

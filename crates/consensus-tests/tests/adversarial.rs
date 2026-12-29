@@ -117,7 +117,11 @@ async fn partitioned_round(
     proofs.push((
         d,
         Message::Finality(WaitFinalityVoteResponse {
-            updates: vec![Signed::new_sign(FinalityVoteUpdate(block.round), h.keys[d])],
+            updates: vec![Signed::new_sign(
+                h.params.hash().into(),
+                FinalityVoteUpdate(block.round),
+                h.keys[d],
+            )],
             certificates: Vec::new(),
         }),
     ));
@@ -188,7 +192,11 @@ async fn selective_revelation_restart_and_reliable_recovery() -> BoxedErrorResul
         h.send(c, b, cy).await?;
         h.send(b, c, by).await?;
         let dy = Message::Finality(WaitFinalityVoteResponse {
-            updates: vec![Signed::new_sign(FinalityVoteUpdate(y.round), h.keys[d])],
+            updates: vec![Signed::new_sign(
+                h.params.hash().into(),
+                FinalityVoteUpdate(y.round),
+                h.keys[d],
+            )],
             certificates: Vec::new(),
         });
         h.send(d, b, dy.clone()).await?;
@@ -322,7 +330,7 @@ async fn dummy_only_bootstrap_stops_at_existing_horizon() -> BoxedErrorResult<()
             .process_vote_response(
                 PeerIdx::new(peer.try_into()?),
                 WaitVoteResponse::Vote {
-                    block: Signed::new_sign(dummy, h.keys[peer]),
+                    block: Signed::new_sign(h.params.hash().into(), dummy, h.keys[peer]),
                 },
             )
             .await

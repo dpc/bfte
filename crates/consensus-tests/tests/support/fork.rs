@@ -165,6 +165,7 @@ async fn replay_fork() -> BoxedErrorResult<()> {
                 } else if id.starts_with('F') {
                     Message::Finality(WaitFinalityVoteResponse {
                         updates: vec![Signed::new_sign(
+                            h.params.hash().into(),
                             FinalityVoteUpdate((r as u64).into()),
                             h.keys[i],
                         )],
@@ -176,12 +177,14 @@ async fn replay_fork() -> BoxedErrorResult<()> {
                 match &packet {
                     Message::Vote(v) => {
                         assert_eq!(v.block().inner, block);
-                        v.block().verify_sig_peer_pubkey(h.keys[i].pubkey())?;
+                        v.block()
+                            .verify_sig_peer_pubkey(h.params.hash().into(), h.keys[i].pubkey())?;
                     }
                     Message::Finality(f) => {
                         assert_eq!(f.updates.len(), 1);
                         assert_eq!(f.updates[0].inner.0, (r as u64).into());
-                        f.updates[0].verify_sig_peer_pubkey(h.keys[i].pubkey())?;
+                        f.updates[0]
+                            .verify_sig_peer_pubkey(h.params.hash().into(), h.keys[i].pubkey())?;
                     }
                     Message::History(_) => unreachable!(),
                 }

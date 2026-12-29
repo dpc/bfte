@@ -70,7 +70,13 @@ impl Fixture {
             .process_notarized_block_response(
                 PeerIdx::MIN,
                 WaitNotarizedBlockResponse {
-                    block: Notarized::new(block, [(PeerIdx::MIN, block.sign_with(self.key))]),
+                    block: Notarized::new(
+                        block,
+                        [(
+                            PeerIdx::MIN,
+                            block.sign_with(self.consensus.federation_id(), self.key),
+                        )],
+                    ),
                     payload: BlockPayloadRaw::empty(),
                 },
             )
@@ -272,13 +278,14 @@ async fn replay_after_pull(fixture: Fixture, rounds: [u64; 3], fork: Option<Bloc
         }
     }
     let key = fixture.key;
+    let id = fixture.consensus.federation_id();
     let peer_idx = PeerIdx::MIN;
     let proposal = move |only_dummy| RoundEvent::Vote {
         peer_idx,
         peer_pubkey: key.pubkey(),
         only_dummy,
         resp: WaitVoteResponse::Proposal {
-            block: Signed::new_sign(chain[2], key),
+            block: Signed::new_sign(id, chain[2], key),
             payload: BlockPayloadRaw::empty(),
         },
     };
@@ -302,7 +309,7 @@ async fn replay_after_pull(fixture: Fixture, rounds: [u64; 3], fork: Option<Bloc
                         processed.notified().await;
                     }
                     let certified = |block: BlockHeader| WaitNotarizedBlockResponse {
-                        block: Notarized::new(block, [(peer_idx, block.sign_with(key))]),
+                        block: Notarized::new(block, [(peer_idx, block.sign_with(id, key))]),
                         payload: BlockPayloadRaw::empty(),
                     };
                     let block = chain[usize::from(tip.is_some())];
@@ -365,13 +372,14 @@ async fn driver_observes_external_advance_with_empty_or_pending_tasks() {
             // this otherwise valid proposal would advance the round locally.
             let block = fixture.proposal().await;
             let key = fixture.key;
+            let id = fixture.consensus.federation_id();
             let reply = tasks.spawn(async move {
                 crate::run_consensus::RoundEvent::Vote {
                     peer_idx: PeerIdx::MIN,
                     peer_pubkey: key.pubkey(),
                     only_dummy: true,
                     resp: bfte_consensus_core::msg::WaitVoteResponse::Proposal {
-                        block: bfte_consensus_core::signed::Signed::new_sign(block, key),
+                        block: bfte_consensus_core::signed::Signed::new_sign(id, block, key),
                         payload: BlockPayloadRaw::empty(),
                     },
                 }
@@ -422,13 +430,14 @@ async fn ready_self_proposal_precedes_ready_late_pull() {
         .await;
     let proposal = fixture.proposal().await;
     let key = fixture.key;
+    let id = fixture.consensus.federation_id();
     let peer_idx = PeerIdx::MIN;
     let mut tasks = JoinSet::new();
     let ready = tasks.spawn(async move {
         RoundEvent::VoteSelfProposal {
             peer_idx,
             resp: WaitVoteResponse::Proposal {
-                block: Signed::new_sign(proposal, key),
+                block: Signed::new_sign(id, proposal, key),
                 payload: BlockPayloadRaw::empty(),
             },
         }
@@ -443,7 +452,7 @@ async fn ready_self_proposal_precedes_ready_late_pull() {
         |tip, submissions| {
             assert_eq!(tip, None);
             let response = WaitNotarizedBlockResponse {
-                block: Notarized::new(late, [(peer_idx, late.sign_with(key))]),
+                block: Notarized::new(late, [(peer_idx, late.sign_with(id, key))]),
                 payload: BlockPayloadRaw::empty(),
             };
             let (tx, rx) = tokio::sync::oneshot::channel();

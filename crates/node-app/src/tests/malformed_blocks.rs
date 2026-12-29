@@ -106,7 +106,7 @@ async fn finalize(
         .build();
     assert!(!block.is_dummy());
     let proposal = WaitVoteResponse::Proposal {
-        block: Signed::new_sign(block, keys[leader]),
+        block: Signed::new_sign(apps[0].consensus.federation_id(), block, keys[leader]),
         payload: payload.clone(),
     };
     for app in apps {
@@ -119,7 +119,7 @@ async fn finalize(
     for (from, app) in apps.iter().enumerate().filter(|(idx, _)| *idx != byzantine) {
         assert_eq!(app.consensus.get_proposal(round).await, Some(block));
         let vote = WaitVoteResponse::Vote {
-            block: Signed::new_sign(block, keys[from]),
+            block: Signed::new_sign(apps[0].consensus.federation_id(), block, keys[from]),
         };
         app.consensus
             .process_vote_response(PeerIdx::new(from as u8), vote.clone())
@@ -143,7 +143,7 @@ async fn finalize(
         let updates = Mutex::new(Vec::new());
         app.consensus
             .sign_finality_votes(|vote| {
-                let signed = Signed::new_sign(vote, keys[from]);
+                let signed = Signed::new_sign(apps[0].consensus.federation_id(), vote, keys[from]);
                 updates.lock().unwrap().push(signed);
                 signed
             })
@@ -186,7 +186,7 @@ async fn dummy(apps: &[NodeApp], keys: &[PeerSeckey], params: &ConsensusParams) 
                 .process_vote_response(
                     PeerIdx::new(from as u8),
                     WaitVoteResponse::Vote {
-                        block: Signed::new_sign(block, *key),
+                        block: Signed::new_sign(apps[0].consensus.federation_id(), block, *key),
                     },
                 )
                 .await

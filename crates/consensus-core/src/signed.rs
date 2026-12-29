@@ -29,15 +29,22 @@ pub trait Hashable: bincode::Encode {
 
 /// A message that can be signed/verified by [`PeerPubkey`] identity
 pub trait Signable: Hashable {
+    /// Locally trusted domain: a federation ID for votes, unit for unscoped
+    /// messages.
+    type Context: Encode;
+
     /// Unique tag preventing two different type of messages with the same
     /// encoding from conflicting with each other
     const TAG: [u8; 4];
 
-    fn sign_hash(&self) -> blake3::Hash {
+    /// Bind the type tag and encoded context to the message content hash.
+    fn sign_hash(&self, context: Self::Context) -> blake3::Hash {
         let mut hasher = blake3::Hasher::new();
 
         hasher.write_all(b"bfte").expect("Can't fail");
         hasher.write_all(&Self::TAG).expect("Can't fail");
+        bincode::encode_into_std_write(context, &mut hasher, CONSENSUS_BINCODE_CONFIG)
+            .expect("Signing context must encode");
         hasher
             .write_all(self.hash().as_bytes())
             .expect("Can't fail");
@@ -45,13 +52,20 @@ pub trait Signable: Hashable {
         hasher.finalize()
     }
 
-    fn sign_with(&self, seckey: PeerSeckey) -> Signature {
-        let v = ed25519_dalek::SigningKey::from(seckey).sign(self.sign_hash().as_bytes());
+    /// Sign in the specified domain.
+    fn sign_with(&self, context: Self::Context, seckey: PeerSeckey) -> Signature {
+        let v = ed25519_dalek::SigningKey::from(seckey).sign(self.sign_hash(context).as_bytes());
         v.into()
     }
 
-    fn verify_signature(&self, pubkey: PeerPubkey, sig: Signature) -> InvalidSignatureResult<()> {
-        verify_hash_signature(self.sign_hash(), pubkey, sig)
+    /// Verify in the locally expected domain.
+    fn verify_signature(
+        &self,
+        context: Self::Context,
+        pubkey: PeerPubkey,
+        sig: Signature,
+    ) -> InvalidSignatureResult<()> {
+        verify_hash_signature(self.sign_hash(context), pubkey, sig)
     }
 }
 
@@ -82,17 +96,21 @@ where
         Self { inner, sig }
     }
 
-    pub fn new_sign(inner: T, seckey: PeerSeckey) -> Self {
-        let sig = inner.sign_with(seckey);
+    /// Sign a message in the specified domain.
+    pub fn new_sign(context: T::Context, inner: T, seckey: PeerSeckey) -> Self {
+        let sig = inner.sign_with(context, seckey);
         Self { inner, sig }
     }
 
+    /// Verify against the local signing domain and indexed key.
     pub fn verify_sig_peer_idx(
         &self,
+        context: T::Context,
         peer_idx: PeerIdx,
         peer_keys: &[PeerPubkey],
     ) -> result::Result<(), InvalidSignatureError> {
         self.verify_signature(
+            context,
             *peer_keys
                 .get(peer_idx.as_usize())
                 .context(InvalidSignatureSnafu)?,
@@ -100,11 +118,13 @@ where
         )
     }
 
+    /// Verify against the local signing domain and peer key.
     pub fn verify_sig_peer_pubkey(
         &self,
+        context: T::Context,
         peer_pubkey: PeerPubkey,
     ) -> result::Result<(), InvalidSignatureError> {
-        self.verify_signature(peer_pubkey, self.sig)
+        self.verify_signature(context, peer_pubkey, self.sig)
     }
 }
 
@@ -148,15 +168,17 @@ impl<T> Notarized<T>
 where
     T: Signable,
 {
+    /// Verify against the local signing domain and round committee.
     pub fn verify_sigs(
         &self,
+        context: T::Context,
         consensus_params: &ConsensusParams,
     ) -> result::Result<(), InvalidNotarizationError> {
         if self.sigs.len() < consensus_params.num_peers().threshold() {
             NotEnoughSignaturesSnafu.fail()?;
         }
 
-        let hash = self.sign_hash();
+        let hash = self.sign_hash(context);
 
         for (&peer_idx, &sig) in &self.sigs {
             let key = consensus_params

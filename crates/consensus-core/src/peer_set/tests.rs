@@ -37,10 +37,10 @@ fn repeated_key_cannot_supply_a_quorum() {
     params.peers = PeerSet::new([a.pubkey(), b.pubkey(), b.pubkey(), b.pubkey()]).unwrap();
     let header = BlockHeader::new_dummy(0.into(), &params);
     let idx = params.find_peer_idx(b.pubkey()).unwrap();
-    let sig = header.sign_with(b);
+    let sig = header.sign_with(params.hash().into(), b);
     let repeated = Notarized::new(header, [(idx, sig); 3]);
     assert_eq!(
-        repeated.verify_sigs(&params),
+        repeated.verify_sigs(params.hash().into(), &params),
         Err(InvalidNotarizationError::NotEnoughSignatures)
     );
     let mut valid = Notarized::new(
@@ -49,15 +49,15 @@ fn repeated_key_cannot_supply_a_quorum() {
             (idx, sig),
             (
                 params.find_peer_idx(a.pubkey()).unwrap(),
-                header.sign_with(a),
+                header.sign_with(params.hash().into(), a),
             ),
         ],
     );
-    valid.verify_sigs(&params).unwrap();
+    valid.verify_sigs(params.hash().into(), &params).unwrap();
     for peer_idx in [PeerIdx::new(2), PeerIdx::MAX] {
         valid.sigs.insert(peer_idx, sig);
         assert_eq!(
-            valid.verify_sigs(&params),
+            valid.verify_sigs(params.hash().into(), &params),
             Err(InvalidNotarizationError::InvalidPeerSignature { peer_idx })
         );
         valid.sigs.remove(&peer_idx);

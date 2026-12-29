@@ -263,7 +263,10 @@ impl Consensus {
 
                     let block = Notarized::new(block, votes_block);
                     debug_assert_eq!(
-                        block.verify_sigs(&ctx.get_consensus_params(block.round)?),
+                        block.verify_sigs(
+                            self.federation_id,
+                            &ctx.get_consensus_params(block.round)?
+                        ),
                         Ok(())
                     );
                     return Ok(Some(WaitNotarizedBlockResponse { block, payload }));
@@ -277,7 +280,10 @@ impl Consensus {
 
                     let block = Notarized::new(block, votes_dummy);
 
-                    debug_assert_eq!(block.verify_sigs(&consensus_params), Ok(()));
+                    debug_assert_eq!(
+                        block.verify_sigs(self.federation_id, &consensus_params),
+                        Ok(())
+                    );
 
                     return Ok(Some(WaitNotarizedBlockResponse {
                         block,
@@ -323,12 +329,16 @@ impl Consensus {
             .await
     }
 
+    /// Return the immutable signature domain for this federation.
+    pub fn federation_id(&self) -> FederationId {
+        self.federation_id
+    }
+
     /// Get the federation ID (init params hash) and length for the initial
     /// consensus params
     pub async fn get_init_params_hash_and_len(&self) -> (FederationId, ConsensusParamsLen) {
         let init_params = self.get_init_params().await;
-        let hash_and_len = init_params.hash_and_len();
-        (FederationId::from(hash_and_len.0), hash_and_len.1)
+        (self.federation_id, init_params.len())
     }
 
     pub async fn get_peers_with_dummy_votes(&self, round: BlockRound) -> VoteSet {

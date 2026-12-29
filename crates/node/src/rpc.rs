@@ -49,6 +49,7 @@ pub trait ClientRpcExt {
 
     async fn rpc_wait_finality_vote(
         &mut self,
+        federation_id: FederationId,
         peer_pubkey: PeerPubkey,
         request: WaitFinalityVoteRequest,
     ) -> WhateverResult<WaitFinalityVoteResponse>;
@@ -162,7 +163,7 @@ impl ClientRpcExt for iroh::endpoint::Connection {
                 whatever!("Mismatched peer_pubkey");
             }
             update
-                .verify_sig_peer_pubkey(peer_pubkey)
+                .verify_sig_peer_pubkey((), peer_pubkey)
                 .whatever_context("Invalid address update signature")?;
 
             return Ok(Some(update));
@@ -173,6 +174,7 @@ impl ClientRpcExt for iroh::endpoint::Connection {
 
     async fn rpc_wait_finality_vote(
         &mut self,
+        federation_id: FederationId,
         peer_pubkey: PeerPubkey,
         request: WaitFinalityVoteRequest,
     ) -> WhateverResult<WaitFinalityVoteResponse> {
@@ -182,7 +184,7 @@ impl ClientRpcExt for iroh::endpoint::Connection {
             .whatever_context("Failed request get_peer_address")?;
 
         for vote in &resp.updates {
-            vote.verify_sig_peer_pubkey(peer_pubkey)
+            vote.verify_sig_peer_pubkey(federation_id, peer_pubkey)
                 .whatever_context("Invalid finality signature")?;
         }
 

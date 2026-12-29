@@ -30,7 +30,7 @@ use crate::peer_address::AddressUpdate;
 use crate::rpc::{ClientRpcExt as _, RPC_ID_PUSH_PEER_ADDR_UPDATE};
 use crate::rpc_bincode::WriteMessageBounded as _;
 
-pub const ALPN_BFTE_V1: &[u8] = b"bfte-p2p-v1";
+pub const ALPN_BFTE_V2: &[u8] = b"bfte-p2p-v2";
 
 const LOG_TARGET: &str = "bfte::node::conn-pool";
 
@@ -476,7 +476,7 @@ impl ConnectionPool {
         trace!(target: LOG_TARGET, %peer_pubkey, "Trying to make a new connection");
         let mut conn = match self
             .endpoint
-            .connect(node_id, ALPN_BFTE_V1)
+            .connect(node_id, ALPN_BFTE_V2)
             .await
             .context(IrohConnectSnafu { peer_pubkey })
         {
@@ -520,7 +520,7 @@ impl ConnectionPool {
     ) -> WhateverResult<()> {
         let peer_pubkey = update.peer_pubkey;
         update
-            .verify_signature(peer_pubkey, update.sig)
+            .verify_signature((), peer_pubkey, update.sig)
             .whatever_context("Invalid signature")?;
 
         db.write_with_expect(|ctx| {
@@ -602,6 +602,7 @@ impl ConnectionPool {
         peer_secret: &PeerSeckey,
     ) -> WhateverResult<Signed<AddressUpdate>> {
         let update = Signed::new_sign(
+            (),
             AddressUpdate {
                 timestamp: Timestamp::now(),
                 peer_pubkey: peer_secret.pubkey(),

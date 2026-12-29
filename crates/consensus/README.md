@@ -140,11 +140,9 @@ There is deliberately no total bound on certified archives or bridge proofs.
 
 Application consumption uses one activated-history API returning a block and
 payload from the same snapshot, rather than combining an arbitrary notarized
-getter with a separately observed finality scalar. A new archive index is
-backfilled once from existing canonical version-1 history on open; this cannot
-recreate headers already discarded before the index existed. Old software
-cannot serve the new history RPC. Recovery requires an upgraded history source;
-there is no new signature domain or membership trust assumption.
+getter with a separately observed finality scalar. Recovery requires a
+compatible version-2 history source in the same federation. It cannot
+migrate version-1 databases or signatures.
 
 The application mirrors its completed-effects frontier transactionally into
 core consensus. Given frontier `a` (all rounds before `a` processed), committee
@@ -156,11 +154,23 @@ history. Missing bridge evidence fails closed; no general reconfiguration or
 liveness proof is claimed. This also intentionally defers far-ahead evidence
 that the old code accepted by unchecked committee extrapolation.
 
-Exact-round finality uses the `fin1` signature domain, consensus major version
-1, database version 1 and transport ALPN `bfte-p2p-v1`. Legacy databases and
-mixed-version federations are not supported. Start a fresh federation; scalar
-observations are not migrated into certificates, and already-divergent
-application state cannot be repaired by changing its database version.
+Consensus major version 2 requires database version 2 and transport ALPN
+`bfte-p2p-v2`. Start a fresh federation. Version 2 supports neither older
+databases nor mixed versions. Changing the database version cannot repair
+divergent application state or authenticate old signatures.
+
+Peers sign headers under `blk2` for proposals, ordinary votes, and dummy votes.
+They use `fin2` for exact-round finality votes. Both domains bind the federation
+ID, which is the hash of the canonical round-zero parameters. The signing
+context adds no separate commitment to the current committee. The federation
+keeps its ID when membership changes. Peers verify signatures against the
+committee authorized for the signed round.
+
+A new database with identical initial parameters has the same federation ID.
+Preserve voting state across restarts. Resetting with the same parameters and
+keys risks conflicting signatures. For independent runs, use fresh keys or
+distinct initial commitments. The initialization timestamp alone does not
+guarantee uniqueness.
 
 ## Improvements
 

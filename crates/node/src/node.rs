@@ -25,7 +25,7 @@ use bfte_node_shared_modules::{SharedModules, WeakSharedModules};
 use bfte_util_error::fmt::FmtCompact as _;
 use bfte_util_error::{Whatever, WhateverResult};
 use bfte_util_fmt_opt::AsFmtOption as _;
-use connection_pool::{ALPN_BFTE_V1, ConnectionPool};
+use connection_pool::{ALPN_BFTE_V2, ConnectionPool};
 use derive_secret_ext::DeriveSecretExt as _;
 use handle::NodeHandle;
 use iroh::protocol::Router;
@@ -199,7 +199,7 @@ impl Node {
         #[builder(default = false)]
         public_mode: bool,
     ) -> NodeInitResult<Arc<Self>> {
-        let federation_id = consensus.get_init_params_hash_and_len().await.0;
+        let federation_id = consensus.federation_id();
         let db = consensus.db().clone();
         Self::init_static(&db).await;
 
@@ -211,7 +211,37 @@ impl Node {
         )
         .await?;
 
-        let node = Arc::new_cyclic(|weak| {
+        let node = Self::with_connection_pool(
+            consensus,
+            app_fn,
+            public_mode,
+            connection_pool,
+            connection_pool_is_permanent,
+        );
+
+        // If root_secret is provided, unlock the node immediately
+        if let Some(root_secret) = root_secret {
+            node.unlock_secret(root_secret)
+                .await
+                .context(IrohRouterSnafu)?;
+        }
+
+        Ok(node)
+    }
+}
+
+impl Node {
+    /// Attach the RPC router to the pool's endpoint before starting node
+    /// workers. Initialize the node tables first and use a pool backed by the
+    /// same database and federation ID as consensus.
+    pub(crate) fn with_connection_pool(
+        consensus: Consensus,
+        app_fn: Option<RunNodeAppFn>,
+        public_mode: bool,
+        connection_pool: Arc<ConnectionPool>,
+        connection_pool_is_permanent: AtomicBool,
+    ) -> Arc<Self> {
+        Arc::new_cyclic(|weak| {
             let shared_modules = SharedModules::default();
 
             let handle = NodeHandle::from(weak.clone());
@@ -225,7 +255,7 @@ impl Node {
                 handle: handle.clone(),
                 handle_raw: weak.clone(),
                 iroh_router,
-                db: db.clone(),
+                db: consensus.db().clone(),
                 connection_pool: Arc::new(tokio::sync::RwLock::new(connection_pool)),
                 connection_pool_is_permanent,
                 public_mode,
@@ -241,20 +271,9 @@ impl Node {
                 pending_transactions_rx,
                 pending_transactions_tx,
             }
-        });
-
-        // If root_secret is provided, unlock the node immediately
-        if let Some(root_secret) = root_secret {
-            node.unlock_secret(root_secret)
-                .await
-                .context(IrohRouterSnafu)?;
-        }
-
-        Ok(node)
+        })
     }
-}
 
-impl Node {
     pub(crate) async fn init_static(db: &Database) {
         db.write_with_expect(|ctx| {
             Self::init_tables_tx(ctx)?;
@@ -419,7 +438,7 @@ impl Node {
         let rpc = rpc_server::RpcServer::new(handle.clone()).into_iroh_protocol_handler();
 
         Router::builder(iroh_endpoint)
-            .accept(ALPN_BFTE_V1, rpc)
+            .accept(ALPN_BFTE_V2, rpc)
             .spawn()
     }
 

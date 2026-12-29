@@ -114,6 +114,12 @@ impl Consensus {
 
         // Given the round, look up peers for it
         let consensus_params = ctx.get_consensus_params(cur_round)?;
+        resp.block()
+            .verify_sig_peer_idx(self.federation_id, peer_idx, &consensus_params.peers)
+            .ok()
+            .context(InvalidSignatureSnafu)
+            .context(TxSnafu)?;
+
         let consensus_params_hash = consensus_params.hash();
         let consensus_params_len = consensus_params.len();
 
@@ -173,15 +179,6 @@ impl Consensus {
                 (block, true)
             }
         };
-
-        // Handle both proposal and a vote as a vote
-
-        // Check signature (this will revert inserting a proposal, so OK to do
-        // afterwards)
-        vote.verify_sig_peer_idx(peer_idx, &consensus_params.peers)
-            .ok()
-            .context(InvalidSignatureSnafu)
-            .context(TxSnafu)?;
 
         let vote_insert_outcome = if vote.inner.is_dummy() {
             if self.our_peer_pubkey.get() == consensus_params.peers.get(peer_idx.as_usize()) {

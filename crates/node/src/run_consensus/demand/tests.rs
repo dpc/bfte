@@ -76,7 +76,13 @@ impl Fixture {
             .process_notarized_block_response(
                 PeerIdx::MIN,
                 WaitNotarizedBlockResponse {
-                    block: Notarized::new(block, [(PeerIdx::MIN, block.sign_with(key))]),
+                    block: Notarized::new(
+                        block,
+                        [(
+                            PeerIdx::MIN,
+                            block.sign_with(consensus.federation_id(), key),
+                        )],
+                    ),
                     payload,
                 },
             )

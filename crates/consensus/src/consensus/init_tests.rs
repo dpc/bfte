@@ -31,7 +31,11 @@ async fn past_initialization_pins_must_match_notarized_history() {
         .process_vote_response(
             peer,
             WaitVoteResponse::Vote {
-                block: Signed::new_sign(BlockHeader::new_dummy(skipped, &params), key),
+                block: Signed::new_sign(
+                    consensus.federation_id(),
+                    BlockHeader::new_dummy(skipped, &params),
+                    key,
+                ),
             },
         )
         .await
@@ -40,7 +44,7 @@ async fn past_initialization_pins_must_match_notarized_history() {
         .process_vote_response(
             peer,
             WaitVoteResponse::Proposal {
-                block: Signed::new_sign(header, key),
+                block: Signed::new_sign(consensus.federation_id(), header, key),
                 payload,
             },
         )

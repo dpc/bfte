@@ -185,7 +185,13 @@ async fn app(path: &Path, initialize: Option<(u64, Option<usize>, usize)>) -> No
             .process_notarized_block_response(
                 PeerIdx::MIN,
                 WaitNotarizedBlockResponse {
-                    block: Notarized::new(block, [(PeerIdx::MIN, block.sign_with(key))]),
+                    block: Notarized::new(
+                        block,
+                        [(
+                            PeerIdx::MIN,
+                            block.sign_with(consensus.federation_id(), key),
+                        )],
+                    ),
                     payload,
                 },
             )
@@ -195,7 +201,11 @@ async fn app(path: &Path, initialize: Option<(u64, Option<usize>, usize)>) -> No
             .process_finality_vote_update_response(
                 key.pubkey(),
                 WaitFinalityVoteResponse {
-                    updates: vec![Signed::new_sign(FinalityVoteUpdate(block.round), key)],
+                    updates: vec![Signed::new_sign(
+                        consensus.federation_id(),
+                        FinalityVoteUpdate(block.round),
+                        key,
+                    )],
                     certificates: vec![],
                 },
             )

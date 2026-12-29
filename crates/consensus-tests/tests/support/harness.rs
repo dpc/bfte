@@ -141,7 +141,7 @@ impl Harness {
         proposal: Option<BlockPayloadRaw>,
     ) -> BoxedErrorResult<Message> {
         self.step += 1;
-        let signed = Signed::new_sign(block, self.keys[from]);
+        let signed = Signed::new_sign(self.params.hash().into(), block, self.keys[from]);
         let response = if let Some(payload) = proposal {
             WaitVoteResponse::Proposal {
                 block: signed,
@@ -174,7 +174,7 @@ impl Harness {
         let updates = Mutex::new(Vec::new());
         self.node(peer)
             .sign_finality_votes(|vote| {
-                let signed = Signed::new_sign(vote, self.keys[peer]);
+                let signed = Signed::new_sign(self.params.hash().into(), vote, self.keys[peer]);
                 updates.lock().unwrap().push(signed);
                 signed
             })

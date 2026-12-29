@@ -4,6 +4,7 @@ use bfte_consensus::consensus::{Consensus, ProcessVoteError};
 use bfte_consensus_core::bincode::{RPC_MESSAGE_BYTES_LIMIT, rpc_encoded_len};
 use bfte_consensus_core::block::{BlockHeader, BlockPayloadRaw, BlockRound};
 use bfte_consensus_core::consensus_params::ConsensusParams;
+use bfte_consensus_core::federation_id::FederationId;
 use bfte_consensus_core::msg::{
     FINALITY_BATCH_LIMIT, FinalityVoteUpdate, HISTORY_BLOCK_LIMIT, HistoryBlockRequest,
     WaitFinalityVoteRequest, WaitFinalityVoteResponse, WaitNotarizedBlockRequest,
@@ -54,6 +55,10 @@ impl Fixture {
         Ok(node)
     }
 
+    fn federation_id(&self) -> FederationId {
+        self.params.hash().into()
+    }
+
     fn certificate(&self, round: BlockRound) -> Notarized<FinalityVoteUpdate> {
         let vote = FinalityVoteUpdate(round);
         Notarized::new(
@@ -65,7 +70,7 @@ impl Fixture {
                 .map(|(idx, key)| {
                     (
                         PeerIdx::new(u8::try_from(idx).unwrap()),
-                        vote.sign_with(*key),
+                        vote.sign_with(self.federation_id(), *key),
                     )
                 }),
         )
@@ -84,9 +89,13 @@ fn request(
     }
 }
 
-fn vote(round: u64, key: PeerSeckey) -> WaitFinalityVoteResponse {
+fn vote(node: &Consensus, round: u64, key: PeerSeckey) -> WaitFinalityVoteResponse {
     WaitFinalityVoteResponse {
-        updates: vec![Signed::new_sign(FinalityVoteUpdate(round.into()), key)],
+        updates: vec![Signed::new_sign(
+            node.federation_id(),
+            FinalityVoteUpdate(round.into()),
+            key,
+        )],
         certificates: Vec::new(),
     }
 }
@@ -99,7 +108,7 @@ fn proof(certificate: Notarized<FinalityVoteUpdate>) -> WaitFinalityVoteResponse
 }
 
 async fn sign(node: &Consensus, key: PeerSeckey) -> BoxedErrorResult<()> {
-    node.sign_finality_votes(|vote| Signed::new_sign(vote, key))
+    node.sign_finality_votes(|vote| Signed::new_sign(node.federation_id(), vote, key))
         .await?;
     Ok(())
 }
@@ -128,7 +137,7 @@ async fn notarize(node: &Consensus, keys: &[PeerSeckey]) -> BoxedErrorResult<Blo
             .map(|(idx, key)| {
                 (
                     PeerIdx::new(u8::try_from(idx).unwrap()),
-                    block.sign_with(*key),
+                    block.sign_with(node.federation_id(), *key),
                 )
             }),
     );
@@ -166,7 +175,7 @@ async fn proposal_admission_reserves_history_frame() -> BoxedErrorResult<()> {
             .timestamp(Timestamp::ZERO)
             .build();
         let proposal = WaitVoteResponse::Proposal {
-            block: Signed::new_sign(header, f.keys[leader.as_usize()]),
+            block: Signed::new_sign(node.federation_id(), header, f.keys[leader.as_usize()]),
             payload: payload.clone(),
         };
         assert!(rpc_encoded_len(&proposal) <= RPC_MESSAGE_BYTES_LIMIT);
@@ -190,7 +199,12 @@ async fn proposal_admission_reserves_history_frame() -> BoxedErrorResult<()> {
                     .num_peers()
                     .peer_idx_iter()
                     .take(signatures)
-                    .map(|idx| (idx, header.sign_with(f.keys[idx.as_usize()]))),
+                    .map(|idx| {
+                        (
+                            idx,
+                            header.sign_with(node.federation_id(), f.keys[idx.as_usize()]),
+                        )
+                    }),
             ),
             payload,
         };
@@ -307,7 +321,13 @@ async fn bounded_atomic_history_recovery() -> BoxedErrorResult<()> {
         .timestamp(Timestamp::ZERO)
         .build();
     let future = WaitNotarizedBlockResponse {
-        block: Notarized::new(future, [(PeerIdx::MIN, future.sign_with(fixture.keys[0]))]),
+        block: Notarized::new(
+            future,
+            [(
+                PeerIdx::MIN,
+                future.sign_with(fixture.federation_id(), fixture.keys[0]),
+            )],
+        ),
         payload: BlockPayloadRaw::empty(),
     };
     assert!(client.verify_history_block(&future).await.is_err());
@@ -337,7 +357,10 @@ async fn recovery_rechecks_activated_anchor_and_pins() -> BoxedErrorResult<()> {
     let detached = WaitNotarizedBlockResponse {
         block: Notarized::new(
             detached,
-            [(PeerIdx::MIN, detached.sign_with(fixture.keys[0]))],
+            [(
+                PeerIdx::MIN,
+                detached.sign_with(fixture.federation_id(), fixture.keys[0]),
+            )],
         ),
         payload: BlockPayloadRaw::empty(),
     };
@@ -413,7 +436,13 @@ async fn recovery_preserves_pinned_and_newer_tails() -> BoxedErrorResult<()> {
     node.process_notarized_block_response(
         PeerIdx::MIN,
         WaitNotarizedBlockResponse {
-            block: Notarized::new(dummy, [(PeerIdx::MIN, dummy.sign_with(fixture.keys[0]))]),
+            block: Notarized::new(
+                dummy,
+                [(
+                    PeerIdx::MIN,
+                    dummy.sign_with(fixture.federation_id(), fixture.keys[0]),
+                )],
+            ),
             payload: BlockPayloadRaw::empty(),
         },
     )
@@ -437,7 +466,10 @@ async fn recovery_preserves_pinned_and_newer_tails() -> BoxedErrorResult<()> {
         node.install_finality_history(vec![WaitNotarizedBlockResponse {
             block: Notarized::new(
                 replacement,
-                [(PeerIdx::MIN, replacement.sign_with(fixture.keys[0]))]
+                [(
+                    PeerIdx::MIN,
+                    replacement.sign_with(fixture.federation_id(), fixture.keys[0])
+                )]
             ),
             payload: BlockPayloadRaw::empty(),
         }])
@@ -495,7 +527,7 @@ async fn durable_timeout_exclusion_and_queued_timeout() -> BoxedErrorResult<()> 
     node.process_vote_response(
         PeerIdx::MIN,
         WaitVoteResponse::Vote {
-            block: Signed::new_sign(dummy, fixture.keys[0]),
+            block: Signed::new_sign(fixture.federation_id(), dummy, fixture.keys[0]),
         },
     )
     .await?;
@@ -512,7 +544,13 @@ async fn durable_timeout_exclusion_and_queued_timeout() -> BoxedErrorResult<()> 
     node.process_notarized_block_response(
         PeerIdx::MIN,
         WaitNotarizedBlockResponse {
-            block: Notarized::new(block, [(PeerIdx::MIN, block.sign_with(fixture.keys[0]))]),
+            block: Notarized::new(
+                block,
+                [(
+                    PeerIdx::MIN,
+                    block.sign_with(fixture.federation_id(), fixture.keys[0]),
+                )],
+            ),
             payload: BlockPayloadRaw::empty(),
         },
     )
@@ -520,7 +558,7 @@ async fn durable_timeout_exclusion_and_queued_timeout() -> BoxedErrorResult<()> 
     let signed = AtomicUsize::new(0);
     node.sign_finality_votes(|vote| {
         signed.fetch_add(1, Ordering::Relaxed);
-        Signed::new_sign(vote, fixture.keys[0])
+        Signed::new_sign(fixture.federation_id(), vote, fixture.keys[0])
     })
     .await?;
     assert_eq!(signed.load(Ordering::Relaxed), 0);
@@ -536,7 +574,7 @@ async fn durable_timeout_exclusion_and_queued_timeout() -> BoxedErrorResult<()> 
         node.process_vote_response(
             PeerIdx::MIN,
             WaitVoteResponse::Vote {
-                block: Signed::new_sign(dummy, fixture.keys[0]),
+                block: Signed::new_sign(fixture.federation_id(), dummy, fixture.keys[0]),
             }
         )
         .await
@@ -563,7 +601,7 @@ async fn exact_round_quorum_and_invalid_members() -> BoxedErrorResult<()> {
     for idx in 0..3 {
         node.process_finality_vote_update_response(
             fixture.keys[idx].pubkey(),
-            vote(u64::try_from(idx).unwrap(), fixture.keys[idx]),
+            vote(&node, u64::try_from(idx).unwrap(), fixture.keys[idx]),
         )
         .await?;
     }
@@ -577,7 +615,7 @@ async fn exact_round_quorum_and_invalid_members() -> BoxedErrorResult<()> {
     for _ in 0..3 {
         node.process_finality_vote_update_response(
             fixture.keys[0].pubkey(),
-            vote(0, fixture.keys[0]),
+            vote(&node, 0, fixture.keys[0]),
         )
         .await?;
     }
@@ -591,7 +629,7 @@ async fn exact_round_quorum_and_invalid_members() -> BoxedErrorResult<()> {
     for idx in 1..3 {
         node.process_finality_vote_update_response(
             fixture.keys[idx].pubkey(),
-            vote(0, fixture.keys[idx]),
+            vote(&node, 0, fixture.keys[idx]),
         )
         .await?;
     }
@@ -606,14 +644,14 @@ async fn exact_round_quorum_and_invalid_members() -> BoxedErrorResult<()> {
     assert!(node.get_finalized_block(BlockRound::ZERO).await.is_none());
     let outsider = PeerSeckey::generate();
     assert!(
-        node.process_finality_vote_update_response(outsider.pubkey(), vote(0, outsider))
+        node.process_finality_vote_update_response(outsider.pubkey(), vote(&node, 0, outsider))
             .await
             .is_err()
     );
     let mut malformed = fixture.certificate(BlockRound::ZERO);
     malformed.sigs.insert(
         PeerIdx::MAX,
-        FinalityVoteUpdate(BlockRound::ZERO).sign_with(outsider),
+        FinalityVoteUpdate(BlockRound::ZERO).sign_with(fixture.federation_id(), outsider),
     );
     assert!(
         node.process_finality_vote_update_response(outsider.pubkey(), proof(malformed))
@@ -768,6 +806,7 @@ async fn concurrent_notarization_and_timeout_are_exclusive() -> BoxedErrorResult
             let node = node.clone();
             let barrier = barrier.clone();
             let signed = Signed::new_sign(
+                node.federation_id(),
                 BlockHeader::new_dummy(BlockRound::ZERO, &fixture.params),
                 fixture.keys[0],
             );
@@ -793,7 +832,10 @@ async fn concurrent_notarization_and_timeout_are_exclusive() -> BoxedErrorResult
                 node.process_notarized_block_response(
                     PeerIdx::MIN,
                     WaitNotarizedBlockResponse {
-                        block: Notarized::new(block, [(PeerIdx::MIN, block.sign_with(keys[0]))]),
+                        block: Notarized::new(
+                            block,
+                            [(PeerIdx::MIN, block.sign_with(node.federation_id(), keys[0]))],
+                        ),
                         payload: BlockPayloadRaw::empty(),
                     },
                 )
@@ -831,7 +873,10 @@ async fn activated_prefix_rejects_certified_replacement() -> BoxedErrorResult<()
             WaitNotarizedBlockResponse {
                 block: Notarized::new(
                     conflicting,
-                    [(PeerIdx::MIN, conflicting.sign_with(fixture.keys[0]))],
+                    [(
+                        PeerIdx::MIN,
+                        conflicting.sign_with(node.federation_id(), fixture.keys[0]),
+                    )],
                 ),
                 payload: BlockPayloadRaw::empty(),
             },
@@ -921,6 +966,7 @@ async fn certificates_use_round_specific_authenticated_membership() -> BoxedErro
     notarize(&node, &fixture.keys).await?;
     sign(&node, fixture.keys[0]).await?;
     let replacement = PeerSeckey::generate();
+    let original = node.federation_id();
     node.db()
         .write_with_expect(|ctx| {
             node.consensus_params_change_tx(
@@ -937,6 +983,10 @@ async fn certificates_use_round_specific_authenticated_membership() -> BoxedErro
         sign(&node, fixture.keys[0]).await?;
         apply(&node, (round + 1).into()).await;
     }
+    let db = node.db().clone();
+    drop(node);
+    let node = Consensus::open(db).await?;
+    assert_eq!(original, node.federation_id());
     assert_eq!(
         node.get_round_params(33.into()).await.peers[0],
         replacement.pubkey()
@@ -949,12 +999,12 @@ async fn certificates_use_round_specific_authenticated_membership() -> BoxedErro
     assert!(
         node.process_finality_vote_update_response(
             fixture.keys[0].pubkey(),
-            vote(33, fixture.keys[0])
+            vote(&node, 33, fixture.keys[0])
         )
         .await
         .is_err()
     );
-    node.process_finality_vote_update_response(replacement.pubkey(), vote(33, replacement))
+    node.process_finality_vote_update_response(replacement.pubkey(), vote(&node, 33, replacement))
         .await?;
     assert!(node.get_finalized_block(33.into()).await.is_none());
     notarize(&node, &[replacement]).await?;
@@ -971,7 +1021,12 @@ impl Fixture {
                     .iter()
                     .enumerate()
                     .take(self.params.num_peers().threshold())
-                    .map(|(i, key)| (PeerIdx::new(i.try_into().unwrap()), block.sign_with(*key))),
+                    .map(|(i, key)| {
+                        (
+                            PeerIdx::new(i.try_into().unwrap()),
+                            block.sign_with(self.federation_id(), *key),
+                        )
+                    }),
             ),
             payload: BlockPayloadRaw::empty(),
         }
@@ -1020,7 +1075,7 @@ async fn proposal_threshold_restores_accepted_ancestry() -> BoxedErrorResult<()>
         node.process_vote_response(
             leader,
             WaitVoteResponse::Proposal {
-                block: Signed::new_sign(proposal, f.keys[leader.as_usize()]),
+                block: Signed::new_sign(node.federation_id(), proposal, f.keys[leader.as_usize()]),
                 payload: BlockPayloadRaw::empty(),
             },
         )
@@ -1054,7 +1109,11 @@ async fn proposal_threshold_restores_accepted_ancestry() -> BoxedErrorResult<()>
                 .process_vote_response(
                     peer,
                     WaitVoteResponse::Vote {
-                        block: Signed::new_sign(proposal, f.keys[peer.as_usize()]),
+                        block: Signed::new_sign(
+                            node.federation_id(),
+                            proposal,
+                            f.keys[peer.as_usize()],
+                        ),
                     },
                 )
                 .await;

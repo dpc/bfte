@@ -14,6 +14,7 @@ fn poll_once<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
 async fn install_query_peer(pool: &ConnectionPool) -> PeerPubkey {
     let known = PeerSeckey::from([8; 32]);
     pool.handle_address_update(Signed::new_sign(
+        (),
         AddressUpdate {
             timestamp: Timestamp::now(),
             peer_pubkey: known.pubkey(),
@@ -176,6 +177,7 @@ async fn selected_demand_can_install_signed_update_and_resolve_later() {
     let known = PeerSeckey::from([8; 32]);
     let address = pool.endpoint.id();
     pool.handle_address_update(Signed::new_sign(
+        (),
         AddressUpdate {
             timestamp: Timestamp::now(),
             peer_pubkey: known.pubkey(),
@@ -194,6 +196,7 @@ async fn selected_demand_can_install_signed_update_and_resolve_later() {
 
     // Exercise the same installation boundary as a successful pull response.
     pool.handle_address_update(Signed::new_sign(
+        (),
         AddressUpdate {
             timestamp: Timestamp::now(),
             peer_pubkey: target.pubkey(),
@@ -223,6 +226,7 @@ async fn invalid_known_address_preserves_resolution_error_without_enqueue() {
     let pool = pool().await;
     let peer = PeerSeckey::from([7; 32]);
     pool.handle_address_update(Signed::new_sign(
+        (),
         AddressUpdate {
             timestamp: Timestamp::now(),
             peer_pubkey: peer.pubkey(),

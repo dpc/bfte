@@ -58,7 +58,11 @@ impl Consensus {
                 return UnauthenticatedRoundSnafu.fail().context(TxSnafu);
             }
             let params = ctx.get_consensus_params(round)?;
-            if !params.peers.contains(&peer) || vote.verify_sig_peer_pubkey(peer).is_err() {
+            if !params.peers.contains(&peer)
+                || vote
+                    .verify_sig_peer_pubkey(self.federation_id, peer)
+                    .is_err()
+            {
                 return InvalidEvidenceSnafu.fail().context(TxSnafu);
             }
             if self.our_peer_pubkey.get() == Some(&peer)
@@ -118,7 +122,9 @@ impl Consensus {
                 .sigs
                 .keys()
                 .any(|idx| idx.as_usize() >= params.peers.len())
-                || certificate.verify_sigs(&params).is_err()
+                || certificate
+                    .verify_sigs(self.federation_id, &params)
+                    .is_err()
             {
                 return InvalidEvidenceSnafu.fail().context(TxSnafu);
             }

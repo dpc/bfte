@@ -66,6 +66,8 @@ pub enum OpenError {
 }
 type OpenResult<T> = Result<T, OpenError>;
 
+const DB_VERSION: u64 = 2;
+
 impl Consensus {
     /// Initialize the database with the federation's starting
     /// [`ConsensusParams`].
@@ -96,9 +98,10 @@ impl Consensus {
         let (round_timeout_tx, round_timeout_rx) = tokio::sync::watch::channel((cur_round, false));
         let (new_votes_tx, new_votes_rx) = tokio::sync::watch::channel(());
         let (new_proposal_tx, new_proposal_rx) = tokio::sync::watch::channel(());
-        let (finality_consensus, finality_self) = db
+        let (federation_id, finality_consensus, finality_self) = db
             .read_with_expect(|ctx| {
                 Ok((
+                    ctx.get_consensus_params(BlockRound::ZERO)?.hash().into(),
                     ctx.get_finality_consensus()?.unwrap_or_default(),
                     ctx.get_prev_notarized_block(cur_round)?
                         .map(|h| h.round.next_expect())
@@ -111,6 +114,7 @@ impl Consensus {
         let (finality_self_tx, finality_self_rx) = tokio::sync::watch::channel(finality_self);
 
         let s = Self {
+            federation_id,
             db,
             current_round_with_timeout_rx: round_timeout_rx,
             current_round_with_timeout_tx: round_timeout_tx,
@@ -165,7 +169,7 @@ impl Consensus {
                 .open_table(&crate::tables::cons_db_version::TABLE)?
                 .get(&())?
                 .map(|v| v.value())
-                != Some(1)
+                != Some(DB_VERSION)
         {
             return Err(InitError::UnsupportedInitDatabase).context(TxSnafu);
         }
@@ -212,7 +216,7 @@ impl Consensus {
 
         Self::init_tables_tx(ctx)?;
         ctx.open_table(&crate::tables::cons_db_version::TABLE)?
-            .insert(&(), &1)?;
+            .insert(&(), &DB_VERSION)?;
 
         Ok(current_round)
     }
@@ -238,7 +242,7 @@ impl Consensus {
             .open_table(&crate::tables::cons_db_version::TABLE)?
             .get(&())?
             .map(|v| v.value())
-            != Some(1)
+            != Some(DB_VERSION)
         {
             return Err(OpenError::UnsupportedOpenDatabase).context(TxSnafu);
         }

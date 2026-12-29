@@ -61,7 +61,11 @@ async fn malformed_dummy_votes_do_not_pollute_threshold_or_exports() {
                 .process_vote_response(
                     PeerIdx::from(idx),
                     WaitVoteResponse::Vote {
-                        block: Signed::new_sign(canonical, keys[usize::from(idx)]),
+                        block: Signed::new_sign(
+                            consensus.federation_id(),
+                            canonical,
+                            keys[usize::from(idx)],
+                        ),
                     },
                 )
                 .await
@@ -69,8 +73,10 @@ async fn malformed_dummy_votes_do_not_pollute_threshold_or_exports() {
         }
         let malformed = malformed_dummy(canonical, field);
         assert!(malformed.is_dummy());
-        let signed = Signed::new_sign(malformed, keys[2]);
-        signed.verify_sig_peer_idx(voter, &params.peers).unwrap();
+        let signed = Signed::new_sign(consensus.federation_id(), malformed, keys[2]);
+        signed
+            .verify_sig_peer_idx(consensus.federation_id(), voter, &params.peers)
+            .unwrap();
         assert!(matches!(
             consensus
                 .process_vote_response(voter, WaitVoteResponse::Vote { block: signed })
@@ -112,7 +118,7 @@ async fn malformed_dummy_votes_do_not_pollute_threshold_or_exports() {
             .process_vote_response(
                 voter,
                 WaitVoteResponse::Vote {
-                    block: Signed::new_sign(canonical, keys[2]),
+                    block: Signed::new_sign(consensus.federation_id(), canonical, keys[2]),
                 },
             )
             .await
@@ -123,7 +129,7 @@ async fn malformed_dummy_votes_do_not_pollute_threshold_or_exports() {
             let vote = consensus.get_vote(round, &params, idx).await.unwrap();
             assert_eq!(vote.block().inner, canonical);
             vote.block()
-                .verify_sig_peer_idx(idx, &params.peers)
+                .verify_sig_peer_idx(consensus.federation_id(), idx, &params.peers)
                 .unwrap();
         }
         let certificate = consensus
@@ -134,7 +140,10 @@ async fn malformed_dummy_votes_do_not_pollute_threshold_or_exports() {
             .await
             .unwrap();
         assert_eq!(certificate.block.inner, canonical);
-        certificate.block.verify_sigs(&params).unwrap();
+        certificate
+            .block
+            .verify_sigs(consensus.federation_id(), &params)
+            .unwrap();
     }
 }
 
@@ -147,9 +156,16 @@ async fn sufficiently_signed_malformed_dummy_reaches_notarized_content_gate() {
         for header in [malformed_dummy(canonical, field), canonical] {
             let block = Notarized::new(
                 header,
-                (0..3).map(|idx| (PeerIdx::from(idx), header.sign_with(keys[usize::from(idx)]))),
+                (0..3).map(|idx| {
+                    (
+                        PeerIdx::from(idx),
+                        header.sign_with(consensus.federation_id(), keys[usize::from(idx)]),
+                    )
+                }),
             );
-            block.verify_sigs(&params).unwrap();
+            block
+                .verify_sigs(consensus.federation_id(), &params)
+                .unwrap();
             let result = consensus
                 .process_notarized_block_response(
                     PeerIdx::MIN,
@@ -180,7 +196,11 @@ async fn sufficiently_signed_malformed_dummy_reaches_notarized_content_gate() {
 async fn invalid_local_peer_index_rejects_vote_without_recording_it() {
     let (consensus, params, keys) = setup().await;
     let round = BlockRound::ZERO;
-    let block = Signed::new_sign(BlockHeader::new_dummy(round, &params), keys[0]);
+    let block = Signed::new_sign(
+        consensus.federation_id(),
+        BlockHeader::new_dummy(round, &params),
+        keys[0],
+    );
     for idx in [PeerIdx::new(4), PeerIdx::MAX] {
         assert!(matches!(
             consensus

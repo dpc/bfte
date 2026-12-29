@@ -119,5 +119,6 @@ impl FinalityVoteUpdate {
 
 impl Hashable for FinalityVoteUpdate {}
 impl Signable for FinalityVoteUpdate {
-    const TAG: [u8; 4] = *b"fin1";
+    type Context = crate::federation_id::FederationId;
+    const TAG: [u8; 4] = *b"fin2";
 }

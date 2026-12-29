@@ -25,7 +25,13 @@ impl Node {
             return Ok(());
         }
         self.consensus()
-            .sign_finality_votes(|vote| Signed::new_sign(vote, self.get_peer_secret_expect()))
+            .sign_finality_votes(|vote| {
+                Signed::new_sign(
+                    self.consensus().federation_id(),
+                    vote,
+                    self.get_peer_secret_expect(),
+                )
+            })
             .await
             .whatever_context("Failed to commit local finality votes")
     }
@@ -116,7 +122,7 @@ impl Node {
         }
 
         let resp = tokio::select! {
-            response = conn.rpc_wait_finality_vote(peer_pubkey, WaitFinalityVoteRequest {
+            response = conn.rpc_wait_finality_vote(self.consensus().federation_id(), peer_pubkey, WaitFinalityVoteRequest {
                 after: prev_vote, certificates_after, before,
             }) => response?,
             _ = async {

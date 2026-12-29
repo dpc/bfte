@@ -61,7 +61,13 @@ impl Fixture {
             .process_notarized_block_response(
                 PeerIdx::MIN,
                 WaitNotarizedBlockResponse {
-                    block: Notarized::new(block, [(PeerIdx::MIN, block.sign_with(self.key))]),
+                    block: Notarized::new(
+                        block,
+                        [(
+                            PeerIdx::MIN,
+                            block.sign_with(self.consensus.federation_id(), self.key),
+                        )],
+                    ),
                     payload: BlockPayloadRaw::empty(),
                 },
             )
@@ -75,7 +81,11 @@ impl Fixture {
             .process_finality_vote_update_response(
                 self.key.pubkey(),
                 WaitFinalityVoteResponse {
-                    updates: vec![Signed::new_sign(FinalityVoteUpdate(block.round), self.key)],
+                    updates: vec![Signed::new_sign(
+                        self.consensus.federation_id(),
+                        FinalityVoteUpdate(block.round),
+                        self.key,
+                    )],
                     certificates: vec![],
                 },
             )
@@ -138,4 +148,78 @@ async fn invite_pins_latest_finalized_real_block_across_dummy_gaps() {
     fixture.assert_pin(Some(latest)).await;
     fixture.notarize(false).await;
     fixture.assert_pin(Some(latest)).await;
+}
+
+/// Bootstrap over local Iroh without DNS, relays or a running application.
+#[tokio::test(flavor = "multi_thread")]
+async fn join_preserves_vote_domain_and_excludes_legacy_transport() {
+    use iroh::address_lookup::memory::MemoryLookup;
+    use iroh::{Endpoint, RelayMode};
+
+    use crate::Node;
+    use crate::connection_pool::ConnectionPool;
+    use crate::peer_address::AddressUpdate;
+
+    let fixture = Fixture::new().await;
+    let server = Endpoint::builder()
+        .relay_mode(RelayMode::Disabled)
+        .bind()
+        .await
+        .unwrap();
+    let id = server.id();
+    let invite = generate_invite(&fixture.consensus, PeerAddress::Iroh(id.into())).await;
+    let lookup = MemoryLookup::new();
+    lookup.add_endpoint_info(server.addr());
+    let block = fixture.notarize(false).await;
+    let key = fixture.key;
+    let source_id = fixture.consensus.federation_id();
+    Node::init_static(fixture.consensus.db()).await;
+    let pool = ConnectionPool::new(fixture.consensus.db().clone(), server, source_id).await;
+    pool.handle_address_update(Signed::new_sign(
+        (),
+        AddressUpdate {
+            timestamp: Timestamp::now(),
+            peer_pubkey: key.pubkey(),
+            addr: invite.address,
+        },
+        key,
+    ))
+    .await
+    .unwrap();
+    let source = Node::with_connection_pool(fixture.consensus, None, true, pool, true.into());
+    let client = Endpoint::builder()
+        .relay_mode(RelayMode::Disabled)
+        .address_lookup(lookup)
+        .bind()
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        assert!(client.connect(id, b"bfte-p2p-v1").await.is_err());
+        let db = std::sync::Arc::new(Database::new_in_memory().await.unwrap());
+        let pool = ConnectionPool::new(db.clone(), client.clone(), invite.federation_id()).await;
+        let joined = Node::consensus_join_static(db.clone(), &invite, client.clone())
+            .await
+            .unwrap();
+        assert_eq!(joined.federation_id(), invite.federation_id());
+        drop(joined);
+        let reopened = Consensus::open(db).await.unwrap();
+        assert_eq!(
+            pool.connect(key.pubkey()).await.unwrap().alpn(),
+            b"bfte-p2p-v2"
+        );
+        reopened
+            .process_notarized_block_response(
+                PeerIdx::MIN,
+                WaitNotarizedBlockResponse {
+                    block: Notarized::new(block, [(PeerIdx::MIN, block.sign_with(source_id, key))]),
+                    payload: BlockPayloadRaw::empty(),
+                },
+            )
+            .await
+            .unwrap();
+    })
+    .await
+    .unwrap();
+    client.close().await;
+    drop(source);
 }

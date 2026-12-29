@@ -154,7 +154,8 @@ pub type VerifyWithContentMismatchResult<T> = std::result::Result<T, VerifyWithC
 
 impl Hashable for BlockHeader {}
 impl Signable for BlockHeader {
-    const TAG: [u8; 4] = *b"blhd";
+    type Context = crate::federation_id::FederationId;
+    const TAG: [u8; 4] = *b"blk2";
 }
 
 #[bon::bon]

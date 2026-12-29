@@ -86,7 +86,7 @@ impl RpcServer {
 
         // Get our federation ID
         let consensus = node_ref.consensus();
-        let (our_federation_id, _) = consensus.get_init_params_hash_and_len().await;
+        let our_federation_id = consensus.federation_id();
 
         // Compare federation IDs
         if our_federation_id != req.federation_id {

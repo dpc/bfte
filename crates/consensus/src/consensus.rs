@@ -13,6 +13,8 @@ mod init;
 #[cfg(test)]
 mod init_tests;
 #[cfg(test)]
+mod instance_tests;
+#[cfg(test)]
 mod membership_tests;
 mod timestamps;
 mod version;
@@ -64,6 +66,9 @@ impl BlockTimestamps {
 
 /// Handle of the core consensus processing
 pub struct Consensus {
+    /// Signature domain committed by the initial parameters, independent of
+    /// later committees.
+    federation_id: bfte_consensus_core::federation_id::FederationId,
     /// Database the consensus stores its state
     db: Arc<Database>,
 
