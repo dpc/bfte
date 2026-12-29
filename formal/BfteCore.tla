@@ -162,7 +162,7 @@ ReceiveFinal(p,r,signers) ==
 
 \* Supplied suffixes are sequences, not paths by construction. Each
 \* carries symbolic notarizations with opaque, ID-matched payloads.
-Install(p,h,v) ==
+InstallHistory(p,h,v,tentative) ==
     LET s == db[p]
         c == s.output \o h
         target == Round(Tip(h))
@@ -170,7 +170,7 @@ Install(p,h,v) ==
         keep == tail # <<>> /\ Parent(tail[1]) = Tip(h)
         next == IF keep THEN c \o tail ELSE c
     IN /\ h # <<>> /\ Items(h) \subseteq Real
-       /\ target \in s.certs
+       /\ IF tentative THEN target >= Boundary(s.chain) ELSE target \in s.certs
        /\ v \subseteq released \cap (Peers \X Items(h))
        /\ \A j \in DOMAIN h :
              LET b == h[j]
@@ -178,6 +178,8 @@ Install(p,h,v) ==
              IN /\ QC(v,b) /\ Round(b) >= Boundary(before)
                 /\ Parent(b) = Tip(before)
        /\ Commit(p,Finish(Archive(s,next,v)))
+
+Install(p,h,v) == InstallHistory(p,h,v,FALSE)
 
 Process(p) ==
     LET s == db[p]

@@ -64,3 +64,60 @@ or provide an unbounded proof.
 `Tiny.Probe` is a model-only check of activation with a staged child and
 no parent, not a Rust history-installation transition. `Install` still
 validates ancestry in both runs.
+
+## Alternating forks and Rust conformance
+
+Run `python3 -B formal/fork.py` from the repository root. The runner also
+requires Cargo. It checks a four-peer core schedule with threshold three,
+starting from processed genesis and covering rounds 1–7 with an authentication
+horizon of 32. The adapter verifies leaders
+3,1,1,0,3,2,2,3 against the actual committee. A=0, D=1 (faulty), B=2, C=3.
+
+X1/X3 use ABD votes; Y2/Y4 use BCD votes. B votes normally then times out in
+rounds 1–3, imports X1 and then rewinds to Y2. After GST, D goes silent.
+The schedule drops D's undelivered packets and retains archived signatures.
+B has pending work for round 5. The schedule does not model RPCs, require
+a particular driver timeout trigger, or establish fair or unbounded progress.
+
+* `baseline` omits tentative installation. A cannot import Y4 over X1/X3
+  with one rewind. Y2 is stale, and A has no certificate for recovery. A
+  times out in round 4. In round 5, B proposes and both B and C vote,
+  then time out.
+  `Closed` checks the stuck projection after GST, without relying on schedule
+  exhaustion. Before any round or chain change, retries can deliver at most
+  the facts in `Upper`, including every old signature, all eligible
+  finality signatures, and all current votes and timeouts. Even this
+  overestimate lacks a finality or current dummy quorum and any newer QC
+  importable by extension or one rewind. No output awaits processing.
+  `Retry` also checks the concrete model import and processing actions.
+  The argument covers the fixture's blocks and baseline rules without
+  exploring all packet interleavings.
+* `fixed` tries the same refusals, then installs the anchored Y2/Y4
+  tentative suffix, rejects its duplicate, and reopens A. Only genesis
+  is activated there. `certificate` instead supplies D's finality vote
+  for round 4 before GST and completes a certificate at A with B and C
+  afterwards, allowing the same suffix via finality recovery. In both
+  cases all three honest peers finalize the work-bearing W5 block and two
+  successors. The trace does not check application effects.
+
+`Fork.tla` emits the inputs for `tests/support/fork.rs` in
+`crates/consensus-tests`. The normal runner uses current Rust for all
+policies (baseline never calls the new API). Historical validation used
+the consensus sources at 0144c7, with the same baseline adapter except
+for matching private errors by Debug output and omitting the unavailable
+tentative call. `model.json` and `rust.json` record schema 1: `src` is
+the actor for local actions and sender otherwise; `dst` is the receiving
+database. GST is a model marker. Block IDs bind parents and payloads;
+only W5 has nonempty work. A local vote or sign event includes the signing
+callback and successful database commit; `release` makes that packet
+available to `send`. Acks advance application processing separately.
+After each event, compare each honest peer's round, canonical chain,
+activated output, processed frontier, released facts, and servable finality
+evidence (excluding genesis). The comparison omits private vote tables and
+authorizations, so rejection checks verify rollback only in this projection.
+
+`Replay.tla` extends the same transition system. It checks the Rust trace
+at every index before allowing the next operation, retaining hidden state.
+The matching Rust trace replay must reach its terminal index to violate
+`NoComplete`. Changing a signer, parent, release, or processed frontier
+must violate `NoMismatch` at the changed step. These checks show agreement only on these traces.

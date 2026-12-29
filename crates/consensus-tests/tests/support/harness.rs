@@ -49,6 +49,8 @@ pub struct Harness {
     directory: PathBuf,
     /// Monotonic transition index for reproducible failure diagnostics.
     step: usize,
+    /// Leave application acknowledgements to the trace scheduler.
+    pub manual_ack: bool,
 }
 
 impl Harness {
@@ -79,6 +81,7 @@ impl Harness {
             packets: Vec::new(),
             directory,
             step: 0,
+            manual_ack: false,
         };
         for peer in 0..4 {
             let node = Consensus::init(
@@ -334,7 +337,9 @@ impl Harness {
 
     /// Consume only activated history and assert append-only compatible
     /// outputs.
-    async fn observe(&mut self) {
+    /// Sample activated outputs, optionally deferring application
+    /// acknowledgement.
+    pub(super) async fn observe(&mut self) {
         for peer in self.honest() {
             for previous in &self.outputs[peer] {
                 assert_eq!(
@@ -364,7 +369,7 @@ impl Harness {
                     self.outputs[peer].push(block.block.inner);
                 }
             }
-            if end != 0 {
+            if end != 0 && !self.manual_ack {
                 self.node(peer)
                     .db()
                     .write_with_expect(|ctx| {

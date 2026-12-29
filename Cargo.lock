@@ -495,6 +495,8 @@ dependencies = [
  "bfte-db",
  "bfte-util-error",
  "redb-bincode",
+ "serde",
+ "serde_json",
  "snafu",
  "test-log",
  "tokio",
