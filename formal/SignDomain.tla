@@ -8,16 +8,18 @@ SignConfig ==
           /\ Round(Dummy(r)) = r /\ Round(Final(r)) = r
 
 TipEdge(p) == IF p.tip = Root THEN Base ELSE Round(p.tip)+1
+SkipClock(p,q) == q.tip = p.tip /\ q.clock = p.clock+1
 SkipStep(x,p,q) ==
     /\ Auth(x,p.clock) /\ Certified(Group(x,p.clock),v,Dummy(p.clock))
-    /\ q.tip = p.tip /\ q.clock = p.clock+1
+    /\ SkipClock(p,q)
 
 \* Only project the raised tip. Its earlier chain and the reason why
 \* installing a lower finalized block cannot lose descendants are separate.
-RaiseStep(x,p,q) ==
-    /\ q.tip \in Real /\ Verified(x,q.tip) /\ TipEdge(p) <= Round(q.tip)
+RaiseClock(p,q) ==
+    /\ q.tip \in Real /\ TipEdge(p) <= Round(q.tip)
     /\ q.clock = IF p.clock <= Round(q.tip) THEN Round(q.tip)+1 ELSE p.clock
 
+RaiseStep(x,p,q) == RaiseClock(p,q) /\ Verified(x,q.tip)
 PaceStep(x,p,q) == q = p \/ SkipStep(x,p,q) \/ RaiseStep(x,p,q)
 
 Accept(x,p,s,t) ==
@@ -31,14 +33,17 @@ Eligible(i,x,r) == Auth(x,r) /\ i \in Group(x,r) /\ Edge(x) <= r
 
 \* Stable-key ghosts. Check authorization against the updated dummy
 \* set, including a dummy vote committed by this very transaction.
-Decide(i,x,p,s,t) ==
+Decisions(i,x,p,s,t) ==
     LET r == p.clock IN
     /\ \/ t.dummy = s.dummy
        \/ Eligible(i,x,r) /\ r \notin s.auth /\ t.dummy = s.dummy \cup {r}
     /\ \/ t.auth = s.auth
        \/ /\ Eligible(i,x,r) /\ r \notin t.dummy
-          /\ \E b \in AtRound(r) : Verified(x,b)
           /\ t.auth = s.auth \cup {r}
+
+Decide(i,x,p,s,t) ==
+    /\ Decisions(i,x,p,s,t)
+    /\ t.auth # s.auth => \E b \in AtRound(p.clock) : Verified(x,b)
 
 \* Any subset of permitted signatures may enter the durable envelope.
 \* Finality may be signed much later than the authorizing step.

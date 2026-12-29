@@ -15,18 +15,21 @@ Verified(x,b) ==
 VerifiedFinal(x,b) ==
     Auth(x,Round(b)) /\ Certified(Group(x,Round(b)),v,Final(Round(b)))
 
-\* Test every imported certificate against the pre-install view.
-\* No frontier movement until the application takes a separate step.
-InstallView(x,y) ==
+InstallShape(x,y) ==
     /\ y.len \in Nat /\ x.len < y.len
     /\ y.frontier = x.frontier
     /\ \A i \in 0..x.len : y.chain[i] = x.chain[i] /\ y.writes[i] = x.writes[i]
     /\ \A i \in (x.len+1)..y.len :
          LET b == y.chain[i] IN
          /\ b \in Real /\ Parent(b) = y.chain[i-1]
-         /\ Base <= Round(b) /\ Verified(x,b)
+         /\ Base <= Round(b)
          /\ \A j \in 1..(i-1) : Round(y.chain[j]) < Round(b)
          /\ DOMAIN y.writes[i] = {}
+
+\* Test every imported certificate against the pre-install view.
+InstallView(x,y) ==
+    /\ InstallShape(x,y)
+    /\ \A i \in (x.len+1)..y.len : Verified(x,y.chain[i])
     /\ VerifiedFinal(x,y.chain[y.len])
 
 \* Base = 0 denotes a virtual root; otherwise process genesis too.

@@ -10,15 +10,15 @@ Trailing(p) ==
 LEMMA SkipPreserves ==
     ASSUME NEW x \in Views, NEW p, NEW q, Trailing(p), SkipStep(x,p,q)
     PROVE Trailing(q)
-<1>1. LocalQC(p.clock,Dummy(p.clock)) BY Zenon DEF SkipStep, LocalQC
-<1> QED BY Z3, <1>1 DEF Trailing, SkipStep, TipEdge
+<1>1. LocalQC(p.clock,Dummy(p.clock)) BY Zenon DEF SkipStep, SkipClock, LocalQC
+<1> QED BY Z3, <1>1 DEF Trailing, SkipStep, SkipClock, TipEdge
 
 LEMMA RaisePreserves ==
     ASSUME SignConfig, NEW x \in Views, NEW p, NEW q, Trailing(p), RaiseStep(x,p,q)
     PROVE Trailing(q)
-<1>1. LocalQC(Round(q.tip),q.tip) BY Zenon DEF RaiseStep, Verified, LocalQC
-<1>2. q.tip # Root /\ Round(q.tip) \in Nat BY Zenon DEF SignConfig, RaiseStep, Verified, Auth
-<1> QED BY Z3, <1>1, <1>2 DEF Trailing, RaiseStep, TipEdge
+<1>1. LocalQC(Round(q.tip),q.tip) BY Zenon DEF RaiseStep, RaiseClock, Verified, LocalQC
+<1>2. q.tip # Root /\ Round(q.tip) \in Nat BY Zenon DEF SignConfig, RaiseStep, RaiseClock, Verified, Auth
+<1> QED BY Z3, <1>1, <1>2 DEF Trailing, RaiseStep, RaiseClock, TipEdge
 
 LEMMA Supported ==
     ASSUME NEW p, Trailing(p), NEW b \in AtRound(p.clock), Parent(b) = p.tip
@@ -43,7 +43,7 @@ Separated(s) ==
 LEMMA KeepDecisions ==
     ASSUME NEW i, NEW x, NEW p, NEW s, NEW t, Separated(s), Decide(i,x,p,s,t)
     PROVE Separated(t) /\ s.dummy \subseteq t.dummy /\ s.auth \subseteq t.auth
-BY Zenon DEF Separated, Decide, Eligible, Auth
+BY Zenon DEF Separated, Decide, Decisions, Eligible, Auth
 
 Backed(s,b) ==
     /\ b \in Real => b \in s.choices

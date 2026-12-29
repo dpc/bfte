@@ -111,7 +111,7 @@ Intermediate ==
 StatementRound(b) ==
     IF b >= 200 THEN b-200 ELSE IF b >= 100 THEN b-100 ELSE IF b = 44 THEN 4 ELSE b
 StatementParent(b) == IF b = 44 THEN 0 ELSE Prev(b)
-S(votes) == INSTANCE SignDomain WITH
+S(votes) == INSTANCE CheckDomain WITH
     Base <- 1, Root <- 0, Real <- {4,8,44}, Round <- StatementRound, Parent <- StatementParent,
     Dummy <- Skip, Final <- Seal, Members <- Roster, Faults <- Bad, v <- votes,
     Delay <- 4, InitialSnapshot <- Old, Absent <- <<>>, Effects <- Writes,
@@ -172,9 +172,37 @@ SignGuards ==
     /\ ~S(Votes \ {<<1,4>>})!SignStep(1,Start,Proposed,Authorized)
     /\ ~S(Votes \ {<<1,4>>})!SignStep(5,Start,Blank(0,1),Blank(4,5))
 
+\* Observer 8 need not sign. Check 4 before import and reuse it to
+\* raise the tentative tip after partial writes, reopen and rotation.
+CheckedViews == [j \in 0..12 |->
+    <<Pinned,Start,Start,Sparse,Partial,Partial,Written,Ready,Ready,Ready,Ready,Imported,Done>>[j+1]]
+CheckedSigner == [j \in 0..12 |->
+    IF j < 8 THEN Blank(0,1) ELSE IF j = 8 THEN Blank(4,5)
+    ELSE IF j < 11 THEN Blank(4,6) ELSE Blank(8,9)]
+BatchCheck(keys,bs) == [checks |-> bs, facts |-> keys \X bs]
+Checks == [j \in 1..12 |->
+    CASE j = 2 -> BatchCheck({1,2,3},{4,Seal(4)})
+      [] j = 8 -> BatchCheck({1,2,3},{Skip(5)})
+      [] j = 9 -> BatchCheck({5,6,7},{8,Seal(8)})
+      [] OTHER -> BatchCheck({},{})]
+Verification ==
+    LET good(e) == S(Votes)!CheckedTrace(8,CheckedViews,CheckedSigner,e,12)
+    IN
+    /\ good(Checks)
+    /\ S(Votes)!ViewTrace(CheckedViews,12)
+    /\ S(Votes)!SignTrace(8,CheckedViews,CheckedSigner,12)
+    /\ ~good([Checks EXCEPT ![2].facts = @ \ {<<1,4>>}])
+    /\ ~good([Checks EXCEPT ![2].checks = {4}])
+    /\ ~good([Checks EXCEPT ![2] = Checks[1], ![3] = Checks[2]])
+    /\ ~good([Checks EXCEPT ![7] = Checks[9]])
+    /\ ~good([Checks EXCEPT ![8] = Checks[1]])
+    /\ ~good([Checks EXCEPT ![9].checks = {Seal(8)}])
+    /\ ~S(Votes)!CachedSign(1,Start,Proposed,[Authorized EXCEPT !.pace = Proposed.pace],Checks,1)
+    /\ S(Votes)!CachedSign(1,Start,Proposed,[Authorized EXCEPT !.pace = Proposed.pace],Checks,2)
+
 VARIABLE checked
 Init == checked = TRUE
 Next == UNCHANGED checked
 Controls == checked /\ Positive /\ Timing /\ Certificates /\ Intermediate
-            /\ Signing /\ SignGuards
+            /\ Signing /\ SignGuards /\ Verification
 ====

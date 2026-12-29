@@ -10,13 +10,13 @@ LEMMA InstallOrder ==
     ASSUME NEW x, NEW y, Applied(x), InstallView(x,y)
     PROVE Increasing(y) /\ Advance(x,y)
 <1>1. Increasing(x) /\ x.frontier \in Nat /\ y.len \in Nat /\ x.len < y.len
-       BY Zenon DEF Applied, InstallView
+       BY Zenon DEF Applied, InstallView, InstallShape
 <1>2. \A i \in 1..y.len : Source(y,i) \in Nat /\ Base <= Source(y,i)
-       BY Z3, <1>1 DEF Increasing, Source, InstallView, Verified, Auth
+       BY Z3, <1>1 DEF Increasing, Source, InstallView, InstallShape, Verified, Auth
 <1>3. \A i,j \in 1..y.len : i < j => Source(y,i) < Source(y,j)
-       BY Z3, <1>1 DEF Increasing, Source, InstallView
+       BY Z3, <1>1 DEF Increasing, Source, InstallView, InstallShape
 <1>4. Advance(x,y)
-       BY Z3, <1>1 DEF Increasing, Source, InstallView, VerifiedFinal, Advance, Extends, Prefix
+       BY Z3, <1>1 DEF Increasing, Source, InstallView, InstallShape, VerifiedFinal, Advance, Extends, Prefix
 <1> QED BY Zenon, <1>1, <1>2, <1>3, <1>4 DEF Increasing
 
 LEMMA InstallApplied ==
@@ -24,17 +24,17 @@ LEMMA InstallApplied ==
     PROVE Applied(y)
 <1>1. Increasing(x) /\ Increasing(y) /\ x.frontier \in Nat /\ x.frontier <= Edge(x)
        /\ x.len < y.len /\ x.frontier = y.frontier
-       BY Zenon, InstallOrder DEF Applied, InstallView
+       BY Zenon, InstallOrder DEF Applied, InstallView, InstallShape
 <1>2. Source(x,x.len) = Source(y,x.len)
-       BY Z3, <1>1 DEF Increasing, Source, InstallView
+       BY Z3, <1>1 DEF Increasing, Source, InstallView, InstallShape
 <1>3. \A i \in (x.len+1)..y.len : y.frontier <= Source(y,i)
        BY Z3, <1>1, <1>2 DEF Increasing, Edge
 <1>4. y.frontier <= Edge(y) /\ y.chain[0] = x.chain[0]
-       BY Z3, <1>1, <1>3 DEF Increasing, Edge, InstallView
+       BY Z3, <1>1, <1>3 DEF Increasing, Edge, InstallView, InstallShape
 <1>5. \A i \in 0..y.len :
           /\ Source(y,i) < y.frontier => y.writes[i] = Effects(y.chain[i])
           /\ \A k \in DOMAIN y.writes[i] : k \in Nat /\ Source(y,i) + Delay <= k
-       BY Z3, <1>1, <1>3 DEF Increasing, Source, InstallView, Applied
+       BY Z3, <1>1, <1>3 DEF Increasing, Source, InstallView, InstallShape, Applied
 <1> QED BY Zenon, <1>1, <1>4, <1>5 DEF Applied
 
 LEMMA ApplyBounds ==
@@ -81,7 +81,7 @@ LEMMA Preserved ==
     ASSUME NEW x, NEW y, Applied(x), Virtual(x), ViewStep(x,y)
     PROVE Applied(y) /\ Virtual(y) /\ Advance(x,y)
 <1>1. x.len \in Nat /\ x.frontier \in Nat BY Zenon DEF Applied, Increasing
-<1>2. Virtual(y) BY Z3, <1>1 DEF Virtual, ViewStep, ApplyView, Pending, InstallView
+<1>2. Virtual(y) BY Z3, <1>1 DEF Virtual, ViewStep, ApplyView, Pending, InstallView, InstallShape
 <1>3. y = x => Advance(x,y) BY Z3, <1>1 DEF Advance, Extends, Prefix
 <1> QED BY Zenon, <1>2, <1>3, ApplyApplied, ApplyBounds, InstallApplied, InstallOrder DEF ViewStep
 
@@ -104,17 +104,17 @@ THEOREM ViewPreservation ==
 LEMMA InstallOutput ==
     ASSUME NEW x \in Views, NEW y, InstallView(x,y), LocalOutput(x)
     PROVE LocalOutput(y)
-<1>1. x.len \in Nat /\ y.len \in Nat /\ x.len < y.len BY Zenon DEF LocalOutput, InstallView
+<1>1. x.len \in Nat /\ y.len \in Nat /\ x.len < y.len BY Zenon DEF LocalOutput, InstallView, InstallShape
 <1>2. y.chain[0] = Root /\ (\A i \in 1..x.len :
          LET b == y.chain[i] IN
          b \in Real /\ Parent(b) = y.chain[i-1] /\ LocalQC(Round(b),b))
-       BY Z3, <1>1 DEF InstallView, LocalOutput
+       BY Z3, <1>1 DEF InstallView, InstallShape, LocalOutput
 <1>3. \A i \in (x.len+1)..y.len :
          LET b == y.chain[i] IN
          b \in Real /\ Parent(b) = y.chain[i-1] /\ LocalQC(Round(b),b)
-       BY Zenon DEF InstallView, Verified, LocalQC
+       BY Zenon DEF InstallView, InstallShape, Verified, LocalQC
 <1>4. LocalQC(Round(y.chain[y.len]),Final(Round(y.chain[y.len])))
-       BY Zenon DEF InstallView, VerifiedFinal, LocalQC
+       BY Zenon DEF InstallView, InstallShape, VerifiedFinal, LocalQC
 <1> QED BY Z3, <1>1, <1>2, <1>3, <1>4 DEF LocalOutput, Source
 
 LEMMA StepOutput ==

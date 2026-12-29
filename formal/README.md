@@ -141,11 +141,27 @@ checks synchronized view and signer traces for both committees and rejects
 forgotten decisions, conflicting choices, dual authorization, and
 unauthenticated progress.
 
-To compose these local proofs into a global execution, we still need to link
-each key to its own view trace, derive signature origins and verification
-witnesses at each prefix, and prove that installing lower finality cannot
-drop a higher tentative tip. Neither proof tracks actual signature
-availability or pruning of signing state in Rust.
+`CheckDomain.tla` synchronizes one observer's view and signing steps.
+Under `CheckedTrace`, the observer must check each notarization and tip
+finality before using it for installation, each dummy skip and raised tip
+before use, and the notarization before using it to authorize new finality.
+Each check uses the pre-step authenticated snapshot for the statement's
+round and the event's signature facts. Model immediate verification and use
+as two steps. The ghost cache records successful checks across reopen and
+pruning. It does not represent the contents of a Rust database.
+
+`CheckSteps.tla` proves `CheckedPrefix`: every prefix whose views are
+in `Views` satisfies both `ViewTrace` and `SignTrace`. To justify each
+use, `Persist` relies on the same observer's previously projected view
+prefix and does not require agreement. A quorum in a finite committee
+remains a quorum in `v` even if the observer no longer has those signatures.
+
+The event facts must be a subset of `v`. Their availability at check time
+is an input to the local proof, which cannot rule out facts from future
+signatures. Global composition must establish signature origins and
+availability at each prefix. It must also show that installing lower
+finality cannot drop a higher tentative tip. The proof does not model
+pruning of signing state in Rust.
 
 Before TLAPS, `prove.py` runs a one-state TLC fixture (`Rotation.tla`)
 against the shared `RoundDomain` and `DynamicDomain` predicates. Two
