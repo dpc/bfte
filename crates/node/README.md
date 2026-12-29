@@ -42,7 +42,7 @@ fairness guarantee. A snapshot containing only unfit items waits for changes and
 does not prevent another module from proposing. Existing empty-block triggers
 for finality and scheduled parameter changes still apply.
 
-The local payload budget reserves the largest supported 255-peer certificate,
+The proposal payload budget reserves the largest supported 255-peer certificate,
 including all signatures and the complete history response wrapper, inside the
 existing 1,000,000-byte ordinary RPC frame. This deliberately leaves slightly
 less space for payloads in small committees but keeps admission stable as
@@ -58,7 +58,7 @@ permits it. Other variable-size module submission APIs must apply the same
 admission helper. There is currently no transaction submission service; the
 existing pending-transaction snapshot is packed without splitting transactions.
 
-This is a **local producer/admission policy**, not a new consensus validity rule.
-Peer/core acceptance, RPC framing, and previously certified history are unchanged.
-In particular, this does not repair oversized history already retained on disk or
-guarantee bounded proposals from producers that have not adopted this policy.
+Whole-item packing is local policy. Before voting, consensus enforces the
+payload byte limit on new local and peer proposals without decoding items.
+RPC framing and certified-history acceptance are unchanged. Oversized history
+already on disk can still exceed the RPC frame.

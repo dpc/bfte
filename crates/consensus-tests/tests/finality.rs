@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use bfte_consensus::consensus::Consensus;
+use bfte_consensus::consensus::{Consensus, ProcessVoteError};
+use bfte_consensus_core::bincode::{RPC_MESSAGE_BYTES_LIMIT, rpc_encoded_len};
 use bfte_consensus_core::block::{BlockHeader, BlockPayloadRaw, BlockRound};
 use bfte_consensus_core::consensus_params::ConsensusParams;
 use bfte_consensus_core::msg::{
@@ -8,7 +9,9 @@ use bfte_consensus_core::msg::{
     WaitFinalityVoteRequest, WaitFinalityVoteResponse, WaitNotarizedBlockRequest,
     WaitNotarizedBlockResponse, WaitVoteResponse,
 };
+use bfte_consensus_core::num_peers::MAX_PEERS;
 use bfte_consensus_core::peer::{PeerIdx, PeerSeckey};
+use bfte_consensus_core::proposal::PROPOSAL_PAYLOAD_BYTES_LIMIT;
 use bfte_consensus_core::signed::{Notarized, Signable as _, Signed};
 use bfte_consensus_core::timestamp::Timestamp;
 use bfte_consensus_core::ver::ConsensusVersion;
@@ -137,6 +140,75 @@ async fn notarize(node: &Consensus, keys: &[PeerSeckey]) -> BoxedErrorResult<Blo
     )
     .await?;
     Ok(block)
+}
+
+/// A proposal must leave room for certification and the history response tag.
+/// This is a pre-vote rule, not a reason to discard existing certificates.
+#[tokio::test(flavor = "multi_thread")]
+async fn proposal_admission_reserves_history_frame() -> BoxedErrorResult<()> {
+    let limit = PROPOSAL_PAYLOAD_BYTES_LIMIT;
+    for (peers, signatures, bytes) in [
+        (MAX_PEERS, MAX_PEERS, limit - 1),
+        (MAX_PEERS, MAX_PEERS, limit),
+        (MAX_PEERS, MAX_PEERS, limit + 1),
+        (4, 3, 999_800),
+    ] {
+        let f = Fixture::new(peers);
+        let node = f.node(None).await?;
+        let round = BlockRound::ZERO;
+        let leader = f.params.leader_idx(round);
+        let payload = BlockPayloadRaw::from(vec![0xff; bytes]);
+        let header = BlockHeader::builder()
+            .consensus_params(&f.params)
+            .round(round)
+            .payload(&payload)
+            .timestamp(Timestamp::ZERO)
+            .build();
+        let proposal = WaitVoteResponse::Proposal {
+            block: Signed::new_sign(header, f.keys[leader.as_usize()]),
+            payload: payload.clone(),
+        };
+        assert!(rpc_encoded_len(&proposal) <= RPC_MESSAGE_BYTES_LIMIT);
+        let result = node.process_vote_response(leader, proposal).await;
+        if bytes <= limit {
+            result?;
+            assert_eq!(node.get_proposal(round).await, Some(header));
+        } else {
+            assert!(matches!(
+                result,
+                Err(ProcessVoteError::ProposalTooLarge { .. })
+            ));
+            assert!(node.get_proposal(round).await.is_none());
+            assert!(node.get_peers_with_proposal_votes(round).await.is_empty());
+        }
+
+        let certified = WaitNotarizedBlockResponse {
+            block: Notarized::new(
+                header,
+                f.params
+                    .num_peers()
+                    .peer_idx_iter()
+                    .take(signatures)
+                    .map(|idx| (idx, header.sign_with(f.keys[idx.as_usize()]))),
+            ),
+            payload,
+        };
+        node.process_notarized_block_response(leader, certified)
+            .await?;
+        let history = node
+            .get_history_block(HistoryBlockRequest::Hash(header.hash()))
+            .await;
+        let notarized_bytes = rpc_encoded_len(history.as_ref().unwrap());
+        let history_bytes = rpc_encoded_len(&history);
+        assert_eq!(history_bytes, notarized_bytes + 1);
+        if peers == MAX_PEERS {
+            assert_eq!(history_bytes, RPC_MESSAGE_BYTES_LIMIT - limit + bytes);
+        } else {
+            assert!(RPC_MESSAGE_BYTES_LIMIT < notarized_bytes);
+        }
+        assert_eq!(history_bytes <= RPC_MESSAGE_BYTES_LIMIT, bytes <= limit);
+    }
+    Ok(())
 }
 
 /// Missing, corrupt and over-budget suffixes leave canonical history untouched;

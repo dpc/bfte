@@ -4,6 +4,7 @@ use bfte_consensus_core::block::{
 };
 use bfte_consensus_core::msg::WaitVoteResponse;
 use bfte_consensus_core::peer::PeerIdx;
+use bfte_consensus_core::proposal::PROPOSAL_PAYLOAD_BYTES_LIMIT;
 use bfte_db::ctx::WriteTransactionCtx;
 use bfte_db::error::{DbTxError, TxSnafu};
 use snafu::{OptionExt as _, ResultExt as _, Snafu};
@@ -38,6 +39,11 @@ pub enum ProcessVoteError {
     NotALeader,
     #[snafu(display("Proposed a dummy block"))]
     Dummy,
+    /// The certified block could exceed the history RPC frame.
+    #[snafu(display("Proposal payload is {bytes} bytes; limit is {PROPOSAL_PAYLOAD_BYTES_LIMIT}"))]
+    ProposalTooLarge {
+        bytes: usize,
+    },
     InvalidContent {
         source: VerifyWithContentError,
     },
@@ -122,6 +128,11 @@ impl Consensus {
                 // Illegal to propose a dummy (just vote dummy instead)
                 if block.is_dummy() {
                     return Err(ProcessVoteError::Dummy).context(TxSnafu)?;
+                }
+
+                let bytes = payload.as_inner_slice().len();
+                if PROPOSAL_PAYLOAD_BYTES_LIMIT < bytes {
+                    return ProposalTooLargeSnafu { bytes }.fail().context(TxSnafu);
                 }
 
                 block

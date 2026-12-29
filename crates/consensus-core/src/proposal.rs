@@ -1,8 +1,8 @@
-//! Local whole-item admission and packing, not consensus validity rules.
+//! Proposal size budget and local whole-item packing.
 //!
 //! Reserve a full certificate for the largest supported committee so admission
-//! does not become invalid when membership grows. Existing oversized certified
-//! history and proposals from other producers are unaffected.
+//! does not become invalid when membership grows. Consensus checks the opaque
+//! payload size on proposal admission, not when importing certified history.
 
 use std::borrow::Borrow;
 
@@ -24,7 +24,7 @@ mod tests;
 /// no payload and are strictly smaller.
 const MAX_BLOCK_OVERHEAD: usize = 128 + 3 + MAX_PEERS * (1 + 64) + 1 + 5;
 
-/// Local payload budget, including the consensus-item vector length prefix.
+/// Payload budget for new proposals, including any item framing.
 pub const PROPOSAL_PAYLOAD_BYTES_LIMIT: usize =
     match RPC_MESSAGE_BYTES_LIMIT.checked_sub(MAX_BLOCK_OVERHEAD) {
         Some(limit) if 0 < limit => limit,
