@@ -29,9 +29,29 @@ descends from each finalized block, even if the lower certificate forms
 later. Complete parent-linked notarized outputs ending at the root or a
 finalized tip agree up to the shorter length. TLC checks related premises
 on bounded schedules.
-Still unproved: justification of new proposals, the bridge from modeled
-rounds to `Ancestry`'s natural numbers, preservation of certified histories
-and outputs, append-only recovery and Rust refinement.
+
+`Progress.tla` proves that accepted proposals have justification and keep
+it when the tip changes. Under `Model` and the open history premise below,
+`Start` and `Preserve` cover `Signing.Next` and stutter. The invariant tracks
+a certified tip or root, a local round at or above the chain boundary, and
+dummy certificates for the trailing gap up to that round. It does not
+require certificates for earlier gaps. Possible signatures back the votes,
+including a local vote signed in the same step. `Model` requires a nonempty
+round range, typed real rounds, distinct statement kinds, and an anchor
+sequence with boundary `Base` and a tip that is not real.
+
+`Support.tla` derives `Ancestry`'s `Evidence` from the invariant and
+`Model`. It reuses the exclusive dummy and finality pair at `Base` outside
+the modeled range, where there are no real blocks or required skipped
+rounds.
+
+`HistoryStep` remains an open premise. Each successful `InstallHistory`
+must leave a nonempty block sequence that either ends at the incoming
+tip without lowering the boundary or ends at the old real tip. For a
+lower finalized target, the proof must use pre-step ancestry to show
+that the tail is retained. The proof does not yet establish this
+premise, preservation of certified histories and outputs, append-only
+recovery, or Rust refinement.
 
 ## Bounded checks
 

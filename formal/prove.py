@@ -14,6 +14,8 @@ EXPECTED = {
     "Intersection": 63,
     "Ancestry": 171,
     "Signing": 179,
+    "Progress": 312,
+    "Support": 20,
 }
 
 
