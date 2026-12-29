@@ -1,12 +1,72 @@
 use std::sync::Arc;
 
-use bfte_consensus_core::block::{BlockHash, BlockRound};
+use bfte_consensus_core::block::{BlockHash, BlockHeader, BlockPayloadRaw, BlockRound};
 use bfte_consensus_core::consensus_params::ConsensusParams;
+use bfte_consensus_core::msg::WaitVoteResponse;
+use bfte_consensus_core::peer::PeerSeckey;
+use bfte_consensus_core::signed::Signed;
 use bfte_consensus_core::timestamp::Timestamp;
 use bfte_db::Database;
 
 use super::ctx::ConsensusReadDbOps as _;
 use super::{Consensus, InitError};
+
+#[tokio::test(flavor = "multi_thread")]
+async fn past_initialization_pins_must_match_notarized_history() {
+    let db = Arc::new(Database::new_in_memory().await.unwrap());
+    let params = ConsensusParams::new_test_dummy();
+    let consensus = Consensus::init(&params, db.clone(), None).await.unwrap();
+    let peer = params.leader_idx(BlockRound::ZERO);
+    let key = PeerSeckey::from([1; 32]);
+    let skipped = BlockRound::ZERO;
+    let notarized = skipped.next_expect();
+    let payload = BlockPayloadRaw::empty();
+    let header = BlockHeader::builder()
+        .consensus_params(&params)
+        .round(notarized)
+        .timestamp(Timestamp::ZERO)
+        .payload(&payload)
+        .build();
+    consensus
+        .process_vote_response(
+            peer,
+            WaitVoteResponse::Vote {
+                block: Signed::new_sign(BlockHeader::new_dummy(skipped, &params), key),
+            },
+        )
+        .await
+        .unwrap();
+    consensus
+        .process_vote_response(
+            peer,
+            WaitVoteResponse::Proposal {
+                block: Signed::new_sign(header, key),
+                payload,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(consensus.get_current_round().await, notarized.next_expect());
+
+    let wrong_hash = BlockHash::from(blake3::hash(b"not the notarized block"));
+    for (round, expected_local) in [(skipped, None), (notarized, Some(header.hash()))] {
+        assert!(matches!(
+            Consensus::init(&params, db.clone(), Some((round, wrong_hash))).await,
+            Err(InitError::PastPinMismatch { round: received, requested, notarized })
+                if (received, requested, notarized) == (round, wrong_hash, expected_local)
+        ));
+    }
+    let matching = Consensus::init(&params, db.clone(), Some((notarized, header.hash())))
+        .await
+        .unwrap();
+    assert_eq!(matching.get_current_round().await, notarized.next_expect());
+    db.read_with_expect(|ctx| {
+        assert_eq!(ctx.get_pinned_block(skipped)?, None);
+        assert_eq!(ctx.get_pinned_block(notarized)?, Some(header.hash()));
+        Ok(())
+    })
+    .await;
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn conflicting_initialization_pin_preserves_state() {

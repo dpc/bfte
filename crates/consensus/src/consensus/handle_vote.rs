@@ -117,8 +117,8 @@ impl Consensus {
         let consensus_params_hash = consensus_params.hash();
         let consensus_params_len = consensus_params.len();
 
-        let vote = match resp {
-            WaitVoteResponse::Vote { block } => block,
+        let (vote, inserted_proposal) = match resp {
+            WaitVoteResponse::Vote { block } => (block, false),
             WaitVoteResponse::Proposal { block, payload } => {
                 // Only leader can propose a block
                 if consensus_params.leader_idx(cur_round) != peer_idx {
@@ -170,7 +170,7 @@ impl Consensus {
                         });
                     }
                 }
-                block
+                (block, true)
             }
         };
 
@@ -221,15 +221,13 @@ impl Consensus {
 
         self.notify_new_votes(ctx);
 
-        match vote_insert_outcome {
-            InsertOutcome::Inserted => {}
-            InsertOutcome::AlreadyPresent(existing) => {
-                if existing != vote.sig {
-                    return Err(ProcessVoteError::ForkedSignature { peer_idx, existing })
-                        .context(TxSnafu)?;
-                } else {
-                    return Ok(());
-                }
+        if let InsertOutcome::AlreadyPresent(existing) = vote_insert_outcome {
+            if existing != vote.sig {
+                return Err(ProcessVoteError::ForkedSignature { peer_idx, existing })
+                    .context(TxSnafu)?;
+            }
+            if !inserted_proposal {
+                return Ok(());
             }
         }
 

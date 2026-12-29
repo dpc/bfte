@@ -99,6 +99,73 @@ async fn set_peer_pubkey_rejects_mismatch_without_panicking() -> BoxedErrorResul
     Ok(())
 }
 
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn proposal_rechecks_round_after_leaders_vote_was_buffered() -> BoxedErrorResult<()> {
+    let Setup {
+        cons_params: params,
+        seckeys,
+        ..
+    } = Setup::bootstrap(4.into(), ConsensusVersion::new(0, 0)).await?;
+    let round = BlockRound::ZERO;
+    let leader = params.leader_idx(round);
+    let payload = BlockPayloadRaw::empty();
+    let header = BlockHeader::builder()
+        .consensus_params(&params)
+        .round(round)
+        .timestamp(Timestamp::ZERO)
+        .payload(&payload)
+        .build();
+    let proposal = Signed::new_sign(header, seckeys[leader.as_usize()]);
+
+    for buffered_votes in [1, params.num_peers().threshold()] {
+        let observer = temp_consensus(&params, None).await?;
+        let round_rx = observer.current_round_with_timeout_rx();
+        let peers = std::iter::once(leader).chain(
+            params
+                .num_peers()
+                .peer_idx_iter()
+                .filter(|&peer| peer != leader),
+        );
+        for peer in peers.take(buffered_votes) {
+            observer
+                .process_vote_response(
+                    peer,
+                    WaitVoteResponse::Vote {
+                        block: if peer == leader {
+                            proposal
+                        } else {
+                            Signed::new_sign(header, seckeys[peer.as_usize()])
+                        },
+                    },
+                )
+                .await?;
+        }
+        assert_eq!(*round_rx.borrow(), (round, false));
+
+        observer
+            .process_vote_response(
+                leader,
+                WaitVoteResponse::Proposal {
+                    block: proposal,
+                    payload: payload.clone(),
+                },
+            )
+            .await?;
+
+        if buffered_votes == 1 {
+            assert_eq!(*round_rx.borrow(), (round, true));
+        } else {
+            let next_round = round.next_expect();
+            assert_eq!(*round_rx.borrow(), (next_round, false));
+            assert_eq!(
+                observer.get_prev_notarized_block(next_round).await,
+                Some(header)
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Reproduces a legal timeout fork without forging a notarization: A learns X,
 /// B times out after voting X, and B/C subsequently notarize Y without X.
 #[test_log::test(tokio::test(flavor = "multi_thread"))]

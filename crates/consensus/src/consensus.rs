@@ -45,20 +45,20 @@ pub struct BlockTimestamps {
 }
 
 impl BlockTimestamps {
-    /// Calculate microseconds between proposal and notarization
+    /// Return microseconds between proposal and notarization if both timestamps
+    /// exist and are in order.
     pub fn notarization_time_micros(&self) -> Option<u64> {
-        match (self.proposed, self.notarized) {
-            (Some(proposed), Some(notarized)) => Some(notarized.to_number() - proposed.to_number()),
-            _ => None,
-        }
+        self.notarized?
+            .to_number()
+            .checked_sub(self.proposed?.to_number())
     }
 
-    /// Calculate microseconds between proposal and finalization
+    /// Return microseconds between proposal and finalization if both timestamps
+    /// exist and are in order.
     pub fn finalization_time_micros(&self) -> Option<u64> {
-        match (self.proposed, self.finalized) {
-            (Some(proposed), Some(finalized)) => Some(finalized.to_number() - proposed.to_number()),
-            _ => None,
-        }
+        self.finalized?
+            .to_number()
+            .checked_sub(self.proposed?.to_number())
     }
 }
 

@@ -36,6 +36,19 @@ pub enum InitError {
         /// Hash supplied by this initialization request.
         requested: BlockHash,
     },
+    /// A past pin must already be satisfied by the local notarized chain.
+    #[snafu(display(
+        "Pin {requested} at past round {round} does not match local notarized history ({notarized:?})"
+    ))]
+    PastPinMismatch {
+        /// Round constrained by the requested pin.
+        round: BlockRound,
+        /// Hash supplied by this initialization request.
+        requested: BlockHash,
+        /// Locally notarized block hash, if the chain has a block at this
+        /// round.
+        notarized: Option<BlockHash>,
+    },
     UnsupportedInitDatabase,
 }
 
@@ -54,8 +67,12 @@ pub enum OpenError {
 type OpenResult<T> = Result<T, OpenError>;
 
 impl Consensus {
-    /// Init database by creating or joining a new federation of a given
-    /// starting [`ConsensuParams`]
+    /// Initialize the database with the federation's starting
+    /// [`ConsensusParams`].
+    ///
+    /// A pin for a past round must match the local notarized block for that
+    /// exact round. Pins for the current or a future round can be registered
+    /// before notarization.
     pub async fn init(
         params: &ConsensusParams,
         db: Arc<Database>,
@@ -159,25 +176,37 @@ impl Consensus {
                 return AlreadyInitializedSnafu.fail().context(TxSnafu);
             }
         }
+        let current_round = ctx.get_current_round()?;
         if let Some((round, hash)) = pinned {
             let mut tbl = ctx
                 .open_table(&cons_blocks_pinned::TABLE)
                 .map_err(DbError::from)?;
             let existing = tbl.get(&round).map_err(DbError::from)?.map(|v| v.value());
-            match existing {
-                Some(existing) if existing != hash => {
-                    return ConflictingPinSnafu {
+            if let Some(existing) = existing
+                && existing != hash
+            {
+                return ConflictingPinSnafu {
+                    round,
+                    existing,
+                    requested: hash,
+                }
+                .fail()
+                .context(TxSnafu);
+            }
+            if round < current_round {
+                let notarized = ctx.get_notarized_block(round)?.map(|block| block.hash());
+                if notarized != Some(hash) {
+                    return PastPinMismatchSnafu {
                         round,
-                        existing,
                         requested: hash,
+                        notarized,
                     }
                     .fail()
                     .context(TxSnafu);
                 }
-                Some(_) => {}
-                None => {
-                    tbl.insert(&round, &hash).map_err(DbError::from)?;
-                }
+            }
+            if existing.is_none() {
+                tbl.insert(&round, &hash).map_err(DbError::from)?;
             }
         }
 
@@ -185,7 +214,7 @@ impl Consensus {
         ctx.open_table(&crate::tables::cons_db_version::TABLE)?
             .insert(&(), &1)?;
 
-        Ok(ctx.get_current_round()?)
+        Ok(current_round)
     }
 
     // Check future committees too, before any infallible table reads.
