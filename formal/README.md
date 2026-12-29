@@ -120,6 +120,27 @@ The temporal step uses LS4 (PTL). `tools.nix` builds LS4 and its translator.
 
 The behavior can be arbitrarily long, even though `MaxRound` is finite.
 
+`Pruning.tla` proves `PruningSafety` under the same assumptions except
+`RootLink`. The model keeps signing history as ghost state and uses `Live`
+to filter local dummy markers, finality authorizations and individual
+finality evidence at `Boundary(output)`. For rounds at or above the
+boundary, `Vote`, `Finish` and `SignFinal` get the same lookup results with
+or without the projection. Rows below the boundary cannot return to the
+projection: extending output and increasing rounds keep the boundary
+from moving backward. Certificates keep separate quorum witnesses from
+`Possible`, including for expired rounds.
+
+The proof covers the projection. It establishes neither a Rust storage
+refinement nor that Rust can serve the projected evidence. The model
+allows `Release` to release old signatures and `ReceiveFinal` to add stale
+individual votes or extra votes after certification. Rust skips validated
+stale remote updates and individual updates for certified rounds. It
+rejects stale local submissions and accepts valid old whole certificates
+for authenticated rounds.
+`Adversarial.View` reports the union of known signers. That union need
+not match the signers in the stored QC if a vote outside that QC arrived
+first.
+
 ## Bounded checks
 
 TLC checks `Committee(Peers,Faulty)` and the shared `ProofDomain.tla`

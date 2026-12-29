@@ -28,6 +28,7 @@ EXPECTED = {
     "Storage": 293,
     "Origins": 319,
     "Temporal": 128,
+    "Pruning": 115,
 }
 
 
