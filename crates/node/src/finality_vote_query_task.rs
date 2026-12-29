@@ -4,7 +4,8 @@ use std::time::Duration;
 use backon::Retryable as _;
 use bfte_consensus::consensus::{Consensus, ProcessNotarizedBlockError};
 use bfte_consensus_core::msg::{
-    HISTORY_BLOCK_LIMIT, HistoryBlockRequest, WaitFinalityVoteRequest, WaitNotarizedBlockResponse,
+    HISTORY_BLOCK_LIMIT, HistoryBlockRequest, WaitFinalityVoteRequest, WaitFinalityVoteResponse,
+    WaitNotarizedBlockResponse,
 };
 use bfte_consensus_core::peer::{PeerIdx, PeerPubkey};
 use bfte_consensus_core::signed::Signed;
@@ -84,15 +85,6 @@ impl Node {
     }
 
     async fn peer_finality_vote_query(&self, peer_pubkey: PeerPubkey) -> WhateverResult<()> {
-        let mut changed = self.consensus().new_votes_rx();
-        changed.mark_unchanged();
-        let prev_vote = self.consensus().get_finality_vote(peer_pubkey).await;
-        let before = self.consensus().authenticated_round_limit().await;
-        let certificates_after = self
-            .consensus()
-            .get_finality_certificate_cursor(peer_pubkey)
-            .await;
-
         let mut conn = self
             .connection_pool()
             .read()
@@ -101,19 +93,48 @@ impl Node {
             .await
             .whatever_context("Failed to query finality vote")?;
 
+        let history_conn = conn.clone();
+        Self::query_finality(
+            self.consensus(),
+            &self.history_recovery,
+            peer_pubkey,
+            |request| async move {
+                conn.rpc_wait_finality_vote(self.consensus().federation_id(), peer_pubkey, request)
+                    .await
+            },
+            |request| {
+                let mut conn = history_conn.clone();
+                async move { conn.rpc_get_history_block(request).await }
+            },
+        )
+        .await
+    }
+
+    /// One connected request. Subscribe before sampling cursors or checking
+    /// recovery so a concurrent commit can interrupt the long poll.
+    async fn query_finality<
+        W: Future<Output = WhateverResult<WaitFinalityVoteResponse>> + Send,
+        F: Future<Output = WhateverResult<Option<WaitNotarizedBlockResponse>>> + Send,
+    >(
+        consensus: &Consensus,
+        recovery: &tokio::sync::Mutex<()>,
+        peer_pubkey: PeerPubkey,
+        wait: impl FnOnce(WaitFinalityVoteRequest) -> W + Send,
+        fetch: impl FnMut(HistoryBlockRequest) -> F + Send,
+    ) -> WhateverResult<()> {
+        let mut changed = consensus.new_votes_rx();
+        changed.mark_unchanged();
+        let prev_vote = consensus.get_finality_vote(peer_pubkey).await;
+        let before = consensus.authenticated_round_limit().await;
+        let certificates_after = consensus.get_finality_certificate_cursor(peer_pubkey).await;
+
         {
-            let _recovery = self.history_recovery.lock().await;
-            if let Some(target) = self.consensus().pending_finality_history_target().await {
-                let history = Self::fetch_history(
-                    self.consensus(),
-                    HistoryBlockRequest::Round(target),
-                    |request| {
-                        let mut conn = conn.clone();
-                        async move { conn.rpc_get_history_block(request).await }
-                    },
-                )
-                .await?;
-                self.consensus()
+            let _recovery = recovery.lock().await;
+            if let Some(target) = consensus.pending_finality_history_target().await {
+                let history =
+                    Self::fetch_history(consensus, HistoryBlockRequest::Round(target), fetch)
+                        .await?;
+                consensus
                     .install_finality_history(history)
                     .await
                     .whatever_context("Failed to install certified suffix")?;
@@ -122,14 +143,14 @@ impl Node {
         }
 
         let resp = tokio::select! {
-            response = conn.rpc_wait_finality_vote(self.consensus().federation_id(), peer_pubkey, WaitFinalityVoteRequest {
+            response = wait(WaitFinalityVoteRequest {
                 after: prev_vote, certificates_after, before,
             }) => response?,
             _ = async {
                 loop {
                     if changed.changed().await.is_err() { std::future::pending::<()>().await; }
-                    if self.consensus().authenticated_round_limit().await != before
-                        || self.consensus().pending_finality_history_target().await.is_some()
+                    if consensus.authenticated_round_limit().await != before
+                        || consensus.pending_finality_history_target().await.is_some()
                     { break; }
                 }
             } => return Ok(()),
@@ -141,7 +162,7 @@ impl Node {
             ?resp,
             "Finality update response"
         );
-        self.consensus()
+        consensus
             .process_finality_vote_update_response(peer_pubkey, resp)
             .await
             .whatever_context("Failed to process finality vote update")?;
@@ -235,3 +256,6 @@ impl Node {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

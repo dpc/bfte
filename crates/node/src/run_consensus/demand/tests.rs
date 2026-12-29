@@ -169,3 +169,26 @@ async fn app_ack_wakes_both_waiters_after_initial_schedule_probe() {
         .unwrap();
     assert!(items.is_empty());
 }
+
+/// The round driver must admit exactly the committees the core can
+/// authenticate. Crossing the limit requires a new application ack.
+#[tokio::test(flavor = "multi_thread")]
+async fn round_pacing_stops_at_exclusive_committee_limit() {
+    use std::future::Future as _;
+    use std::task::{Context, Waker};
+
+    let f = Fixture::new().await;
+    let limit = f.demand.consensus.authenticated_round_limit().await;
+    let wait = |round| crate::Node::wait_for_application(f.ack.subscribe(), round);
+    let previous = BlockRound::new(limit.to_number() - 1);
+    timeout(Duration::from_secs(1), wait(previous))
+        .await
+        .unwrap();
+    let mut blocked = pin!(wait(limit));
+    let mut next = pin!(wait(limit.next_expect()));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(blocked.as_mut().poll(&mut cx).is_pending());
+    f.ack.send_replace(BlockRound::ZERO.next_expect());
+    timeout(Duration::from_secs(1), blocked).await.unwrap();
+    assert!(next.as_mut().poll(&mut cx).is_pending());
+}

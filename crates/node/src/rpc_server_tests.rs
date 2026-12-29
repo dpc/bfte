@@ -293,26 +293,47 @@ async fn replay_after_pull(fixture: Fixture, rounds: [u64; 3], fork: Option<Bloc
     tasks.spawn(async move { proposal(false) });
     let processed = Arc::new(tokio::sync::Notify::new());
     let requested_dummy = AtomicBool::new(false);
-    let mut tips = vec![];
+    let mut minima = vec![];
+    let mut retired = Vec::new();
     let driver = crate::Node::run_consensus_round_loop(
         &fixture.consensus,
         chain[2].round,
         tasks,
-        |tip, submissions| {
-            tips.push(tip);
+        |request, submissions| {
+            assert_eq!(request.cur_round, chain[2].round);
+            let min = request.min_notarized_round;
+            minima.push(min);
+            let initial = minima.len() == 1;
             let mut pulls = JoinSet::new();
-            if tip != Some(chain[1]) {
+            let (worker, dropped) = tokio::sync::oneshot::channel::<()>();
+            pulls.spawn(async move {
+                let _worker = worker;
+                std::future::pending::<()>().await;
+            });
+            // Gate the second parent on retirement of the initial pulls.
+            // Round teardown alone must not suffice to close their queue.
+            let previous = if !initial && min <= chain[1].round {
+                Some(retired.pop().unwrap())
+            } else {
+                None
+            };
+            retired.push((submissions.clone(), dropped));
+            if min <= chain[1].round {
                 let consensus = fixture.consensus.clone();
                 let processed = processed.clone();
                 pulls.spawn(async move {
-                    if tip == fork {
+                    if initial {
                         processed.notified().await;
+                    }
+                    if let Some((queue, dropped)) = previous {
+                        queue.closed().await;
+                        assert!(dropped.await.is_err());
                     }
                     let certified = |block: BlockHeader| WaitNotarizedBlockResponse {
                         block: Notarized::new(block, [(peer_idx, block.sign_with(id, key))]),
                         payload: BlockPayloadRaw::empty(),
                     };
-                    let block = chain[usize::from(tip.is_some())];
+                    let block = chain[usize::from(min != BlockRound::ZERO)];
                     let lock = tokio::sync::Mutex::new(());
                     if fork.is_some() {
                         for bad in [None, Some(certified(chain[0]))] {
@@ -345,10 +366,19 @@ async fn replay_after_pull(fixture: Fixture, rounds: [u64; 3], fork: Option<Bloc
         .await
         .unwrap()
         .unwrap();
+    for (queue, dropped) in retired {
+        assert!(queue.is_closed(), "stale pull can still submit");
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), dropped)
+                .await
+                .unwrap()
+                .is_err()
+        );
+    }
     if fork.is_some() {
-        assert_eq!(tips, [fork, Some(chain[1])]);
+        assert_eq!(minima, [4.into(), 5.into()]);
     } else {
-        assert_eq!(tips, [None, Some(chain[0]), Some(chain[1])]);
+        assert_eq!(minima, [0.into(), 1.into(), 2.into()]);
     }
     assert_eq!(
         fixture
@@ -449,8 +479,8 @@ async fn ready_self_proposal_precedes_ready_late_pull() {
         &fixture.consensus,
         proposal.round,
         tasks,
-        |tip, submissions| {
-            assert_eq!(tip, None);
+        |request, submissions| {
+            assert_eq!(request.min_notarized_round, BlockRound::ZERO);
             let response = WaitNotarizedBlockResponse {
                 block: Notarized::new(late, [(peer_idx, late.sign_with(id, key))]),
                 payload: BlockPayloadRaw::empty(),

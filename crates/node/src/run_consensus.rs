@@ -9,7 +9,9 @@ use bfte_consensus::vote_set::VoteSet;
 use bfte_consensus_core::block::{BlockHeader, BlockPayloadRaw, BlockRound};
 use bfte_consensus_core::citem::CItem;
 use bfte_consensus_core::consensus_params::ConsensusParams;
-use bfte_consensus_core::msg::{WaitNotarizedBlockResponse, WaitVoteResponse};
+use bfte_consensus_core::msg::{
+    WaitNotarizedBlockRequest, WaitNotarizedBlockResponse, WaitVoteResponse,
+};
 use bfte_consensus_core::peer::{PeerIdx, PeerPubkey};
 use bfte_consensus_core::proposal::select_citems;
 use bfte_consensus_core::signed::Signed;
@@ -69,20 +71,7 @@ impl Node {
         round: BlockRound,
         _params: ConsensusParams,
     ) -> WhateverResult<()> {
-        // Do not race too much ahead over what node-app was able to process.
-        let Ok(_) = self
-            .node_app_ack_rx
-            .clone()
-            .wait_for(|node_app_ack| {
-                round
-                    < node_app_ack
-                        .checked_add(ConsensusParams::CONSENSUS_PARAMS_CORE_APPLY_DELAY_BASE)
-                        .expect("Can't run out of u64 rounds ")
-            })
-            .await
-        else {
-            future::pending().await
-        };
+        Self::wait_for_application(self.node_app_ack_rx.clone(), round).await;
 
         let consensus = self.consensus();
         let params = consensus.get_round_params(round).await;
@@ -166,8 +155,8 @@ impl Node {
             consensus,
             round,
             round_tasks,
-            |tip, submissions| {
-                self.notarized_block_requests(submissions, &pool, our_peer_idx, round, &params, tip)
+            |request, submissions| {
+                self.notarized_block_requests(submissions, &pool, our_peer_idx, &params, request)
             },
             |peer_idx, peer_pubkey| {
                 Self::request_peer_vote(pool.clone(), round, peer_idx, peer_pubkey, true)
@@ -176,6 +165,24 @@ impl Node {
         .await?;
 
         Ok(())
+    }
+
+    async fn wait_for_application(
+        mut ack: tokio::sync::watch::Receiver<BlockRound>,
+        round: BlockRound,
+    ) {
+        // Do not race too much ahead over what node-app was able to process.
+        let Ok(_) = ack
+            .wait_for(|node_app_ack| {
+                round
+                    < node_app_ack
+                        .checked_add(ConsensusParams::CONSENSUS_PARAMS_CORE_APPLY_DELAY_BASE)
+                        .expect("Can't run out of u64 rounds ")
+            })
+            .await
+        else {
+            future::pending().await
+        };
     }
 
     async fn run_consensus_round_spawn_generate_proposal_task(
@@ -252,10 +259,10 @@ impl Node {
         submissions: mpsc::Sender<BlockSubmission>,
         pool: &Arc<crate::connection_pool::ConnectionPool>,
         our_peer_idx: Option<PeerIdx>,
-        round: BlockRound,
         params: &ConsensusParams,
-        prev_notarized_block: Option<BlockHeader>,
+        request: WaitNotarizedBlockRequest,
     ) -> JoinSet<()> {
+        let round = request.cur_round;
         let mut pulls = JoinSet::new();
         for peer_idx in params.num_peers().peer_idx_iter() {
             if our_peer_idx.is_some_and(|our| our == peer_idx) {
@@ -274,13 +281,12 @@ impl Node {
                 self.clone().request_peer_notarized_block(
                     submissions.clone(),
                     pool.clone(),
-                    round,
+                    request,
                     peer_idx,
                     *params
                         .peers
                         .get(peer_idx.as_usize())
                         .expect("Must have an entry"),
-                    prev_notarized_block,
                 ),
             );
         }
@@ -379,7 +385,7 @@ impl Node {
         cur_round: BlockRound,
         mut round_tasks: JoinSet<RoundEvent>,
         mut request_blocks: impl FnMut(
-            Option<BlockHeader>,
+            WaitNotarizedBlockRequest,
             mpsc::Sender<BlockSubmission>,
         ) -> JoinSet<()>,
         request_dummy: impl Fn(PeerIdx, PeerPubkey) -> F,
@@ -390,9 +396,13 @@ impl Node {
         // Keep pull commits behind ready round events, in particular a local
         // proposal already signed on the current tip. Replace both the queue
         // and workers on a tip change so stale submissions cannot leak across.
-        let mut start_pulls = |tip| {
+        let mut start_pulls = |tip: Option<BlockHeader>| {
+            let request = WaitNotarizedBlockRequest {
+                cur_round,
+                min_notarized_round: tip.map(|b| b.round.next_expect()).unwrap_or_default(),
+            };
             let (tx, rx) = mpsc::channel(1);
-            (request_blocks(tip, tx), rx)
+            (request_blocks(request, tx), rx)
         };
         let (mut pulls, mut submissions) = start_pulls(tip);
         let mut pending: Option<(PeerIdx, WaitVoteResponse)> = None;
@@ -637,11 +647,11 @@ impl Node {
         self: Arc<Self>,
         submissions: mpsc::Sender<BlockSubmission>,
         connection_pool: Arc<crate::connection_pool::ConnectionPool>,
-        round: BlockRound,
+        request: WaitNotarizedBlockRequest,
         peer_idx: PeerIdx,
         peer_pubkey: PeerPubkey,
-        prev_notarized_block: Option<BlockHeader>,
     ) {
+        let round = request.cur_round;
         debug!(
             target: LOG_TARGET,
             %peer_idx,
@@ -655,11 +665,8 @@ impl Node {
                     .connect(peer_pubkey)
                     .await
                     .whatever_context("Failed to connect to peer")?;
-                let min_notarized_round = prev_notarized_block
-                    .map(|b| b.round.next().expect("Can't fail"))
-                    .unwrap_or_default();
                 let resp = conn
-                    .rpc_wait_notarized_block(round, min_notarized_round)
+                    .rpc_wait_notarized_block(round, request.min_notarized_round)
                     .await
                     .whatever_context("Notarized block rpc failed")?;
                 Self::process_block_pull(
