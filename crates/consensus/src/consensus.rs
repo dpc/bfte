@@ -27,6 +27,7 @@ use bfte_consensus_core::timestamp::Timestamp;
 use bfte_db::Database;
 use tokio::sync::watch;
 
+pub use self::handle_notarized_block::ProcessNotarizedBlockError;
 pub use self::handle_vote::ProcessVoteError;
 pub use self::init::*;
 

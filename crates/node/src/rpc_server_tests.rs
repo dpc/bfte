@@ -20,7 +20,7 @@ use crate::rpc_server::RpcServer;
 /// A single-member committee can certify both a proposal and a later timeout.
 struct Fixture {
     /// Real consensus state used by the RPC waiting loop.
-    consensus: Consensus,
+    consensus: Arc<Consensus>,
     /// Authenticated initial committee.
     params: ConsensusParams,
     /// Committee member signing the test certificates.
@@ -47,7 +47,7 @@ impl Fixture {
         .await
         .unwrap();
         Self {
-            consensus,
+            consensus: Arc::new(consensus),
             params,
             key,
         }
@@ -217,15 +217,42 @@ async fn current_round_dummy_wakes_pending_rpc() {
 /// leader's ancestors and its proposal arrives before either certificate.
 #[tokio::test(flavor = "multi_thread")]
 async fn driver_replays_proposal_after_pulling_multiple_parents() {
-    use bfte_consensus_core::msg::WaitVoteResponse;
+    let fixture = Fixture::new().await;
+    replay_after_pull(fixture, [0, 1, 2], None).await;
+}
+
+/// Y4 is newer than X3 but its parent Y2 is not. Resolve the fork by hash
+/// while the round stays at five, then retry the queued proposal on Y4.
+#[tokio::test(flavor = "multi_thread")]
+async fn driver_recovers_tentative_fork_before_replaying_proposal() {
+    let fixture = Fixture::new().await;
+    for r in 0..5 {
+        if r == 1 || r == 3 {
+            fixture.deliver(fixture.proposal().await).await;
+        } else {
+            fixture
+                .deliver(BlockHeader::new_dummy(BlockRound::new(r), &fixture.params))
+                .await;
+        }
+    }
+    let tip = fixture
+        .consensus
+        .get_prev_notarized_block(BlockRound::MAX)
+        .await
+        .unwrap();
+    assert_eq!(tip.round, 3.into());
+    replay_after_pull(fixture, [2, 4, 5], Some(tip)).await;
+}
+
+async fn replay_after_pull(fixture: Fixture, rounds: [u64; 3], fork: Option<BlockHeader>) {
+    use bfte_consensus_core::msg::{HistoryBlockRequest, WaitVoteResponse};
     use bfte_consensus_core::signed::Signed;
     use tokio::task::JoinSet;
 
     use crate::run_consensus::RoundEvent;
 
-    let fixture = Fixture::new().await;
     let mut prev = None;
-    let chain = [0, 1, 2].map(|r| {
+    let chain = rounds.map(|r| {
         let block = BlockHeader::builder()
             .consensus_params(&fixture.params)
             .round(BlockRound::new(r))
@@ -236,10 +263,12 @@ async fn driver_replays_proposal_after_pulling_multiple_parents() {
         prev = Some(block);
         block
     });
-    for parent in &chain[..2] {
-        fixture
-            .deliver(BlockHeader::new_dummy(parent.round, &fixture.params))
-            .await;
+    if fork.is_none() {
+        for parent in &chain[..2] {
+            fixture
+                .deliver(BlockHeader::new_dummy(parent.round, &fixture.params))
+                .await;
+        }
     }
     let key = fixture.key;
     let peer_idx = PeerIdx::MIN;
@@ -261,23 +290,39 @@ async fn driver_replays_proposal_after_pulling_multiple_parents() {
         &fixture.consensus,
         chain[2].round,
         tasks,
-        |tip| {
+        |tip, submissions| {
             tips.push(tip);
             let mut pulls = JoinSet::new();
             if tip != Some(chain[1]) {
+                let consensus = fixture.consensus.clone();
                 let processed = processed.clone();
                 pulls.spawn(async move {
-                    if tip.is_none() {
+                    if tip == fork {
                         processed.notified().await;
                     }
+                    let certified = |block: BlockHeader| WaitNotarizedBlockResponse {
+                        block: Notarized::new(block, [(peer_idx, block.sign_with(key))]),
+                        payload: BlockPayloadRaw::empty(),
+                    };
                     let block = chain[usize::from(tip.is_some())];
-                    RoundEvent::Notarized {
-                        peer_idx,
-                        resp: WaitNotarizedBlockResponse {
-                            block: Notarized::new(block, [(peer_idx, block.sign_with(key))]),
-                            payload: BlockPayloadRaw::empty(),
-                        },
+                    let lock = tokio::sync::Mutex::new(());
+                    if fork.is_some() {
+                        for bad in [None, Some(certified(chain[0]))] {
+                            let result = crate::Node::process_block_pull(
+                                &consensus, &lock, &submissions, peer_idx,
+                                certified(block), |_| std::future::ready(Ok(bad.clone())),
+                            ).await;
+                            assert!(result.is_err());
+                            assert_eq!(consensus.get_prev_notarized_block(BlockRound::MAX).await, fork);
+                        }
                     }
+                    let mut expected = [chain[1], chain[0]].into_iter();
+                    crate::Node::process_block_pull(&consensus, &lock, &submissions, peer_idx, certified(block), |request| {
+                        assert!(fork.is_some());
+                        let block = expected.next().unwrap();
+                        assert!(matches!(request,HistoryBlockRequest::Hash(hash) if hash == block.hash()));
+                        std::future::ready(Ok(Some(certified(block))))
+                    }).await.unwrap();
                 });
             }
             pulls
@@ -292,7 +337,11 @@ async fn driver_replays_proposal_after_pulling_multiple_parents() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(tips, [None, Some(chain[0]), Some(chain[1])]);
+    if fork.is_some() {
+        assert_eq!(tips, [fork, Some(chain[1])]);
+    } else {
+        assert_eq!(tips, [None, Some(chain[0]), Some(chain[1])]);
+    }
     assert_eq!(
         fixture
             .consensus
@@ -334,7 +383,7 @@ async fn driver_observes_external_advance_with_empty_or_pending_tasks() {
             &fixture.consensus,
             BlockRound::ZERO,
             tasks,
-            |_| tokio::task::JoinSet::new(),
+            |_, _| tokio::task::JoinSet::new(),
             |_, _| -> std::future::Pending<_> { panic!("Unexpected dummy retry") },
         ));
         let flag = Arc::new(WakeFlag::default());
@@ -353,4 +402,72 @@ async fn driver_observes_external_advance_with_empty_or_pending_tasks() {
             .unwrap()
             .unwrap();
     }
+}
+
+/// A queued late QC must not displace the parent of an already ready
+/// one-shot self-proposal before the driver processes it.
+#[tokio::test(flavor = "multi_thread")]
+async fn ready_self_proposal_precedes_ready_late_pull() {
+    use bfte_consensus_core::msg::WaitVoteResponse;
+    use bfte_consensus_core::signed::Signed;
+    use tokio::task::JoinSet;
+
+    use crate::run_consensus::{PulledBlocks, RoundEvent};
+
+    let fixture = Fixture::new().await;
+    let late = fixture.proposal().await;
+    fixture
+        .deliver(BlockHeader::new_dummy(late.round, &fixture.params))
+        .await;
+    let proposal = fixture.proposal().await;
+    let key = fixture.key;
+    let peer_idx = PeerIdx::MIN;
+    let mut tasks = JoinSet::new();
+    let ready = tasks.spawn(async move {
+        RoundEvent::VoteSelfProposal {
+            peer_idx,
+            resp: WaitVoteResponse::Proposal {
+                block: Signed::new_sign(proposal, key),
+                payload: BlockPayloadRaw::empty(),
+            },
+        }
+    });
+    while !ready.is_finished() {
+        tokio::task::yield_now().await;
+    }
+    let driver = crate::Node::run_consensus_round_loop(
+        &fixture.consensus,
+        proposal.round,
+        tasks,
+        |tip, submissions| {
+            assert_eq!(tip, None);
+            let response = WaitNotarizedBlockResponse {
+                block: Notarized::new(late, [(peer_idx, late.sign_with(key))]),
+                payload: BlockPayloadRaw::empty(),
+            };
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            assert!(
+                submissions
+                    .try_send((PulledBlocks::Live(peer_idx, response), tx))
+                    .is_ok()
+            );
+            let mut pulls = JoinSet::new();
+            pulls.spawn(async move {
+                let _ = rx.await;
+            });
+            pulls
+        },
+        |_, _| std::future::pending(),
+    );
+    tokio::time::timeout(Duration::from_secs(3), driver)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        fixture
+            .consensus
+            .get_prev_notarized_block(BlockRound::MAX)
+            .await,
+        Some(proposal)
+    );
 }

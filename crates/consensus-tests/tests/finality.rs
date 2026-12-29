@@ -171,20 +171,28 @@ async fn bounded_atomic_history_recovery() -> BoxedErrorResult<()> {
         .await?;
     let mut oversized = history.clone();
     oversized.push(history.last().unwrap().clone());
-    assert!(client.install_finality_history(oversized).await.is_err());
-    assert!(client.install_finality_history(Vec::new()).await.is_err());
-    assert!(
-        client
-            .install_finality_history(history[1..].to_vec())
-            .await
-            .is_err()
-    );
     let mut corrupt = history.clone();
     corrupt[HISTORY_BLOCK_LIMIT / 2].block.sigs.clear();
-    assert!(client.install_finality_history(corrupt).await.is_err());
+    let mut bad_payload = history.clone();
+    bad_payload[0].payload = BlockPayloadRaw::encode_citems(&[]);
     let mut reversed = history.clone();
     reversed.reverse();
-    assert!(client.install_finality_history(reversed).await.is_err());
+    for invalid in [
+        oversized,
+        Vec::new(),
+        history[1..].to_vec(),
+        corrupt,
+        bad_payload,
+        reversed,
+    ] {
+        assert!(
+            client
+                .install_finality_history(invalid.clone())
+                .await
+                .is_err()
+        );
+        assert!(client.install_tentative_history(invalid).await.is_err());
+    }
     assert!(
         client
             .get_prev_notarized_block(BlockRound::MAX)
@@ -878,5 +886,166 @@ async fn certificates_use_round_specific_authenticated_membership() -> BoxedErro
     assert!(node.get_finalized_block(33.into()).await.is_none());
     notarize(&node, &[replacement]).await?;
     assert!(node.get_finalized_block(33.into()).await.is_some());
+    Ok(())
+}
+
+impl Fixture {
+    fn certified_block(&self, block: BlockHeader) -> WaitNotarizedBlockResponse {
+        WaitNotarizedBlockResponse {
+            block: Notarized::new(
+                block,
+                self.keys
+                    .iter()
+                    .enumerate()
+                    .take(self.params.num_peers().threshold())
+                    .map(|(i, key)| (PeerIdx::new(i.try_into().unwrap()), block.sign_with(*key))),
+            ),
+            payload: BlockPayloadRaw::empty(),
+        }
+    }
+
+    fn child(&self, round: u64, parent: BlockHeader) -> BlockHeader {
+        BlockHeader::builder()
+            .consensus_params(&self.params)
+            .round(round.into())
+            .payload(&BlockPayloadRaw::empty())
+            .timestamp(Timestamp::ZERO)
+            .maybe_prev(Some(parent))
+            .build()
+    }
+}
+
+/// At threshold the accepted parent can be behind a late block or no
+/// longer canonical at all. Neither case permits replacing the proposal.
+#[tokio::test(flavor = "multi_thread")]
+async fn proposal_threshold_restores_accepted_ancestry() -> BoxedErrorResult<()> {
+    let f = Fixture::new(4);
+    for (round, pinned) in [(2, false), (2, true), (5, false)] {
+        let node = f.node(None).await?;
+        let g = notarize(&node, &f.keys).await?;
+        node.process_finality_vote_update_response(
+            f.keys[0].pubkey(),
+            proof(f.certificate(g.round)),
+        )
+        .await?;
+        let x1 = f.child(1, g);
+        let x3 = f.child(3, x1);
+        let parent = if round == 5 {
+            for block in [x1, x3] {
+                node.process_notarized_block_response(PeerIdx::MIN, f.certified_block(block))
+                    .await?;
+            }
+            x3
+        } else {
+            g
+        };
+        let dummy = BlockHeader::new_dummy((round - 1).into(), &f.params);
+        node.process_notarized_block_response(PeerIdx::MIN, f.certified_block(dummy))
+            .await?;
+        let proposal = f.child(round, parent);
+        let leader = f.params.leader_idx(proposal.round);
+        node.process_vote_response(
+            leader,
+            WaitVoteResponse::Proposal {
+                block: Signed::new_sign(proposal, f.keys[leader.as_usize()]),
+                payload: BlockPayloadRaw::empty(),
+            },
+        )
+        .await?;
+        if round == 5 {
+            let y2 = f.child(2, g);
+            let y4 = f.child(4, y2);
+            node.install_tentative_history(vec![f.certified_block(y2), f.certified_block(y4)])
+                .await?;
+            assert_eq!(
+                node.get_prev_notarized_block(proposal.round).await,
+                Some(y4)
+            );
+        } else {
+            node.process_notarized_block_response(PeerIdx::MIN, f.certified_block(x1))
+                .await?;
+        }
+        let db = node.db().clone();
+        drop(node);
+        let node = Consensus::init(&f.params, db, pinned.then_some((x1.round, x1.hash()))).await?;
+        assert_eq!(node.get_proposal(proposal.round).await, Some(proposal));
+        for (i, peer) in f
+            .params
+            .num_peers()
+            .peer_idx_iter()
+            .filter(|&p| p != leader)
+            .take(2)
+            .enumerate()
+        {
+            let result = node
+                .process_vote_response(
+                    peer,
+                    WaitVoteResponse::Vote {
+                        block: Signed::new_sign(proposal, f.keys[peer.as_usize()]),
+                    },
+                )
+                .await;
+            if pinned && i == 1 {
+                assert!(result.is_err());
+            } else {
+                result?;
+            }
+        }
+        let db = node.db().clone();
+        drop(node);
+        let node = Consensus::open(db).await?;
+        assert_eq!(node.finalized_history_anchor().await, Some(g));
+        if pinned {
+            assert_eq!(node.get_current_round().await, proposal.round);
+            assert_eq!(
+                node.get_prev_notarized_block(BlockRound::MAX).await,
+                Some(x1)
+            );
+        } else {
+            assert_eq!(
+                node.get_prev_notarized_block(BlockRound::MAX).await,
+                Some(proposal)
+            );
+            assert_eq!(
+                node.get_prev_notarized_block(proposal.round).await,
+                Some(parent)
+            );
+            if round == 5 {
+                assert_eq!(node.get_prev_notarized_block(x3.round).await, Some(x1));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Late blocks need pin checks even when no round advancement would run
+/// the ordinary per-round pin guard.
+#[tokio::test(flavor = "multi_thread")]
+async fn late_rewind_cannot_skip_a_pin() -> BoxedErrorResult<()> {
+    let f = Fixture::new(1);
+    let node = f.node(None).await?;
+    let g = notarize(&node, &f.keys).await?;
+    let pinned = notarize(&node, &f.keys).await?;
+    let dummy = BlockHeader::new_dummy(2.into(), &f.params);
+    node.process_notarized_block_response(PeerIdx::MIN, f.certified_block(dummy))
+        .await?;
+    let db = node.db().clone();
+    drop(node);
+    let node = Consensus::init(&f.params, db, Some((pinned.round, pinned.hash()))).await?;
+    let replacement = f.certified_block(f.child(2, g));
+    assert!(
+        node.process_notarized_block_response(PeerIdx::MIN, replacement.clone())
+            .await
+            .is_err()
+    );
+    assert!(
+        node.install_tentative_history(vec![f.certified_block(g), replacement])
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        node.get_prev_notarized_block(BlockRound::MAX).await,
+        Some(pinned)
+    );
     Ok(())
 }

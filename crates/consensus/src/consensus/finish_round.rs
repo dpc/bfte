@@ -64,21 +64,22 @@ impl Consensus {
                 needs_a_timeout |= true;
                 let num_votes_proposal = ctx.get_num_votes_proposal(cur_round)?;
                 if threshold <= num_votes_proposal {
-                    if !proposal.does_directly_extend(ctx.get_prev_notarized_block(cur_round)?) {
-                        return DisconnectedProposalSnafu.fail().context(TxSnafu);
-                    }
                     info!(
                         target: LOG_TARGET,
                         round = %cur_round,
                         %num_votes_proposal,
                         "Round produced a block"
                     );
-                    ctx.insert_notarized_block(cur_round, proposal, None)?;
-                    ctx.archive_notarized_block(proposal)?;
+                    if proposal.does_directly_extend(ctx.get_prev_notarized_block(cur_round)?) {
+                        ctx.insert_notarized_block(cur_round, proposal, None)?;
+                        ctx.archive_notarized_block(proposal)?;
+                        self.record_ts_round_notarized(cur_round);
+                    } else {
+                        self.restore_proposal_history(ctx, proposal)?;
+                    }
                     if cur_round == cur_round_start {
                         self.authorize_finality_tx(ctx, cur_round)?;
                     }
-                    self.record_ts_round_notarized(cur_round);
                     cur_round = cur_round.next_expect();
                     continue;
                 }

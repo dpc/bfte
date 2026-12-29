@@ -2,11 +2,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use backon::Retryable as _;
-use bfte_consensus_core::block::BlockRound;
+use bfte_consensus::consensus::{Consensus, ProcessNotarizedBlockError};
 use bfte_consensus_core::msg::{
     HISTORY_BLOCK_LIMIT, HistoryBlockRequest, WaitFinalityVoteRequest, WaitNotarizedBlockResponse,
 };
-use bfte_consensus_core::peer::PeerPubkey;
+use bfte_consensus_core::peer::{PeerIdx, PeerPubkey};
 use bfte_consensus_core::signed::Signed;
 use bfte_util_error::fmt::FmtCompact as _;
 use bfte_util_error::{Whatever, WhateverResult};
@@ -15,6 +15,7 @@ use snafu::{OptionExt as _, ResultExt as _, whatever};
 use tracing::{debug, instrument};
 
 use crate::rpc::ClientRpcExt as _;
+use crate::run_consensus::{BlockSubmission, PulledBlocks};
 use crate::{LOG_TARGET, Node, RPC_BACKOFF};
 
 impl Node {
@@ -97,7 +98,19 @@ impl Node {
         {
             let _recovery = self.history_recovery.lock().await;
             if let Some(target) = self.consensus().pending_finality_history_target().await {
-                self.recover_finality_history(&mut conn, target).await?;
+                let history = Self::fetch_history(
+                    self.consensus(),
+                    HistoryBlockRequest::Round(target),
+                    |request| {
+                        let mut conn = conn.clone();
+                        async move { conn.rpc_get_history_block(request).await }
+                    },
+                )
+                .await?;
+                self.consensus()
+                    .install_finality_history(history)
+                    .await
+                    .whatever_context("Failed to install certified suffix")?;
                 return Ok(());
             }
         }
@@ -129,13 +142,49 @@ impl Node {
         Ok(())
     }
 
-    async fn recover_finality_history(
-        &self,
-        conn: &mut iroh::endpoint::Connection,
-        target: BlockRound,
+    /// Process a live pull first, staging history only for a verified newer
+    /// tip that cannot be attached directly. Re-fetch by hash rather than
+    /// retaining a second copy of every peer's payload while waiting.
+    pub(super) async fn process_block_pull<
+        F: Future<Output = WhateverResult<Option<WaitNotarizedBlockResponse>>> + Send,
+    >(
+        consensus: &Consensus,
+        recovery: &tokio::sync::Mutex<()>,
+        submissions: &tokio::sync::mpsc::Sender<BlockSubmission>,
+        peer: PeerIdx,
+        response: WaitNotarizedBlockResponse,
+        fetch: impl FnMut(HistoryBlockRequest) -> F + Send,
     ) -> WhateverResult<()> {
-        let anchor = self.consensus().finalized_history_anchor().await;
-        let mut request = HistoryBlockRequest::Round(target);
+        let tip = response.block.inner;
+        match PulledBlocks::Live(peer, response)
+            .submit(submissions)
+            .await?
+        {
+            Err(ProcessNotarizedBlockError::WrongParent) => {
+                let _guard = recovery.lock().await;
+                let history =
+                    Self::fetch_history(consensus, HistoryBlockRequest::Hash(tip.hash()), fetch)
+                        .await?;
+                PulledBlocks::Tentative(history)
+                    .submit(submissions)
+                    .await?
+                    .whatever_context("Failed to install tentative history")
+            }
+            result => result.whatever_context("Failed to process notarized block"),
+        }
+    }
+
+    // A round selects a retained finality target. An exact hash selects a
+    // tentative tip. Both walks authenticate each child before following it.
+    async fn fetch_history<
+        F: Future<Output = WhateverResult<Option<WaitNotarizedBlockResponse>>> + Send,
+    >(
+        consensus: &Consensus,
+        target: HistoryBlockRequest,
+        mut fetch: impl FnMut(HistoryBlockRequest) -> F + Send,
+    ) -> WhateverResult<Vec<WaitNotarizedBlockResponse>> {
+        let anchor = consensus.finalized_history_anchor().await;
+        let mut request = target;
         let mut history: Vec<WaitNotarizedBlockResponse> = Vec::new();
         loop {
             if history.len() == HISTORY_BLOCK_LIMIT {
@@ -144,19 +193,22 @@ impl Node {
             // Bound each request rather than imposing a shorter whole-suffix
             // deadline on larger valid histories. At most 32 requests hold the
             // shared stage; failed peers release it before retry backoff.
-            let response =
-                tokio::time::timeout(Duration::from_secs(30), conn.rpc_get_history_block(request))
-                    .await
-                    .whatever_context("History request timed out")??
-                    .whatever_context("Peer does not retain the requested history")?;
+            let response = tokio::time::timeout(Duration::from_secs(30), fetch(request))
+                .await
+                .whatever_context("History request timed out")??
+                .whatever_context("Peer does not retain the requested history")?;
             // The transport peer need not belong to the historical committee.
             // Authenticate before following any remotely supplied parent hash.
-            self.consensus()
+            consensus
                 .verify_history_block(&response)
                 .await
                 .whatever_context("Invalid certified ancestor")?;
             let block = response.block.inner;
-            if history.is_empty() && block.round != target {
+            let matches = match request {
+                HistoryBlockRequest::Round(round) => block.round == round,
+                HistoryBlockRequest::Hash(hash) => block.hash() == hash,
+            };
+            if !matches {
                 whatever!("Peer returned the wrong history target");
             }
             if anchor.is_some_and(|anchor| block.round <= anchor.round) {
@@ -172,11 +224,7 @@ impl Node {
             history.push(response);
             if connected {
                 history.reverse();
-                self.consensus()
-                    .install_finality_history(history)
-                    .await
-                    .whatever_context("Failed to install certified suffix")?;
-                return Ok(());
+                return Ok(history);
             }
         }
     }

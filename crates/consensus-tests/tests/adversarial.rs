@@ -1,12 +1,15 @@
 mod support;
 
-use bfte_consensus_core::block::{BlockHeader, BlockRound};
+use bfte_consensus::consensus::ProcessNotarizedBlockError;
+use bfte_consensus_core::block::{BlockHeader, BlockPayloadRaw, BlockRound};
+use bfte_consensus_core::citem::{CItem, CItemRaw, ModuleDyn};
 use bfte_consensus_core::consensus_params::ConsensusParams;
 use bfte_consensus_core::msg::{
     FinalityVoteUpdate, HistoryBlockRequest, WaitFinalityVoteResponse, WaitVoteResponse,
 };
 use bfte_consensus_core::peer::PeerIdx;
 use bfte_consensus_core::signed::Signed;
+use bfte_consensus_core::timestamp::Timestamp;
 use bfte_util_error::BoxedErrorResult;
 use support::harness::{Harness, Message};
 
@@ -16,12 +19,20 @@ use support::harness::{Harness, Message};
 async fn reliable_round(
     h: &mut Harness,
     round: u64,
-    parent: BlockHeader,
+    parent: Option<BlockHeader>,
+    work: &[CItem],
     rotation: usize,
 ) -> BoxedErrorResult<BlockHeader> {
-    let block = h.block(round, Some(parent));
+    let payload = BlockPayloadRaw::encode_citems(work);
+    let block = BlockHeader::builder()
+        .consensus_params(&h.params)
+        .round(round.into())
+        .timestamp(Timestamp::ZERO)
+        .payload(&payload)
+        .maybe_prev(parent)
+        .build();
     let leader = h.params.leader_idx(round.into()).as_usize();
-    let proposal = h.release(leader, block, true).await?;
+    let proposal = h.release_with_payload(leader, block, Some(payload)).await?;
     let mut honest = h.honest();
     honest.rotate_left(rotation % 3);
     for &peer in &honest {
@@ -224,7 +235,7 @@ async fn selective_revelation_restart_and_reliable_recovery() -> BoxedErrorResul
             assert_eq!(abandoned.block.inner, x);
             assert_eq!(h.outputs[a], h.outputs[b]);
             for _ in 0..3 {
-                parent = reliable_round(&mut h, round, parent, 0).await?;
+                parent = reliable_round(&mut h, round, Some(parent), &[], 0).await?;
                 round += 1;
             }
             continue;
@@ -257,7 +268,7 @@ async fn selective_revelation_restart_and_reliable_recovery() -> BoxedErrorResul
         }
         let mut parent = y;
         for round in 2..5 {
-            parent = reliable_round(&mut h, round, parent, schedule).await?;
+            parent = reliable_round(&mut h, round, Some(parent), &[], schedule).await?;
             h.restart(h.honest()[schedule % 3]).await?;
         }
         for peer in h.honest() {
@@ -317,6 +328,109 @@ async fn dummy_only_bootstrap_stops_at_existing_horizon() -> BoxedErrorResult<()
             .await
             .unwrap_err();
         assert_eq!(format!("{error:?}"), "UnauthenticatedRound");
+    }
+    Ok(())
+}
+
+/// Two alternating real and dummy quorums leave A on X1/X3, B and C on
+/// Y2/Y4. D withholds finality and stops participating before recovery.
+#[tokio::test(flavor = "multi_thread")]
+async fn recover_alternating_tentative_forks() -> BoxedErrorResult<()> {
+    let mut h = Harness::new().await?;
+    let [a, d, b, c] = [0, 1, 2, 3];
+    h.byzantine = d;
+    let genesis = reliable_round(&mut h, 0, None, &[], 0).await?;
+    let x1 = h.block(1, Some(genesis));
+    let y2 = h.block(2, Some(genesis));
+    let x3 = h.block(3, Some(x1));
+    let y4 = h.block(4, Some(y2));
+    for (block, winner, other) in [(x1, a, c), (y2, c, a), (x3, a, c), (y4, c, a)] {
+        if block == x3 {
+            h.send(a, b, h.history(a, 1).await).await?;
+        } else if block == y4 {
+            h.send(c, b, h.history(c, 2).await).await?;
+        }
+        let leader = h.params.leader_idx(block.round).as_usize();
+        let proposal = h.release(leader, block, true).await?;
+        for to in [winner, b] {
+            if leader != to {
+                h.send(leader, to, proposal.clone()).await?;
+            }
+        }
+        if winner != leader {
+            h.release(winner, block, false).await?;
+        }
+        let bv = h.release(b, block, false).await?;
+        let dv = h.release(d, block, false).await?;
+        h.send(b, winner, bv).await?;
+        if leader != d {
+            h.send(d, winner, dv.clone()).await?;
+        }
+        if block == y4 {
+            h.send(d, b, dv).await?;
+            assert_eq!(leader, c);
+            continue;
+        }
+        let dummy = BlockHeader::new_dummy(block.round, &h.params);
+        let bt = h.release(b, dummy, false).await?;
+        let dt = h.release(d, dummy, false).await?;
+        h.send(b, other, bt).await?;
+        h.send(d, other, dt.clone()).await?;
+        let timeout = h.release(other, dummy, false).await?;
+        h.send(other, b, timeout).await?;
+        h.send(d, b, dt).await?;
+    }
+    let local = h.node(a);
+    assert_eq!(local.get_current_round().await, 4.into());
+    assert_eq!(
+        local.get_prev_notarized_block(BlockRound::MAX).await,
+        Some(x3)
+    );
+    assert_eq!(local.get_prev_notarized_block(x3.round).await, Some(x1));
+    for peer in [b, c] {
+        assert_eq!(h.node(peer).get_current_round().await, 5.into());
+    }
+    let Message::History(tip) = h.history(b, 4).await else {
+        unreachable!()
+    };
+    let parent = h
+        .node(b)
+        .get_history_block(HistoryBlockRequest::Hash(tip.block.prev_block_hash))
+        .await
+        .unwrap();
+    let sender = PeerIdx::new(2);
+    assert!(matches!(
+        local
+            .process_notarized_block_response(sender, tip.clone())
+            .await,
+        Err(ProcessNotarizedBlockError::WrongParent)
+    ));
+    assert!(matches!(
+        local
+            .process_notarized_block_response(sender, parent.clone())
+            .await,
+        Err(ProcessNotarizedBlockError::WrongRoundBlock { .. })
+    ));
+    let stage = vec![parent, tip];
+    assert!(matches!(
+        local.install_finality_history(stage.clone()).await,
+        Err(ProcessNotarizedBlockError::MissingCertificate)
+    ));
+    local.install_tentative_history(stage.clone()).await?;
+    assert!(local.install_tentative_history(stage).await.is_err());
+    h.restart(a).await?;
+    assert_eq!(h.outputs[a], [genesis]);
+    assert_eq!(h.node(a).get_current_round().await, 5.into());
+    assert_eq!(
+        h.node(a).get_prev_notarized_block(BlockRound::MAX).await,
+        Some(y4)
+    );
+    assert_eq!(h.node(a).get_prev_notarized_block(y4.round).await, Some(y2));
+    assert_eq!(h.params.leader_idx(5.into()), sender);
+    let work = CItem::PeerCItem(ModuleDyn::new(0.into(), CItemRaw([42].into())));
+    let next = reliable_round(&mut h, 5, Some(y4), &[work], 0).await?;
+    for peer in h.honest() {
+        assert_eq!(h.outputs[peer], [genesis, y2, y4, next]);
     }
     Ok(())
 }

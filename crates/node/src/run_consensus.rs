@@ -4,7 +4,7 @@ use std::time::Duration;
 use std::{env, future};
 
 use backon::Retryable as _;
-use bfte_consensus::consensus::{Consensus, ProcessVoteError};
+use bfte_consensus::consensus::{Consensus, ProcessNotarizedBlockError, ProcessVoteError};
 use bfte_consensus::vote_set::VoteSet;
 use bfte_consensus_core::block::{BlockHeader, BlockPayloadRaw, BlockRound};
 use bfte_consensus_core::citem::CItem;
@@ -20,6 +20,7 @@ use bfte_util_error::fmt::FmtCompact as _;
 use bfte_util_fmt_opt::AsFmtOption as _;
 use snafu::{ResultExt as _, Whatever};
 use tokio::select;
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 use tokio::time::sleep;
 use tracing::{debug, info, instrument, trace, warn};
@@ -164,7 +165,9 @@ impl Node {
             consensus,
             round,
             round_tasks,
-            |tip| Self::notarized_block_requests(&pool, our_peer_idx, round, &params, tip),
+            |tip, submissions| {
+                self.notarized_block_requests(submissions, &pool, our_peer_idx, round, &params, tip)
+            },
             |peer_idx, peer_pubkey| {
                 Self::request_peer_vote(pool.clone(), round, peer_idx, peer_pubkey, true)
             },
@@ -244,12 +247,14 @@ impl Node {
     }
 
     fn notarized_block_requests(
+        self: &Arc<Self>,
+        submissions: mpsc::Sender<BlockSubmission>,
         pool: &Arc<crate::connection_pool::ConnectionPool>,
         our_peer_idx: Option<PeerIdx>,
         round: BlockRound,
         params: &ConsensusParams,
         prev_notarized_block: Option<BlockHeader>,
-    ) -> JoinSet<RoundEvent> {
+    ) -> JoinSet<()> {
         let mut pulls = JoinSet::new();
         for peer_idx in params.num_peers().peer_idx_iter() {
             if our_peer_idx.is_some_and(|our| our == peer_idx) {
@@ -264,16 +269,19 @@ impl Node {
                 continue;
             }
 
-            pulls.spawn(Self::request_peer_notarized_block(
-                pool.clone(),
-                round,
-                peer_idx,
-                *params
-                    .peers
-                    .get(peer_idx.as_usize())
-                    .expect("Must have an entry"),
-                prev_notarized_block,
-            ));
+            pulls.spawn(
+                self.clone().request_peer_notarized_block(
+                    submissions.clone(),
+                    pool.clone(),
+                    round,
+                    peer_idx,
+                    *params
+                        .peers
+                        .get(peer_idx.as_usize())
+                        .expect("Must have an entry"),
+                    prev_notarized_block,
+                ),
+            );
         }
         pulls
     }
@@ -386,13 +394,23 @@ impl Node {
         consensus: &Consensus,
         cur_round: BlockRound,
         mut round_tasks: JoinSet<RoundEvent>,
-        mut request_blocks: impl FnMut(Option<BlockHeader>) -> JoinSet<RoundEvent>,
+        mut request_blocks: impl FnMut(
+            Option<BlockHeader>,
+            mpsc::Sender<BlockSubmission>,
+        ) -> JoinSet<()>,
         request_dummy: impl Fn(PeerIdx, PeerPubkey) -> F,
     ) -> WhateverResult<()> {
         let mut current_round_rx = consensus.current_round_with_timeout_rx();
         let mut votes = consensus.new_votes_rx();
         let mut tip = consensus.get_prev_notarized_block(cur_round).await;
-        let mut pulls = request_blocks(tip);
+        // Keep pull commits behind ready round events, in particular a local
+        // proposal already signed on the current tip. Replace both the queue
+        // and workers on a tip change so stale submissions cannot leak across.
+        let mut start_pulls = |tip| {
+            let (tx, rx) = mpsc::channel(1);
+            (request_blocks(tip, tx), rx)
+        };
+        let (mut pulls, mut submissions) = start_pulls(tip);
         let mut pending: Option<(PeerIdx, WaitVoteResponse)> = None;
         loop {
             let event = select! {
@@ -402,7 +420,18 @@ impl Node {
                     return Ok(());
                 }
                 Some(event) = round_tasks.join_next(), if !round_tasks.is_empty() => event,
-                Some(event) = pulls.join_next(), if !pulls.is_empty() => event,
+                Some(result) = pulls.join_next(), if !pulls.is_empty() => {
+                    result.whatever_context("Block pull failed")?;
+                    continue;
+                }
+                Some((blocks, reply)) = submissions.recv() => {
+                    let result = match blocks {
+                        PulledBlocks::Live(peer, response) => consensus.process_notarized_block_response(peer, response).await,
+                        PulledBlocks::Tentative(history) => consensus.install_tentative_history(history).await,
+                    };
+                    let _ = reply.send(result);
+                    continue;
+                }
                 result = votes.changed() => {
                     result.whatever_context("Vote watch closed")?;
                     // A late notarization or history install can change the parent
@@ -410,7 +439,7 @@ impl Node {
                     let next = consensus.get_prev_notarized_block(cur_round).await;
                     if next != tip {
                         tip = next;
-                        pulls = request_blocks(tip);
+                        (pulls, submissions) = start_pulls(tip);
                         if pending.as_ref().is_some_and(|(_, resp)| resp.block().does_directly_extend(tip)) {
                             let (peer_idx, resp) = pending.take().expect("Matching proposal");
                             if let Err(err) = consensus.process_vote_response(peer_idx, resp).await {
@@ -483,19 +512,6 @@ impl Node {
                             %peer_idx,
                             err = %err.fmt_compact(),
                             "Failed to process vote self-timeout vote")
-                    }
-                }
-
-                RoundEvent::Notarized { peer_idx, resp } => {
-                    if let Err(err) = consensus
-                        .process_notarized_block_response(peer_idx, resp)
-                        .await
-                    {
-                        warn!(
-                            target: LOG_TARGET,
-                            %peer_idx,
-                            err = %err.fmt_compact(),
-                            "Failed to process notarized block response")
                     }
                 }
             }
@@ -741,12 +757,14 @@ impl Node {
     }
 
     async fn request_peer_notarized_block(
+        self: Arc<Self>,
+        submissions: mpsc::Sender<BlockSubmission>,
         connection_pool: Arc<crate::connection_pool::ConnectionPool>,
         round: BlockRound,
         peer_idx: PeerIdx,
         peer_pubkey: PeerPubkey,
         prev_notarized_block: Option<BlockHeader>,
-    ) -> RoundEvent {
+    ) {
         debug!(
             target: LOG_TARGET,
             %peer_idx,
@@ -767,7 +785,20 @@ impl Node {
                     .rpc_wait_notarized_block(round, min_notarized_round)
                     .await
                     .whatever_context("Notarized block rpc failed")?;
-                Ok(RoundEvent::Notarized { peer_idx, resp })
+                Self::process_block_pull(
+                    self.consensus(),
+                    &self.history_recovery,
+                    &submissions,
+                    peer_idx,
+                    resp,
+                    |request| {
+                        let mut conn = conn.clone();
+                        async move { conn.rpc_get_history_block(request).await }
+                    },
+                )
+                .await
+                .whatever_context("Notarized pull failed")?;
+                Ok(())
             }
         }
         .retry(RPC_BACKOFF)
@@ -811,9 +842,30 @@ pub(crate) enum RoundEvent {
         resp: WaitVoteResponse,
         peer_idx: PeerIdx,
     },
-    /// Block round notarized response from one of the peers
-    Notarized {
-        peer_idx: PeerIdx,
-        resp: WaitNotarizedBlockResponse,
-    },
+}
+
+/// A worker waits for the driver's commit before fetching ancestors or
+/// retrying.
+pub(super) type BlockSubmission = (
+    PulledBlocks,
+    oneshot::Sender<Result<(), ProcessNotarizedBlockError>>,
+);
+
+/// A live peer response or the complete authenticated ancestry of a newer tip.
+pub(super) enum PulledBlocks {
+    Live(PeerIdx, WaitNotarizedBlockResponse),
+    Tentative(Vec<WaitNotarizedBlockResponse>),
+}
+
+impl PulledBlocks {
+    pub(super) async fn submit(
+        self,
+        submissions: &mpsc::Sender<BlockSubmission>,
+    ) -> WhateverResult<Result<(), ProcessNotarizedBlockError>> {
+        let (tx, rx) = oneshot::channel();
+        if submissions.send((self, tx)).await.is_err() {
+            snafu::whatever!("Pull queue closed");
+        }
+        rx.await.whatever_context("Round ended before pull commit")
+    }
 }

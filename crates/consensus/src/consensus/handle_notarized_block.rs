@@ -20,8 +20,7 @@ use crate::tables;
 pub enum ProcessNotarizedBlockError {
     /// Recovery must fit the authenticated application horizon.
     HistoryLimit,
-    /// Only a retained, authenticated finality proof can select a recovery
-    /// target.
+    /// Finality recovery requires a retained, authenticated proof.
     MissingCertificate,
     /// Membership history does not yet authenticate this certificate.
     UnauthenticatedRound,
@@ -57,6 +56,11 @@ impl ProcessNotarizedBlockError {
     }
 }
 type ProcessNotarizedBlockResult<T> = Result<T, ProcessNotarizedBlockError>;
+
+enum HistoryPurpose {
+    Finality,
+    Tentative,
+}
 
 impl Consensus {
     pub async fn process_notarized_block_response(
@@ -144,46 +148,21 @@ impl Consensus {
                 prev_notarized_round = %our_latest_notarized_block.map(|b| b.round).fmt_option(),
                 "New notarized block NOT extending our previous notarized block."
             );
-            // Delete previous notarized block as it seems divergent, and rewind the history
-            // one block.
-            // This is somewhat inneficient, but should not be happening too often.
-            // And is conceptually simple.
-            //
-            // If we received a notarized block and it does not extend our latest notarized
-            // block, then we *MUST* have previous block, or something is very wrong.
-            let Some(our_latest_notarized_block_round) =
-                our_latest_notarized_block.map(|b| b.round)
-            else {
+            // A single rewind needs no download. For a deeper fork the caller
+            // must fetch a complete suffix by hash before replacing anything.
+            let Some(latest) = our_latest_notarized_block else {
                 return WrongParentSnafu.fail().context(TxSnafu);
             };
-
-            // Deleting one notarized block should always be enough
-            // because we can't have multiple notarized block without
-            // `threshold` of peers voting for the sebusequent ones
-            // (thus being aware of their parents).
-            //
-            // But the peer could have lied, and send us not the first, but further
-            // notarized block, so we need to check, before we act
-            let our_second_latest_notarized =
-                ctx.get_prev_notarized_block(our_latest_notarized_block_round)?;
-
-            debug_assert!(
-                our_second_latest_notarized
-                    .is_none_or(|b| b.round < our_latest_notarized_block_round)
-            );
-
-            if !block
-                .inner
-                .does_directly_extend(our_second_latest_notarized)
-            {
-                WrongParentSnafu.fail().context(TxSnafu)?;
+            if !block.does_directly_extend(ctx.get_prev_notarized_block(latest.round)?) {
+                return WrongParentSnafu.fail().context(TxSnafu);
             }
-
-            if our_latest_notarized_block_round < ctx.get_finality_consensus()?.unwrap_or_default()
-            {
+            if latest.round < ctx.get_finality_consensus()?.unwrap_or_default() {
                 return FinalizedConflictSnafu.fail().context(TxSnafu);
             }
-            ctx.delete_notarized_block(our_latest_notarized_block_round)?;
+            if ctx.get_pinned_block(latest.round)?.is_some() {
+                return Err(RoundInvariantError::PinnedMismatch.into()).context(TxSnafu);
+            }
+            ctx.delete_notarized_block(latest.round)?;
 
             self.insert_notarized_block(ctx, block, payload)?;
         }
@@ -218,80 +197,171 @@ impl Consensus {
         &self,
         history: Vec<WaitNotarizedBlockResponse>,
     ) -> ProcessNotarizedBlockResult<()> {
+        self.install_history(history, HistoryPurpose::Finality)
+            .await
+    }
+
+    /// Adopt an anchored, oldest-first suffix ending at a strictly newer
+    /// notarization. This alone does not establish finality.
+    pub async fn install_tentative_history(
+        &self,
+        history: Vec<WaitNotarizedBlockResponse>,
+    ) -> ProcessNotarizedBlockResult<()> {
+        self.install_history(history, HistoryPurpose::Tentative)
+            .await
+    }
+
+    async fn install_history(
+        &self,
+        history: Vec<WaitNotarizedBlockResponse>,
+        purpose: HistoryPurpose,
+    ) -> ProcessNotarizedBlockResult<()> {
         if history.is_empty() || HISTORY_BLOCK_LIMIT < history.len() {
             return HistoryLimitSnafu.fail();
         }
         self.db
             .write_with_expect_falliable(|ctx| {
-                let target = history.last().expect("Nonempty").block.round;
                 let boundary = ctx.get_finality_consensus()?.unwrap_or_default();
-                if target < boundary {
+                if matches!(purpose, HistoryPurpose::Finality)
+                    && history.last().expect("Nonempty").block.round < boundary
+                {
                     return Ok(());
                 }
-                if ctx
-                    .open_table(&tables::cons_finality_certificates::TABLE)?
-                    .get(&target)?
-                    .is_none()
-                {
-                    return MissingCertificateSnafu.fail().context(TxSnafu);
-                }
-                let mut previous = ctx.get_prev_notarized_block(boundary)?;
-                for response in &history {
-                    let block = response.block.inner;
-                    if block.round < boundary || block.is_dummy() {
-                        return FinalizedConflictSnafu.fail().context(TxSnafu);
-                    }
-                    verify_block(ctx, &response.block, &response.payload)?;
-                    if !block.does_directly_extend(previous) {
-                        return WrongParentSnafu.fail().context(TxSnafu);
-                    }
-                    previous = Some(block);
-                }
-                for entry in ctx
-                    .open_table(&tables::cons_blocks_pinned::TABLE)?
-                    .range(boundary..=target)?
-                {
-                    let (round, hash) = entry?;
-                    if !history.iter().any(|response| {
-                        response.block.round == round.value()
-                            && response.block.hash() == hash.value()
-                    }) {
-                        return Err(ProcessNotarizedBlockError::RoundInvariant {
-                            source: RoundInvariantError::PinnedMismatch,
-                        })
-                        .context(TxSnafu);
-                    }
-                }
-                let retain_descendants = ctx
-                    .get_next_notarized_block(target.next_expect())?
-                    .is_some_and(|block| block.does_directly_extend(previous));
-                let rounds = ctx
-                    .open_table(&tables::cons_blocks_notarized::TABLE)?
-                    .range(boundary..)?
-                    .map(|entry| entry.map(|(round, _)| round.value()))
-                    .collect::<Result<Vec<_>, _>>()?;
-                for round in rounds {
-                    if target < round {
-                        if retain_descendants {
-                            continue;
-                        }
-                        if ctx.get_pinned_block(round)?.is_some() {
-                            return Err(ProcessNotarizedBlockError::RoundInvariant {
-                                source: RoundInvariantError::PinnedMismatch,
-                            })
-                            .context(TxSnafu);
-                        }
-                    }
-                    ctx.delete_notarized_block(round)?;
-                }
-                for response in history {
-                    self.insert_notarized_block(ctx, response.block, response.payload)?;
-                }
+                self.replace_history_tx(ctx, boundary, history, purpose)?;
                 self.check_round_end(ctx, ctx.get_current_round()?)
                     .map_err(DbTxError::tx_into)?;
                 Ok(())
             })
             .await
+    }
+
+    // A late notarization can displace an accepted proposal's parent before
+    // threshold. Restore its exact archived chain, not a different proposal.
+    pub(super) fn restore_proposal_history(
+        &self,
+        ctx: &WriteTransactionCtx,
+        proposal: BlockHeader,
+    ) -> Result<(), DbTxError<RoundInvariantError>> {
+        let boundary = ctx.get_finality_consensus()?.unwrap_or_default();
+        let anchor = ctx.get_prev_notarized_block(boundary)?;
+        let mut history = Vec::new();
+        let mut block = Notarized::new(proposal, ctx.get_votes_proposal(proposal.round)?);
+        loop {
+            let child = block.inner;
+            if history.len() == HISTORY_BLOCK_LIMIT || child.round < boundary {
+                return Err(RoundInvariantError::DisconnectedProposal).context(TxSnafu);
+            }
+            let Some(payload) = ctx.get_block_payload(child.payload_hash)? else {
+                return Err(RoundInvariantError::DisconnectedProposal).context(TxSnafu);
+            };
+            history.push(WaitNotarizedBlockResponse { block, payload });
+            if child.does_directly_extend(anchor) {
+                break;
+            }
+            let Some(parent) = ctx
+                .open_table(&tables::cons_history_archive::TABLE)?
+                .get(&child.prev_block_hash)?
+                .map(|v| v.value())
+            else {
+                return Err(RoundInvariantError::DisconnectedProposal).context(TxSnafu);
+            };
+            if !child.does_directly_extend(Some(parent.inner)) {
+                return Err(RoundInvariantError::DisconnectedProposal).context(TxSnafu);
+            }
+            block = parent;
+        }
+        history.reverse();
+        self.replace_history_tx(ctx, boundary, history, HistoryPurpose::Tentative)
+            .map_err(|err| {
+                err.map(|source| match source {
+                    ProcessNotarizedBlockError::RoundInvariant { source } => source,
+                    _ => RoundInvariantError::DisconnectedProposal,
+                })
+            })
+    }
+
+    fn replace_history_tx(
+        &self,
+        ctx: &WriteTransactionCtx,
+        boundary: BlockRound,
+        history: Vec<WaitNotarizedBlockResponse>,
+        purpose: HistoryPurpose,
+    ) -> Result<(), DbTxError<ProcessNotarizedBlockError>> {
+        let target = history.last().expect("Nonempty").block.round;
+        if matches!(purpose, HistoryPurpose::Tentative) {
+            if let Some(latest) = ctx.get_prev_notarized_block(BlockRound::MAX)? {
+                if target <= latest.round {
+                    return WrongRoundBlockSnafu {
+                        required: latest.round.next_expect(),
+                        received: target,
+                    }
+                    .fail()
+                    .context(TxSnafu);
+                }
+            }
+        } else if ctx
+            .open_table(&tables::cons_finality_certificates::TABLE)?
+            .get(&target)?
+            .is_none()
+        {
+            return MissingCertificateSnafu.fail().context(TxSnafu);
+        }
+        let mut previous = ctx.get_prev_notarized_block(boundary)?;
+        for response in &history {
+            let block = response.block.inner;
+            if block.round < boundary || block.is_dummy() {
+                return match purpose {
+                    HistoryPurpose::Finality => FinalizedConflictSnafu.fail(),
+                    HistoryPurpose::Tentative => WrongParentSnafu.fail(),
+                }
+                .context(TxSnafu);
+            }
+            verify_block(ctx, &response.block, &response.payload)?;
+            if !block.does_directly_extend(previous) {
+                return WrongParentSnafu.fail().context(TxSnafu);
+            }
+            previous = Some(block);
+        }
+        for entry in ctx
+            .open_table(&tables::cons_blocks_pinned::TABLE)?
+            .range(boundary..=target)?
+        {
+            let (round, hash) = entry?;
+            if !history.iter().any(|response| {
+                response.block.round == round.value() && response.block.hash() == hash.value()
+            }) {
+                return Err(ProcessNotarizedBlockError::RoundInvariant {
+                    source: RoundInvariantError::PinnedMismatch,
+                })
+                .context(TxSnafu);
+            }
+        }
+        let retain_descendants = ctx
+            .get_next_notarized_block(target.next_expect())?
+            .is_some_and(|block| block.does_directly_extend(previous));
+        let rounds = ctx
+            .open_table(&tables::cons_blocks_notarized::TABLE)?
+            .range(boundary..)?
+            .map(|entry| entry.map(|(round, _)| round.value()))
+            .collect::<Result<Vec<_>, _>>()?;
+        for round in rounds {
+            if target < round {
+                if retain_descendants {
+                    continue;
+                }
+                if ctx.get_pinned_block(round)?.is_some() {
+                    return Err(ProcessNotarizedBlockError::RoundInvariant {
+                        source: RoundInvariantError::PinnedMismatch,
+                    })
+                    .context(TxSnafu);
+                }
+            }
+            ctx.delete_notarized_block(round)?;
+        }
+        for response in history {
+            self.insert_notarized_block(ctx, response.block, response.payload)?;
+        }
+        Ok(())
     }
 
     fn insert_notarized_block(

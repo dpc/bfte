@@ -125,18 +125,29 @@ impl Harness {
         block: BlockHeader,
         proposal: bool,
     ) -> BoxedErrorResult<Message> {
+        self.release_with_payload(from, block, proposal.then(BlockPayloadRaw::empty))
+            .await
+    }
+
+    /// Propose pending work with its actual payload, or vote without one.
+    pub async fn release_with_payload(
+        &mut self,
+        from: usize,
+        block: BlockHeader,
+        proposal: Option<BlockPayloadRaw>,
+    ) -> BoxedErrorResult<Message> {
         self.step += 1;
         let signed = Signed::new_sign(block, self.keys[from]);
-        let response = if proposal {
+        let response = if let Some(payload) = proposal {
             WaitVoteResponse::Proposal {
                 block: signed,
-                payload: BlockPayloadRaw::empty(),
+                payload,
             }
         } else {
             WaitVoteResponse::Vote { block: signed }
         };
         if from != self.byzantine {
-            if !proposal && !block.is_dummy() {
+            if !response.is_proposal() && !block.is_dummy() {
                 assert_eq!(
                     self.node(from).get_proposal(block.round).await,
                     Some(block),
