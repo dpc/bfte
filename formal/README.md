@@ -98,6 +98,15 @@ this composition establishes those premises for reconfiguration in Rust.
 somewhere in `Views`. It does not establish that the view preceded
 formation or use of the certificate.
 
+Before TLAPS, `prove.py` runs a one-state TLC fixture (`Rotation.tla`)
+against the shared `RoundDomain` and `DynamicDomain` predicates. Two
+traces import sparse outputs at rounds 4 and 8, with disjoint committees
+and a partial schedule write. The fixture checks concrete trace witnesses
+and bounds `Nat` to 0–13 only in TLC. It tests the abstract minimum delay,
+not Rust’s reservation formula. Negative controls cover an import at the
+old exclusive horizon, a premature write, old keys certifying new finality,
+and a missing dummy quorum.
+
 `Progress.tla` proves that accepted proposals have justification and keep
 it when the tip changes. Under `Model` and the history premise below,
 `Start` and `Preserve` cover `Signing.Next` and stutter. The invariant tracks

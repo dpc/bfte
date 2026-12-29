@@ -1,22 +1,6 @@
 ---- MODULE FirstAuthentication ----
 EXTENDS ScheduleStability
 
-\* One observer's finite trace, starting at the anchor (possibly with
-\* unprocessed genesis). Even an atomic import plus application must
-\* authenticate a new tip against the OLD exclusive horizon.
-Horizon(x) == x.frontier + Delay
-Advance(x,y) ==
-    /\ Extends(x,y) /\ x.frontier <= y.frontier
-    /\ x.len < y.len => Auth(x,Source(y,y.len))
-
-Trace(t,n) ==
-    /\ n \in Nat /\ t[0].len = 0
-    /\ \A i \in 0..n : Applied(t[i])
-    /\ \A i \in 1..n : Advance(t[i-1],t[i])
-
-\* Exclude position zero: a trusted anchor is not a live round.
-Below(x,r) == \A j \in 1..x.len : Source(x,j) \in Base..(r-1)
-
 LEMMA BeforeAdvance ==
     ASSUME NEW x, NEW y, Applied(x), Applied(y), Advance(x,y), Below(x,Horizon(x))
     PROVE Below(y,Horizon(x))
@@ -43,8 +27,6 @@ LEMMA Live ==
        BY Zenon, <1>3, <1>4 DEF Trace, BadTimes
 <1>6. Below(t[i],Horizon(t[i-1])) BY Zenon, <1>5, BeforeAdvance
 <1> QED BY Z3, <1>3, <1>5, <1>6 DEF BadTimes, Below, Horizon, Advance, Applied
-
-First(t,i,r) == Auth(t[i],r) /\ \A j \in 0..(i-1) : ~Auth(t[j],r)
 
 LEMMA Crossing ==
     ASSUME NEW t, NEW n, Trace(t,n), NEW i \in 0..n, NEW r, First(t,i,r)

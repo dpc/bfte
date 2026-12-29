@@ -1,40 +1,5 @@
 ---- MODULE ScheduleStability ----
-EXTENDS RoundAncestry
-CONSTANTS Delay, InitialSnapshot, Absent, Effects(_)
-
-\* Position 0 is the shared anchor. Use empty effects for a virtual
-\* root; for a pinned genesis include its actual round-zero effects.
-Source(x,i) == IF i = 0 THEN 0 ELSE Round(x.chain[i])
-Edge(x) == IF x.len = 0 THEN Base ELSE Source(x,x.len) + 1
-Increasing(x) ==
-    /\ Base \in Nat /\ x.len \in Nat
-    /\ \A i \in 1..x.len : Source(x,i) \in Nat /\ Base <= Source(x,i)
-    /\ \A i,j \in 1..x.len : i < j => Source(x,i) < Source(x,j)
-
-\* Effects is the deterministic net activation-key map of a completed
-\* block (its ID binds the whole prefix). An unfinished block may issue
-\* arbitrary delayed writes. Values are resolved, ordered full snapshots.
-Applied(x) ==
-    /\ Increasing(x) /\ x.chain[0] = Root
-    /\ Delay \in Nat /\ Delay > 0 /\ InitialSnapshot # Absent
-    /\ x.frontier \in Nat /\ x.frontier <= Edge(x)
-    /\ \A i \in 0..x.len :
-          /\ Source(x,i) < x.frontier => x.writes[i] = Effects(x.chain[i])
-          /\ \A k \in DOMAIN x.writes[i] : k \in Nat /\ Source(x,i) + Delay <= k
-    /\ \A k \in Nat :
-          /\ x.index[-1][k] = IF k = 0 THEN InitialSnapshot ELSE Absent
-          /\ \A i \in Nat :
-                x.index[i][k] =
-                  IF i > x.len THEN x.index[x.len][k]
-                  ELSE IF k \in DOMAIN x.writes[i] THEN x.writes[i][k]
-                  ELSE x.index[i-1][k]
-
-Auth(x,r) == r \in Nat /\ r < x.frontier + Delay
-Extends(x,y) == Prefix(x.chain,x.len,y.chain,y.len)
-Value(x,k) == x.index[x.len][k]
-Keys(x,r) == {k \in 0..r : Value(x,k) # Absent}
-Greatest(S,k) == k \in S /\ \A j \in S : j <= k
-Lookup(x,r) == Value(x,CHOOSE k : Greatest(Keys(x,r),k))
+EXTENDS DynamicDomain, RoundAncestry
 
 LEMMA Extra ==
     ASSUME NEW x, NEW y, Applied(x), Applied(y), Extends(x,y),
@@ -71,9 +36,10 @@ LEMMA IndexStep ==
             ELSE IF k \in DOMAIN x.writes[i] THEN x.writes[i][k]
             ELSE x.index[i-1][k]
 <1>1. x.len \in Nat BY Zenon DEF Applied, Increasing
-<1>2. i > x.len => x.index[i-1][k] = x.index[x.len][k]
-      BY Z3, <1>1 DEF Applied
-<1> QED BY Z3, <1>1, <1>2 DEF Applied
+<1>2. i > x.len => i-1 = x.len \/ (i-1 \in Nat /\ i-1 > x.len) BY Z3, <1>1
+<1>3. i > x.len => x.index[i-1][k] = x.index[x.len][k]
+      BY Z3, <1>1, <1>2 DEF Applied
+<1> QED BY Z3, <1>1, <1>3 DEF Applied
 
 THEOREM StableIndex ==
     ASSUME NEW x, NEW y, Applied(x), Applied(y), Extends(x,y),
@@ -114,7 +80,7 @@ LEMMA Present ==
 
 LEMMA LookupKey ==
     ASSUME NEW x, Applied(x), NEW r \in Nat
-    PROVE Greatest(Keys(x,r),CHOOSE k : Greatest(Keys(x,r),k))
+    PROVE Greatest(Keys(x,r),CHOOSE k \in Keys(x,r) : Greatest(Keys(x,r),k))
 <1> DEFINE Gaps == {r-k : k \in Keys(x,r)}
 <1>1. 0 \in Keys(x,r) BY Z3, Present DEF Keys, Applied
 <1>2. Gaps \subseteq Nat /\ Gaps # {} BY Z3, <1>1 DEF Gaps, Keys
@@ -130,7 +96,7 @@ LEMMA Forward ==
     PROVE Lookup(x,r) = Lookup(y,r)
 <1>1. \A k \in 0..r : Value(x,k) = Value(y,k) BY Zenon, StableIndex
 <1>2. Keys(x,r) = Keys(y,r) BY Zenon, <1>1 DEF Keys
-<1>3. (CHOOSE k : Greatest(Keys(x,r),k)) \in 0..r
+<1>3. (CHOOSE k \in Keys(x,r) : Greatest(Keys(x,r),k)) \in 0..r
       BY Zenon, LookupKey DEF Greatest, Keys, Auth
 <1> QED BY Zenon, <1>1, <1>2, <1>3 DEF Lookup
 

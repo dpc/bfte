@@ -1,40 +1,5 @@
 ---- MODULE DynamicAgreement ----
 EXTENDS FirstAuthentication
-CONSTANTS Views, Signers(_)
-
-\* Views includes historical states, not just the last state of each
-\* observer. Members is a selector, not an agreement premise: any one
-\* authenticated observation suffices, independently for each round.
-Group(x,r) == Signers(Lookup(x,r))
-Seen(r) == \E x \in Views : Auth(x,r)
-Selector == \A r \in Nat : Seen(r) =>
-                \E x \in Views : Auth(x,r) /\ Members(r) = Group(x,r)
-Same(r) == \A x,y \in Views :
-              Auth(x,r) /\ Auth(y,r) => Lookup(x,r) = Lookup(y,r)
-Through(h) == h \in Int /\ \A r \in Base..h : Seen(r) /\ Same(r)
-
-\* The historical verifier may differ for each certificate, including
-\* imported proofs and skipped rounds. Only honest votes need support.
-LocalQC(r,b) == \E x \in Views : Auth(x,r) /\ Certified(Group(x,r),v,b)
-LocalSupport(b) ==
-    LET a == Parent(b) IN
-    /\ a = Root \/ (a \in Real /\ Round(a) \in Base..(Round(b)-1)
-                    /\ LocalQC(Round(a),a))
-    /\ \A r \in Base..(Round(b)-1) :
-          a = Root \/ Round(a) < r => LocalQC(r,Dummy(r))
-LocalRules(x,r) ==
-    /\ Committee(Group(x,r),Faults(r))
-    /\ SingleChoice(Group(x,r),Faults(r),v,AtRound(r))
-    /\ Exclusive(Group(x,r),Faults(r),v,Dummy(r),Final(r))
-    /\ \A i \in Group(x,r) \ Faults(r), b \in AtRound(r) :
-          <<i,b>> \in v => LocalSupport(b)
-
-LocalOutput(x) ==
-    /\ x.len \in Nat /\ x.chain[0] = Root
-    /\ \A j \in 1..x.len :
-          LET b == x.chain[j] IN
-          b \in Real /\ Parent(b) = x.chain[j-1] /\ LocalQC(Round(b),b)
-    /\ x.len = 0 \/ LocalQC(Source(x,x.len),Final(Source(x,x.len)))
 
 LocalHistory(x) ==
     \E t,n : Trace(t,n) /\ t[n] = x /\ \A j \in 0..n : t[j] \in Views

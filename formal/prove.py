@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from check import HERE, output, revision
+from check import HERE, Runner, output, revision
 
 EXPECTED = {
     "Quorums": 0,
@@ -14,8 +14,10 @@ EXPECTED = {
     "ProofDomain": 0,
     "Intersection": 63,
     "Ancestry": 171,
+    "RoundDomain": 0,
+    "DynamicDomain": 0,
     "RoundAncestry": 188,
-    "ScheduleStability": 147,
+    "ScheduleStability": 151,
     "FirstAuthentication": 108,
     "DynamicAgreement": 202,
     "Signing": 167,
@@ -93,6 +95,11 @@ def verify(text):
 
 
 def main():
+    # TLC bounds only this fixture's index and round quantifiers, not the proofs.
+    Runner().check(
+        "rotation", "Rotation",
+        "INIT Init\nNEXT Next\nCONSTANT Nat <- Bound\nINVARIANT Controls\n",
+    )
     work = Path(tempfile.mkdtemp(prefix="bfte-tlaps-"))
     print("Artifacts:", work, flush=True)
     tlaps, z3, ptl = output(
