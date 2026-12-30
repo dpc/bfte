@@ -45,15 +45,25 @@ fn item(bytes: usize) -> CItemRaw {
 async fn unfit_module_does_not_hide_fit_module_or_consume_snapshots() {
     let modules = SharedModules::new();
     let oversized = install(&modules, 0, vec![item(RPC_MESSAGE_BYTES_LIMIT)]).await;
-    let fit = install(&modules, 1, vec![item(600_000), item(600_000), item(42)]).await;
+    let first = item(600_000);
+    let skipped = CItemRaw(vec![43; 600_000].into());
+    let last = item(42);
+    let fit = install(&modules, 1, vec![first.clone(), skipped, last.clone()]).await;
     let weak = modules.downgrade();
     let selected = tokio::time::timeout(Duration::from_secs(1), weak.wait_consensus_proposal(None))
         .await
         .unwrap();
-    assert_eq!(selected.len(), 2);
-    assert!(selected.iter().all(
-        |item| matches!(item, CItem::PeerCItem(module) if module.module_id() == ModuleId::new(1))
-    ));
+    let [
+        CItem::PeerCItem(first_selected),
+        CItem::PeerCItem(last_selected),
+    ] = selected.as_slice()
+    else {
+        panic!("expected exactly two peer items");
+    };
+    assert_eq!(first_selected.module_id(), ModuleId::new(1));
+    assert_eq!(last_selected.module_id(), ModuleId::new(1));
+    assert!(first_selected.inner().0.as_ref() == first.0.as_ref());
+    assert!(last_selected.inner().0.as_ref() == last.0.as_ref());
     assert_eq!(oversized.borrow().len(), 1);
     assert_eq!(fit.borrow().len(), 3);
 }
@@ -70,11 +80,16 @@ async fn all_unfit_waits_and_replacement_wakes_without_recreating_subscription()
             .await
             .is_err()
     );
-    tx.send_replace(vec![item(42)]);
+    let replacement = item(42);
+    tx.send_replace(vec![replacement.clone()]);
     let selected = tokio::time::timeout(Duration::from_secs(1), &mut waiting)
         .await
         .unwrap();
-    assert_eq!(selected.len(), 1);
+    let [CItem::PeerCItem(selected)] = selected.as_slice() else {
+        panic!("expected exactly one peer item after replacement");
+    };
+    assert_eq!(selected.module_id(), ModuleId::new(0));
+    assert!(selected.inner().0.as_ref() == replacement.0.as_ref());
     assert_eq!(tx.borrow().len(), 1);
 }
 
