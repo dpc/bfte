@@ -75,7 +75,7 @@ impl IBaseUiApi for BfteBaseUiApi {
         let consensus =
             bfte_node::Node::consensus_join_static(self.db.clone(), &invite, iroh_endpoint)
                 .await
-                .whatever_context("Failed to join consensus")?;
+                .with_whatever_context(|err| err.to_string())?;
 
         self.run(consensus, Some(root_secret)).await
     }

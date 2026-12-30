@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use axum::Form;
 use axum::extract::State;
 use axum::response::{IntoResponse, Redirect, Response};
@@ -8,7 +6,6 @@ use bfte_util_error::whatever2;
 use maud::{Markup, html};
 use serde::Deserialize;
 use snafu::{OptionExt as _, ResultExt as _};
-use tokio::time::timeout;
 
 use crate::error::{
     ConsensusCreateSnafu, ConsensusJoinSnafu, OtherSnafu, RequestError, RequestResult,
@@ -43,14 +40,11 @@ pub async fn post(state: State<ArcUiState>, Form(form): Form<Input>) -> RequestR
                     .context(OtherSnafu)?;
 
                 let node_api = if let Some(invite) = form.invite {
-                    timeout(
-                        Duration::from_secs(30),
-                        state.base_api.join(invite.into(), pending_secret),
-                    )
-                    .await
-                    .whatever_context("Timeout")
-                    .context(ConsensusJoinSnafu)?
-                    .context(ConsensusJoinSnafu)?
+                    state
+                        .base_api
+                        .join(invite.into(), pending_secret)
+                        .await
+                        .context(ConsensusJoinSnafu)?
                 } else {
                     state
                         .base_api

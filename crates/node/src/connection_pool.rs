@@ -12,6 +12,8 @@ use bfte_consensus_core::peer::{PeerPubkey, PeerSeckey};
 use bfte_consensus_core::signed::{Signable, Signed};
 use bfte_consensus_core::timestamp::Timestamp;
 use bfte_db::Database;
+use bfte_db::ctx::WriteTransactionCtx;
+use bfte_db::error::DbResult;
 use bfte_node_core::address::PeerAddress;
 use bfte_util_db::random::get_random;
 use bfte_util_error::fmt::FmtCompact as _;
@@ -492,24 +494,31 @@ impl ConnectionPool {
             .verify_signature((), peer_pubkey, update.sig)
             .whatever_context("Invalid signature")?;
 
-        db.write_with_expect(|ctx| {
-            let mut tbl = ctx.open_table(&peer_addresses::TABLE)?;
+        db.write_with_expect(|ctx| Self::merge_verified_address(ctx, &update))
+            .await;
+        Ok(())
+    }
 
-            if let Some(existing) = tbl.get(&peer_pubkey)? {
-                if update.timestamp <= existing.value().timestamp {
-                    return Ok(());
-                }
+    /// Store an already verified contact only if it advances the peer's
+    /// timestamp.
+    pub(crate) fn merge_verified_address(
+        ctx: &WriteTransactionCtx,
+        update: &Signed<AddressUpdate>,
+    ) -> DbResult<()> {
+        let peer_pubkey = update.peer_pubkey;
+        let mut tbl = ctx.open_table(&peer_addresses::TABLE)?;
+
+        if let Some(existing) = tbl.get(&peer_pubkey)? {
+            if update.timestamp <= existing.value().timestamp {
+                return Ok(());
             }
-            trace!(
-                target: LOG_TARGET,
-                %peer_pubkey,
-                "Updated peer address"
-            );
-            tbl.insert(&peer_pubkey, &update)?;
-
-            Ok(())
-        })
-        .await;
+        }
+        trace!(
+            target: LOG_TARGET,
+            %peer_pubkey,
+            "Updated peer address"
+        );
+        tbl.insert(&peer_pubkey, update)?;
 
         Ok(())
     }

@@ -174,6 +174,8 @@ async fn join_preserves_vote_domain_and_excludes_legacy_transport() {
     let lookup = MemoryLookup::new();
     lookup.add_endpoint_info(server.addr());
     let block = fixture.notarize(false).await;
+    fixture.finalize(block).await;
+    let (_, params) = fixture.consensus.get_current_round_and_params().await;
     let key = fixture.key;
     let source_id = fixture.consensus.federation_id();
     Node::init_static(fixture.consensus.db()).await;
@@ -198,6 +200,7 @@ async fn join_preserves_vote_domain_and_excludes_legacy_transport() {
         .unwrap();
     tokio::time::timeout(Duration::from_secs(10), async {
         assert!(client.connect(id, b"bfte-p2p-v1").await.is_err());
+        assert_join_contacts(&client, &invite, key, &params, block).await;
         let db = Arc::new(Database::new_in_memory().await.unwrap());
         let pool = ConnectionPool::new(db.clone(), client.clone(), invite.federation_id()).await;
         let joined = Node::consensus_join_static(db.clone(), &invite, client.clone())
@@ -225,4 +228,83 @@ async fn join_preserves_vote_domain_and_excludes_legacy_transport() {
     .unwrap();
     client.close().await;
     drop(source);
+}
+
+/// A bootstrap peer can supply valid contacts even when the local database
+/// rejects the federation or pin.
+async fn assert_join_contacts(
+    client: &iroh::Endpoint,
+    invite: &bfte_invite::Invite,
+    key: PeerSeckey,
+    params: &ConsensusParams,
+    block: BlockHeader,
+) {
+    use bfte_consensus::consensus::InitError;
+
+    use crate::Node;
+    use crate::connection_pool::ConnectionPool;
+    use crate::join::NodeJoinError;
+    use crate::peer_address::AddressUpdate;
+
+    let other = Fixture::new().await;
+    let db = other.consensus.db().clone();
+    ConnectionPool::init_static(&db).await;
+    assert!(matches!(
+        Node::consensus_join_static(db.clone(), invite, client.clone()).await,
+        Err(NodeJoinError::Init {
+            source: InitError::AlreadyInitialized
+        })
+    ));
+    assert!(
+        ConnectionPool::get_peer_addr_static(&db, key.pubkey())
+            .await
+            .is_none()
+    );
+
+    let db = Arc::new(Database::new_in_memory().await.unwrap());
+    ConnectionPool::init_static(&db).await;
+    let wrong = BlockHeader::new_dummy(block.round, params).hash();
+    Consensus::init(params, db.clone(), Some((block.round, wrong)))
+        .await
+        .unwrap();
+    let mut pinned = invite.clone();
+    pinned.pin = Some((block.round, block.hash()));
+    assert!(matches!(
+        Node::consensus_join_static(db.clone(), &pinned, client.clone()).await,
+        Err(NodeJoinError::Init {
+            source: InitError::ConflictingPin { .. }
+        })
+    ));
+    assert!(
+        ConnectionPool::get_peer_addr_static(&db, key.pubkey())
+            .await
+            .is_none()
+    );
+
+    let db = Arc::new(Database::new_in_memory().await.unwrap());
+    let timestamp = Timestamp::from(u64::MAX);
+    ConnectionPool::handle_address_update_static(
+        &db,
+        Signed::new_sign(
+            (),
+            AddressUpdate {
+                timestamp,
+                peer_pubkey: key.pubkey(),
+                addr: PeerAddress::Iroh(client.id().into()),
+            },
+            key,
+        ),
+    )
+    .await
+    .unwrap();
+    Node::consensus_join_static(db.clone(), &pinned, client.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        ConnectionPool::get_peer_addr_static(&db, key.pubkey())
+            .await
+            .unwrap()
+            .timestamp,
+        timestamp
+    );
 }

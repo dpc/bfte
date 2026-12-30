@@ -1,7 +1,9 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use bfte_consensus::consensus::Consensus;
 use bfte_consensus_core::consensus_params::ConsensusParams;
+use bfte_consensus_core::signed::Signed;
 use bfte_db::Database;
 use bfte_db::error::DbError;
 use bfte_invite::Invite;
@@ -9,9 +11,10 @@ use bfte_node_core::address::PeerAddress;
 use bfte_util_error::{Whatever, WhateverResult};
 use iroh::endpoint::Connection;
 use snafu::{ResultExt as _, Snafu, whatever};
-use tracing::{debug, warn};
+use tracing::warn;
 
 use crate::connection_pool::{ALPN_BFTE_V2, ConnectionPool};
+use crate::peer_address::AddressUpdate;
 use crate::rpc::ClientRpcExt as _;
 use crate::{LOG_TARGET, Node};
 
@@ -29,6 +32,13 @@ pub enum NodeJoinError {
     IrohAddress {
         source: Whatever,
     },
+    #[snafu(display("Bootstrap timed out after 30 seconds. Retry joining the federation."))]
+    BootstrapTimeout,
+    #[snafu(display("Failed to initialize consensus: {source}"))]
+    Init {
+        source: bfte_consensus::consensus::InitError,
+    },
+    #[snafu(display("Bootstrap request failed: {source}"))]
     PeerRequest {
         source: Whatever,
     },
@@ -41,11 +51,34 @@ pub enum NodeJoinError {
 pub type NodeJoinResult<T> = Result<T, NodeJoinError>;
 
 impl Node {
+    /// Fetch bootstrap data under a shared deadline, then commit the join
+    /// locally.
     pub async fn consensus_join_static(
         db: Arc<Database>,
         invite: &Invite,
         iroh_endpoint: iroh::Endpoint,
     ) -> NodeJoinResult<Consensus> {
+        let (params, addresses) = tokio::time::timeout(
+            Duration::from_secs(30),
+            Self::bootstrap(invite, iroh_endpoint),
+        )
+        .await
+        .map_err(|_| NodeJoinError::BootstrapTimeout)??;
+
+        Consensus::init_with(&params, db, invite.pin, |ctx| {
+            for address in &addresses {
+                ConnectionPool::merge_verified_address(ctx, address)?;
+            }
+            Ok(())
+        })
+        .await
+        .context(InitSnafu)
+    }
+
+    async fn bootstrap(
+        invite: &Invite,
+        iroh_endpoint: iroh::Endpoint,
+    ) -> NodeJoinResult<(ConsensusParams, Vec<Signed<AddressUpdate>>)> {
         let PeerAddress::Iroh(peer_iroh_addr) = invite.address;
 
         let endpoint_id: iroh_base::EndpointId =
@@ -59,18 +92,16 @@ impl Node {
             .await
             .context(PeerRequestSnafu)?;
 
-        let consensus = Self::consensus_join_static_inner(&mut conn, db, invite)
+        Self::fetch_bootstrap(&mut conn, invite)
             .await
-            .context(PeerRequestSnafu)?;
-
-        Ok(consensus)
+            .context(PeerRequestSnafu)
     }
 
-    async fn consensus_join_static_inner(
+    async fn fetch_bootstrap(
         conn: &mut Connection,
-        db: Arc<Database>,
         invite: &Invite,
-    ) -> WhateverResult<Consensus> {
+    ) -> WhateverResult<(ConsensusParams, Vec<Signed<AddressUpdate>>)> {
+        let mut addresses = Vec::new();
         // Use the embedded init_params, to get initial consensus params for the
         // federation
         let (federation_id, consensus_params_len) = invite.init_params;
@@ -91,10 +122,7 @@ impl Node {
         // Get addresses for all other initial peers
         for peer_pubkey in init_consensus_params.peers.as_slice() {
             match conn.rpc_get_peer_address(*peer_pubkey).await? {
-                Some(update) => {
-                    debug!(target: LOG_TARGET, %peer_pubkey, "Saving initial peer address");
-                    ConnectionPool::handle_address_update_static(&db, update).await?
-                }
+                Some(update) => addresses.push(update),
                 None => {
                     warn!(target: LOG_TARGET, %peer_pubkey, "Missing other peer address");
                 }
@@ -119,9 +147,7 @@ impl Node {
             // Get addresses of consensus peers at the time of the pinned block
             for peer_pubkey in pin_params.peers {
                 match conn.rpc_get_peer_address(peer_pubkey).await? {
-                    Some(update) => {
-                        ConnectionPool::handle_address_update_static(&db, update).await?
-                    }
+                    Some(update) => addresses.push(update),
                     None => {
                         warn!(target: LOG_TARGET, %peer_pubkey, "Missing other peer address");
                     }
@@ -129,8 +155,6 @@ impl Node {
             }
         };
 
-        Consensus::init(&init_consensus_params, db, invite.pin)
-            .await
-            .whatever_context("Failed to initialize consensus")
+        Ok((init_consensus_params, addresses))
     }
 }

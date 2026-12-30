@@ -80,10 +80,24 @@ impl Consensus {
         db: Arc<Database>,
         pinned_block: Option<(BlockRound, BlockHash)>,
     ) -> InitResult<Self> {
-        let current_round = {
-            db.write_with_expect_falliable(|ctx| Self::init_tx(ctx, params, pinned_block))
-                .await?
-        };
+        Self::init_with(params, db, pinned_block, |_| Ok(())).await
+    }
+
+    /// Initialize as in [Self::init], committing additional writes in the same
+    /// transaction only after the parameters and pin have been accepted.
+    pub async fn init_with(
+        params: &ConsensusParams,
+        db: Arc<Database>,
+        pinned_block: Option<(BlockRound, BlockHash)>,
+        write: impl FnOnce(&WriteTransactionCtx) -> DbResult<()>,
+    ) -> InitResult<Self> {
+        let current_round = db
+            .write_with_expect_falliable(|ctx| {
+                let round = Self::init_tx(ctx, params, pinned_block)?;
+                write(ctx)?;
+                Ok::<_, DbTxError<InitError>>(round)
+            })
+            .await?;
 
         Ok(Self::open_internal(current_round, db).await)
     }
