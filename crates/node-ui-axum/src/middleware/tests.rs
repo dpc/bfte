@@ -21,7 +21,7 @@ use tower_sessions::{MemoryStore, SessionManagerLayer};
 use super::{cache_control, require_auth};
 use crate::assets::{ROUTE_STYLE_CSS, WithStaticRoutesExt as _};
 use crate::error::{RequestError, UserRequestError};
-use crate::routes::{consensus_status, login, module};
+use crate::routes::{login, module};
 use crate::{ROUTE_LOGIN, ROUTE_MODULE_META_KEY_REDIRECT, UiState};
 
 #[tokio::test]
@@ -149,7 +149,6 @@ async fn state(db: Arc<Database>, forced_password: Option<&str>) -> Arc<UiState>
 fn router_with_state(state: Arc<UiState>) -> Router {
     Router::new()
         .route(ROUTE_LOGIN, get(login::get).post(login::post))
-        .route(crate::ROUTE_STATUS, get(consensus_status::get_status))
         .route(
             ROUTE_MODULE_META_KEY_REDIRECT,
             get(module::meta::get_meta_key_redirect),
@@ -410,9 +409,16 @@ async fn password_change_uses_normalized_hash() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn status_requires_authentication_before_reading_node() {
-    let response =
-        unauthenticated_request(&router().await, Method::GET, crate::ROUTE_STATUS, None).await;
+async fn status_requires_authentication_before_unlock_or_init() {
+    let db = Arc::new(Database::new_in_memory().await.unwrap());
+    // An unlayered fallback prevents a missing route from redirecting to login.
+    let router = crate::router(state(db, Some("test-password")).await)
+        .fallback(|| async { StatusCode::NOT_FOUND });
+
+    let missing = unauthenticated_request(&router, Method::GET, "/ui/unknown", None).await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+    let response = unauthenticated_request(&router, Method::GET, "/ui/status", None).await;
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     assert!(
         response.headers()[LOCATION]

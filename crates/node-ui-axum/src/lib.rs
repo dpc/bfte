@@ -22,7 +22,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use assets::WithStaticRoutesExt as _;
-use axum::Extension;
+use axum::{Extension, Router};
 use bfte_consensus_core::module::ModuleKind;
 use bfte_db::Database;
 use bfte_derive_secret::DeriveableSecret;
@@ -71,10 +71,6 @@ pub async fn run(
     db_path: Option<std::path::PathBuf>,
     root_secret: Option<DeriveableSecret>,
 ) -> WhateverResult<()> {
-    let session_store = MemoryStore::default();
-    let session_layer = SessionManagerLayer::new(session_store)
-        .with_expiry(Expiry::OnInactivity(time::Duration::minutes(2 * 24 * 60)));
-
     let (node_api, root_secret) = if let Some(node_api) = base_api.open(root_secret).await? {
         (
             Some(node_api),
@@ -98,19 +94,7 @@ pub async fn run(
         .await?,
     );
 
-    let router = make_router()
-        .layer(
-            ServiceBuilder::new()
-                .layer(Extension(state.clone()))
-                .layer(axum::middleware::from_fn(middleware::cache_control))
-                .layer(axum::middleware::from_fn(middleware::require_auth))
-                .layer(axum::middleware::from_fn(middleware::require_secret))
-                .layer(axum::middleware::from_fn(middleware::consensus_init))
-                .layer(axum::middleware::from_fn(middleware::hypermedia_errors)),
-        )
-        .layer(session_layer)
-        .with_static_routes()
-        .with_state(state);
+    let router = router(state);
 
     match bind_ui {
         BindAddr::Tcp(addr) => {
@@ -150,6 +134,26 @@ pub async fn run(
     }
 
     Ok(())
+}
+
+fn router(state: ArcUiState) -> Router {
+    let session_store = MemoryStore::default();
+    let session_layer = SessionManagerLayer::new(session_store)
+        .with_expiry(Expiry::OnInactivity(time::Duration::minutes(2 * 24 * 60)));
+
+    make_router()
+        .layer(
+            ServiceBuilder::new()
+                .layer(Extension(state.clone()))
+                .layer(axum::middleware::from_fn(middleware::cache_control))
+                .layer(axum::middleware::from_fn(middleware::require_auth))
+                .layer(axum::middleware::from_fn(middleware::require_secret))
+                .layer(axum::middleware::from_fn(middleware::consensus_init))
+                .layer(axum::middleware::from_fn(middleware::hypermedia_errors)),
+        )
+        .layer(session_layer)
+        .with_static_routes()
+        .with_state(state)
 }
 
 /// Take the inherited TCP listener, or bind a new one at the requested address.
