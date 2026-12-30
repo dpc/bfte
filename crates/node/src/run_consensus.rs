@@ -26,6 +26,7 @@ use tokio::task::JoinSet;
 use tracing::{debug, info, instrument, trace, warn};
 
 use crate::envs::BFTE_TEST_ROUND_DELAY;
+use crate::finality_vote_query_task::FinalityTasks;
 use crate::rpc::ClientRpcExt as _;
 use crate::{LOG_TARGET, Node, RPC_BACKOFF};
 
@@ -34,8 +35,11 @@ use demand::RoundDemand;
 
 impl Node {
     pub async fn run_consensus(self: Arc<Self>) {
+        let mut finality_tasks = FinalityTasks::new();
         loop {
-            self.run_consensus_round().await.expect("Consensus failure");
+            self.run_consensus_round(&mut finality_tasks)
+                .await
+                .expect("Consensus failure");
             if let Ok(delay) = env::var(BFTE_TEST_ROUND_DELAY) {
                 let delay = u64::from_str(&delay)
                     .unwrap_or_else(|err| panic!("Invalid {BFTE_TEST_ROUND_DELAY}: {err}"));
@@ -52,11 +56,15 @@ impl Node {
     /// It checks the round starting conditions, then spawn necessary tasks to
     /// produce [`RoundEvent`]s, then delivers them to the [`Self::consensus`]
     /// in a loop until the round is finished.
-    pub(crate) async fn run_consensus_round(self: &Arc<Self>) -> WhateverResult<()> {
+    pub(crate) async fn run_consensus_round(
+        self: &Arc<Self>,
+        finality_tasks: &mut FinalityTasks,
+    ) -> WhateverResult<()> {
         self.publish_finality_votes().await?;
         let (round, params) = self.consensus().get_current_round_and_params().await;
 
-        self.run_consensus_round_inner(round, params).await
+        self.run_consensus_round_inner(round, params, finality_tasks)
+            .await
     }
 
     #[instrument(
@@ -70,6 +78,7 @@ impl Node {
         self: &Arc<Self>,
         round: BlockRound,
         _params: ConsensusParams,
+        finality_tasks: &mut FinalityTasks,
     ) -> WhateverResult<()> {
         Self::wait_for_application(self.node_app_ack_rx.clone(), round).await;
 
@@ -109,7 +118,7 @@ impl Node {
         );
 
         for (_, peer_pubkey) in params.iter_peers() {
-            self.spawn_finality_vote_query_task(peer_pubkey).await;
+            self.spawn_finality_vote_query_task(finality_tasks, peer_pubkey);
         }
 
         self.run_consensus_round_spawn_generate_proposal_task(

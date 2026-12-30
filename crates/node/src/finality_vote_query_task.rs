@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,6 +21,9 @@ use crate::rpc::ClientRpcExt as _;
 use crate::run_consensus::{BlockSubmission, PulledBlocks};
 use crate::{LOG_TARGET, Node, RPC_BACKOFF};
 
+/// Keep one query worker per peer across rounds, until the driver stops.
+pub(crate) type FinalityTasks = BTreeMap<PeerPubkey, AbortOnDropHandle<()>>;
+
 impl Node {
     /// Sign committed local finality decisions and persist them before serving.
     pub(crate) async fn publish_finality_votes(&self) -> WhateverResult<()> {
@@ -37,19 +41,17 @@ impl Node {
             .await
             .whatever_context("Failed to commit local finality votes")
     }
-    pub(crate) async fn spawn_finality_vote_query_task(self: &Arc<Self>, peer_pubkey: PeerPubkey) {
-        let mut write = self.finality_tasks.lock().await;
 
-        if write.contains_key(&peer_pubkey) {
-            return;
-        }
-
-        write.insert(
-            peer_pubkey,
+    pub(crate) fn spawn_finality_vote_query_task(
+        self: &Arc<Self>,
+        tasks: &mut FinalityTasks,
+        peer_pubkey: PeerPubkey,
+    ) {
+        tasks.entry(peer_pubkey).or_insert_with(|| {
             AbortOnDropHandle::new(tokio::spawn(
                 self.clone().run_peer_finality_vote_query_task(peer_pubkey),
-            )),
-        );
+            ))
+        });
     }
 
     #[instrument(

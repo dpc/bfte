@@ -1,7 +1,6 @@
 mod getters;
 mod init;
 
-use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::option::Option;
 use std::path::Path;
@@ -81,8 +80,6 @@ pub struct Node {
     pub(crate) pending_transactions_rx: watch::Receiver<Vec<Transaction>>,
     pub(crate) pending_transactions_tx: watch::Sender<Vec<Transaction>>,
 
-    /// Tasks querying peers for finality votes
-    pub(crate) finality_tasks: Mutex<BTreeMap<PeerPubkey, AbortOnDropHandle<()>>>,
     /// Serialize bounded ancestry fetches across all peer query tasks.
     pub(crate) history_recovery: Mutex<()>,
 
@@ -261,7 +258,6 @@ impl Node {
                 public_mode,
                 unlocked: tokio::sync::OnceCell::new(),
                 consensus: Arc::new(consensus),
-                finality_tasks: Mutex::new(BTreeMap::default()),
                 history_recovery: Mutex::new(()),
                 app_fn: std::sync::Mutex::new(app_fn),
                 weak_shared_modules: shared_modules.downgrade(),

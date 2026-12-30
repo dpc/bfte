@@ -54,6 +54,28 @@ async fn initial_capacity_includes_local_peer_and_extras() {
 async fn idle_app_does_not_keep_unlocked_node_alive() {
     use std::time::Duration;
 
+    let app: bfte_node_app_core::RunNodeAppFn = Box::new(|_, _, api, _, _| {
+        Box::pin(async move {
+            api.ack_and_wait_next_block(BlockRound::ZERO).await;
+            panic!("no blocks have finalized")
+        })
+    });
+    let (node, secret) = locked_node(Some(app)).await;
+    let mut ack = node.node_app_ack_tx.subscribe();
+    node.unlock_secret(secret).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), ack.changed())
+        .await
+        .unwrap()
+        .unwrap();
+
+    let weak = Arc::downgrade(&node);
+    drop(node);
+    assert!(weak.upgrade().is_none());
+}
+
+async fn locked_node(
+    app: Option<bfte_node_app_core::RunNodeAppFn>,
+) -> (Arc<Node>, DeriveableSecret) {
     use iroh::{Endpoint, RelayMode};
 
     use crate::connection_pool::ConnectionPool;
@@ -71,21 +93,32 @@ async fn idle_app_does_not_keep_unlocked_node_alive() {
         .await
         .unwrap();
     let pool = ConnectionPool::new(db, endpoint, consensus.federation_id()).await;
-    let app: bfte_node_app_core::RunNodeAppFn = Box::new(|_, _, api, _, _| {
-        Box::pin(async move {
-            api.ack_and_wait_next_block(BlockRound::ZERO).await;
-            panic!("no blocks have finalized")
-        })
-    });
-    let node = Node::with_connection_pool(consensus, Some(app), true, pool, true.into());
-    let mut ack = node.node_app_ack_tx.subscribe();
-    node.unlock_secret(secret).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(5), ack.changed())
-        .await
-        .unwrap()
-        .unwrap();
+    (
+        Node::with_connection_pool(consensus, app, true, pool, true.into()),
+        secret,
+    )
+}
 
-    let weak = Arc::downgrade(&node);
-    drop(node);
-    assert!(weak.upgrade().is_none());
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_driver_releases_finality_workers() {
+    let (node, _) = locked_node(None).await;
+    // Block all dials. On a locked node the finality worker is the first
+    // task to acquire another strong reference beyond the driver itself.
+    let pool = node.connection_pool().clone();
+    let _guard = pool.write().await;
+    let driver = tokio::spawn(node.clone().run_consensus());
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while Arc::strong_count(&node) < 3 {
+            tokio::task::yield_now().await;
+        }
+        let weak = Arc::downgrade(&node);
+        drop(node);
+        driver.abort();
+        assert!(driver.await.unwrap_err().is_cancelled());
+        while weak.upgrade().is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
 }
