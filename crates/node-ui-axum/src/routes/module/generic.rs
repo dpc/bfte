@@ -218,22 +218,6 @@ impl UiState {
             }
         }
     }
-
-    pub(crate) async fn get_module_display_name(&self, module_id: ModuleId) -> String {
-        let modules_ids_with_kinds = self
-            .node_expect()
-            .modules
-            .get_modules_ids_with_kinds()
-            .await;
-        if let Some(module_kind) = modules_ids_with_kinds.get(&module_id) {
-            self.modules_inits
-                .get(module_kind)
-                .map(|m| m.display_name().to_string())
-                .unwrap_or_else(|| format!("Module {}", module_id))
-        } else {
-            format!("Module {}", module_id)
-        }
-    }
 }
 
 #[axum::debug_handler]

@@ -11,7 +11,7 @@ use bfte_util_error::WhateverResult;
 use tokio::sync::watch;
 
 /// Retain isolated modules and observe entry into the real stabilization wait.
-pub(super) struct SetterApi {
+pub(in crate::form_tests) struct SetterApi {
     /// Strong owner of the fixture modules.
     pub modules: SharedModules,
     /// Number of stabilization subscriptions.

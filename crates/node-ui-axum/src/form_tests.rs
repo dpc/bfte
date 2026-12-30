@@ -2,6 +2,7 @@
 
 mod api;
 mod login;
+mod module_page;
 mod setter;
 
 use std::any::Any;

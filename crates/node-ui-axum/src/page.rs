@@ -38,8 +38,7 @@ impl UiState {
             let name = self
                 .modules_inits
                 .get(&kind)
-                .expect("Missing module init for the module?!")
-                .display_name();
+                .map_or("Unknown module", |init| init.display_name());
             modules.push((module_id, name));
         }
         render_page_navbar(active_nabvar, modules)

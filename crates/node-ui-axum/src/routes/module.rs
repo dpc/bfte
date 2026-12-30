@@ -6,6 +6,7 @@ use std::any::Any;
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
+use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use bfte_consensus_core::module::{ModuleId, ModuleKind};
 use bfte_consensus_core::peer::PeerPubkey;
@@ -24,11 +25,21 @@ pub async fn get(
     Path(module_id): Path<ModuleId>,
     state: State<ArcUiState>,
 ) -> RequestResult<impl IntoResponse> {
-    let content = state.render_module_page(module_id).await;
-    Ok(Maud(
-        state
-            .render_html_page(Some(NavbarSelector::Module(module_id)), "Hello!", content)
-            .await,
+    let (status, title, content) = match state.render_module_page(module_id).await {
+        Some((title, content)) => (StatusCode::OK, title, content),
+        None => (
+            StatusCode::NOT_FOUND,
+            format!("Module {module_id}"),
+            html! { "Module instance does not exist" },
+        ),
+    };
+    Ok((
+        status,
+        Maud(
+            state
+                .render_html_page(Some(NavbarSelector::Module(module_id)), &title, content)
+                .await,
+        ),
     ))
 }
 
@@ -139,9 +150,15 @@ pub struct MetaKeyRedirectForm {
 }
 
 impl UiState {
-    async fn render_module_page(&self, module_id: ModuleId) -> Markup {
-        let Some(module) = self.node_expect().modules.get_module(module_id).await else {
-            return html! { "Module instance does not exist" };
+    async fn render_module_page(&self, module_id: ModuleId) -> Option<(String, Markup)> {
+        let module = self.node_expect().modules.get_module(module_id).await?;
+        let display_name = self
+            .modules_inits
+            .get(&module.config.kind)
+            .map(|init| init.display_name());
+        let title = match display_name {
+            Some(name) => format!("{module_id}. {name}"),
+            None => format!("Module {module_id}"),
         };
 
         let specialized: Option<Markup> = match module.config.kind {
@@ -149,7 +166,10 @@ impl UiState {
                 let Some(consensus_module_ref) =
                     (module.inner.as_ref() as &dyn Any).downcast_ref::<ConsensusCtrlModule>()
                 else {
-                    return html! { "Module instance is not a recognized consensus module" };
+                    return Some((
+                        title,
+                        html! { "Module instance is not a recognized consensus module" },
+                    ));
                 };
 
                 Some(
@@ -161,7 +181,10 @@ impl UiState {
                 let Some(meta_module_ref) =
                     (module.inner.as_ref() as &dyn Any).downcast_ref::<MetaModule>()
                 else {
-                    return html! { "Module instance is not a recognized meta module" };
+                    return Some((
+                        title,
+                        html! { "Module instance is not a recognized meta module" },
+                    ));
                 };
 
                 Some(
@@ -176,19 +199,19 @@ impl UiState {
             .render_generic_module_content(module_id, &module.inner)
             .await;
 
-        if let Some(specialized) = specialized {
+        let content = if let Some(specialized) = specialized {
             html! {
                 (specialized)
                 (generic)
             }
         } else {
-            let module_display_name = self.get_module_display_name(module_id).await;
             html! {
                 header {
-                    h1 { (module_display_name) }
+                    h1 { (display_name.unwrap_or(&title)) }
                 }
                 (generic)
             }
-        }
+        };
+        Some((title, content))
     }
 }

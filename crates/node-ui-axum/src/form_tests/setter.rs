@@ -1,6 +1,6 @@
 //! Real handler responses with isolated modules, synthetic secrets and tracing.
 
-mod api;
+pub(super) mod api;
 mod module;
 
 use std::collections::BTreeMap;
