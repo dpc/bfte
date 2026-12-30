@@ -13,3 +13,6 @@ redb-bincode = { workspace = true }
 snafu = { workspace = true }
 tokio = { workspace = true, features = ["fs"] }
 tracing = { workspace = true }
+
+[dev-dependencies]
+bfte-util-db = { workspace = true }

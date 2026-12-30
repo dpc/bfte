@@ -21,10 +21,13 @@ The crate provides transaction contexts that wrap database operations:
 - **Error Handling** - comprehensive error types and recovery
 
 ### Table Management
-Tables are defined using the `def_table!` macro:
+Use `def_table!` to define a table by name, key type, and value type.
+
 ```rust
+use bfte_util_db::def_table;
+
 def_table! {
     /// Table documentation
-    table_name: KeyType => ValueType
+    table_name: u64 => String
 }
 ```

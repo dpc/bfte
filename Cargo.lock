@@ -484,6 +484,7 @@ name = "bfte-db"
 version = "0.1.0"
 dependencies = [
  "bfte-util-array-type",
+ "bfte-util-db",
  "bfte-util-error",
  "redb-bincode",
  "snafu",
