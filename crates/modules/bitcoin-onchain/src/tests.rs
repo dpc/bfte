@@ -529,6 +529,7 @@ async fn acceptance_preserves_a_different_local_pending_tip() {
     for peer in [1, 2, 3] {
         setup.vote(peer, tip(100, 1)).await;
     }
+    assert_eq!(setup.module.get_consensus_tip().await, Some(tip(100, 1)));
     assert_eq!(setup.proposals(), [pending]);
     assert!(!setup.observe(pending).await);
     assert_eq!(setup.proposals(), [pending]);
