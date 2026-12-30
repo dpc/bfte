@@ -5,7 +5,9 @@ use axum::extract::rejection::FormRejection;
 use axum::http::Request;
 use bfte_consensus_core::module::ModuleId;
 
-use super::{MetaValue, MetaVoteForm, VoteRetry, render_approval_value, render_vote_form};
+use super::{
+    MetaValue, MetaVoteForm, VoteRetry, display_meta_value, render_approval_value, render_vote_form,
+};
 
 #[test]
 fn pending_values_show_size_and_replacement_without_rendering_payload() {
@@ -139,5 +141,32 @@ async fn malformed_hex_stays_distinct_from_decoded_bytes() {
     for input in ["0x1", "0Xabc", "0xzz", "0X\"><&'"] {
         let Form(form) = parse_vote(input).await.expect("readable submitted form");
         assert_eq!(form.value, MetaValue::InvalidHex(input.to_owned()));
+    }
+}
+
+#[tokio::test]
+async fn displayed_values_are_distinct_and_can_be_voted_for() {
+    let values: &[(&[u8], &str)] = &[
+        (b"0xff", "0x30786666"),
+        (b"\xff", "0xff"),
+        (b"", "0x"),
+        (b"0x", "0x3078"),
+        (b"0X", "0x3058"),
+        (b"0Xbad", "0x3058626164"),
+        (b"ordinary text &<>", "ordinary text &<>"),
+        (b" a", "0x2061"),
+        (b"a ", "0x6120"),
+        (b"a b", "a b"),
+        (b"a  b", "0x61202062"),
+        (b"a\tb", "0x610962"),
+        (b"a\nb", "0x610a62"),
+        (b"\0\x7f", "0x007f"),
+        ("café".as_bytes(), "0x636166c3a9"),
+    ];
+    for (value, label) in values {
+        let displayed = display_meta_value(value);
+        assert_eq!(displayed, *label);
+        let Form(form) = parse_vote(&displayed).await.expect("valid displayed vote");
+        assert_eq!(form.value, MetaValue::Bytes((*value).into()));
     }
 }

@@ -30,6 +30,23 @@ fn render_approval_value(value: &[u8]) -> maud::Markup {
     }
 }
 
+/// Display an unambiguous value that can be pasted into the vote editor.
+fn display_meta_value(value: &[u8]) -> Cow<'_, str> {
+    if let Ok(text) = std::str::from_utf8(value)
+        && !text.is_empty()
+        && !text.starts_with("0x")
+        && !text.starts_with("0X")
+        && !text.starts_with(' ')
+        && !text.ends_with(' ')
+        && !text.contains("  ")
+        && value.iter().all(|byte| (b' '..=b'~').contains(byte))
+    {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(format!("0x{}", hex::encode(value)))
+    }
+}
+
 fn render_pending_values(module_id: ModuleId, pending: &BTreeMap<u8, Arc<[u8]>>) -> maud::Markup {
     html! {
         section {
@@ -136,11 +153,7 @@ impl UiState {
                                 tr {
                                     td { (format!("{}", key)) }
                                     td {
-                                        @if let Ok(s) = std::str::from_utf8(value) {
-                                            (s)
-                                        } @else {
-                                            (format!("0x{}", hex::encode(value.as_ref())))
-                                        }
+                                        (display_meta_value(value).as_ref())
                                     }
                                 }
                             }
@@ -194,11 +207,7 @@ impl UiState {
                     h2 { "Current Consensus Value" }
                     div class="callout" {
                         strong { "Value: " }
-                        @if let Ok(s) = std::str::from_utf8(current_value) {
-                            (s)
-                        } @else {
-                            (format!("0x{}", hex::encode(current_value.as_ref())))
-                        }
+                        (display_meta_value(current_value).as_ref())
                     }
                 }
             }
@@ -231,11 +240,7 @@ impl UiState {
                                         }
                                     }
                                     td {
-                                        @if let Ok(s) = std::str::from_utf8(value) {
-                                            (s)
-                                        } @else {
-                                            (format!("0x{}", hex::encode(value.as_ref())))
-                                        }
+                                        (display_meta_value(value).as_ref())
                                     }
                                 }
                             }
