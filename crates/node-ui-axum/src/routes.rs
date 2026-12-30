@@ -1,5 +1,7 @@
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post};
+use bfte_consensus_core::proposal::PROPOSAL_PAYLOAD_BYTES_LIMIT;
 
 use crate::state::ArcUiState;
 use crate::{
@@ -16,6 +18,9 @@ pub(crate) mod invite;
 pub(crate) mod login;
 pub(crate) mod module;
 pub(crate) mod secret_unlock;
+
+// The single field can expand to three URL-encoded bytes per value byte.
+const META_VOTE_FORM_BYTES_LIMIT: usize = "value=".len() + 3 * PROPOSAL_PAYLOAD_BYTES_LIMIT;
 
 pub(crate) fn make_router() -> Router<ArcUiState> {
     Router::new()
@@ -42,7 +47,11 @@ pub(crate) fn make_router() -> Router<ArcUiState> {
             ROUTE_MODULE_META_KEY_REDIRECT,
             get(module::meta::get_meta_key_redirect),
         )
-        .route(ROUTE_MODULE_META_VOTE, post(module::meta::post_meta_vote))
+        .route(
+            ROUTE_MODULE_META_VOTE,
+            post(module::meta::post_meta_vote)
+                .layer(DefaultBodyLimit::max(META_VOTE_FORM_BYTES_LIMIT)),
+        )
         .route(
             ROUTE_MODULE_SET_UI_VALUE,
             post(module::generic::post_set_ui_value),

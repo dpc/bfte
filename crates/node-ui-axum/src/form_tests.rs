@@ -2,6 +2,7 @@
 
 mod api;
 mod login;
+mod meta_vote;
 mod module_page;
 mod setter;
 
