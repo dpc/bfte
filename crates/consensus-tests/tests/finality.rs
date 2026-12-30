@@ -705,6 +705,12 @@ async fn delayed_certificate_has_independent_cursor() -> BoxedErrorResult<()> {
     let client = fixture.node(None).await?;
     let (page, _) = server.finality_evidence(request(None, None, 32)).await;
     assert_eq!(page.updates.len(), 2);
+    let (empty, missing_bridge) = server
+        .finality_evidence(request(Some(BlockRound::ZERO), None, 1))
+        .await;
+    assert!(empty.updates.is_empty());
+    assert!(empty.certificates.is_empty());
+    assert!(!missing_bridge);
     client
         .process_finality_vote_update_response(fixture.keys[0].pubkey(), page)
         .await?;

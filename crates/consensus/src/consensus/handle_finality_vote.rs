@@ -250,7 +250,6 @@ impl Consensus {
                         let (key, vote) = entry?;
                         let round = key.value();
                         if request.before <= round {
-                            later = true;
                             break;
                         }
                         records.entry(round).or_insert((Some(vote.value()), None));
