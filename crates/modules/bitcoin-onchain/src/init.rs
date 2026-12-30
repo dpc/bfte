@@ -5,7 +5,6 @@ use async_trait::async_trait;
 use bfte_consensus_core::module::ModuleKind;
 use bfte_consensus_core::ver::{ConsensusVersion, ConsensusVersionMajor, ConsensusVersionMinor};
 use bfte_db::error::DbResult;
-use bfte_module::kinds::MODULE_KIND_ACCOUNTING;
 use bfte_module::module::db::ModuleWriteTransactionCtx;
 use bfte_module::module::{
     IModule, IModuleInit, ModuleInitArgs, ModuleInitResult, UnsupportedVersionSnafu,
@@ -45,10 +44,6 @@ impl IModuleInit for BitcoinOnchainModuleInit {
 
     fn display_name(&self) -> &str {
         &self.display_name
-    }
-
-    fn dependencies(&self) -> Vec<ModuleKind> {
-        vec![MODULE_KIND_ACCOUNTING]
     }
 
     fn supported_versions(&self) -> BTreeMap<ConsensusVersionMajor, ConsensusVersionMinor> {
