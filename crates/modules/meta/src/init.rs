@@ -64,7 +64,8 @@ impl IModuleInit for MetaModuleInit {
             .write_with_expect(|dbtx| MetaModule::init_db_tx(dbtx, args.module_consensus_version))
             .await;
 
-        let module = MetaModule::new(args.module_consensus_version, args.db, args.peer_pubkey);
+        let module =
+            MetaModule::new(args.module_consensus_version, args.db, args.peer_pubkey).await;
 
         Ok(Arc::new(module))
     }

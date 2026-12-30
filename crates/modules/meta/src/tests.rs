@@ -43,10 +43,9 @@ async fn oversized_submissions_preserve_pending_and_legacy_values_remain_replace
             Ok(())
         })
         .await;
-    let restarted = MetaModule::new(module.version, module.db, peer);
-    restarted.refresh_consensus_proposals().await;
+    let restarted = MetaModule::new(module.version, module.db, peer).await;
     assert_eq!(restarted.get_pending_proposals().await[&KEY], oversized);
-    let rx = restarted.propose_citems_rx().await.unwrap();
+    let mut rx = restarted.propose_citems_rx().await.unwrap();
     assert!(!rx.borrow().is_empty());
     restarted
         .propose_key_value(KEY, b"replacement".as_slice().into())
@@ -56,7 +55,12 @@ async fn oversized_submissions_preserve_pending_and_legacy_values_remain_replace
         &*restarted.get_pending_proposals().await[&KEY],
         b"replacement"
     );
-    assert_proposal(&rx.borrow(), b"replacement");
+    assert_proposal(&rx.borrow_and_update(), b"replacement");
+    assert_proposal(
+        &restarted.propose_citems_rx().await.unwrap().borrow(),
+        b"replacement",
+    );
+    assert!(!rx.has_changed().unwrap());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -107,7 +111,6 @@ async fn removal_rechecks_updates_using_only_surviving_votes() {
                 .await
                 .is_empty()
         );
-        module.refresh_consensus_proposals().await;
         assert!(
             module
                 .propose_citems_rx()
@@ -208,6 +211,8 @@ async fn removal_rechecks_multiple_unset_keys_in_one_transaction() {
         })
         .await;
     assert!(module.get_consensus_values().await.is_empty());
+    let rx = module.propose_citems_rx().await.unwrap();
+    assert_eq!(rx.borrow().len(), 3);
     module
         .db
         .write_with_expect_falliable(|tx| {
@@ -222,6 +227,10 @@ async fn removal_rechecks_multiple_unset_keys_in_one_transaction() {
         })
         .await
         .unwrap();
+    assert!(matches!(
+        sole_item(&rx.borrow()),
+        MetaCitem::ApproveVote { key: 9, .. }
+    ));
     let values = module.get_consensus_values().await;
     assert_eq!(values.len(), 2);
     for key in [7, 8] {
@@ -256,7 +265,7 @@ async fn module(peer: PeerPubkey) -> MetaModule {
     let version = ConsensusVersion::new(0, 0);
     db.write_with_expect(|tx| MetaModule::init_db_tx(tx, version))
         .await;
-    MetaModule::new(version, db, peer)
+    MetaModule::new(version, db, peer).await
 }
 
 fn proposal(value: &[u8]) -> MetaCitem {

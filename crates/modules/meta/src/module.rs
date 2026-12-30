@@ -33,18 +33,25 @@ pub struct MetaModule {
     pub(crate) db: ModuleDatabase,
     #[allow(dead_code)]
     pub(crate) peer_pubkey: PeerPubkey,
-    pub(crate) propose_citems_rx: watch::Receiver<Vec<CItemRaw>>,
     pub(crate) propose_citems_tx: watch::Sender<Vec<CItemRaw>>,
 }
 
 impl MetaModule {
-    pub fn new(version: ConsensusVersion, db: ModuleDatabase, peer_pubkey: PeerPubkey) -> Self {
-        let (propose_citems_tx, propose_citems_rx) = watch::channel(vec![]);
+    /// Load pending work from the initialized module tables before serving
+    /// subscribers.
+    pub async fn new(
+        version: ConsensusVersion,
+        db: ModuleDatabase,
+        peer_pubkey: PeerPubkey,
+    ) -> Self {
+        let initial = db
+            .read_with_expect(|tx| Self::proposals(tx, peer_pubkey))
+            .await;
+        let (propose_citems_tx, _) = watch::channel(initial);
         Self {
             version,
             db,
             peer_pubkey,
-            propose_citems_rx,
             propose_citems_tx,
         }
     }
@@ -124,10 +131,10 @@ impl MetaModule {
             .write_with_expect(|dbtx| {
                 let mut tbl = dbtx.open_table(&tables::pending_proposals::TABLE)?;
                 tbl.insert(&key, &value)?;
-                Ok(())
+                drop(tbl);
+                self.publish_on_commit(dbtx)
             })
             .await;
-        self.refresh_consensus_proposals().await;
         Ok(())
     }
 
@@ -148,18 +155,18 @@ impl MetaModule {
             .await
     }
 
-    pub(crate) async fn refresh_consensus_proposals(&self) {
-        let proposals = self
-            .db
-            .read_with_expect(|dbtx| self.refresh_consensus_proposals_dbtx(dbtx))
-            .await;
-
-        self.propose_citems_tx.send_replace(proposals);
+    fn publish_on_commit(&self, dbtx: &ModuleWriteTransactionCtx) -> DbResult<()> {
+        let proposals = Self::proposals(dbtx, self.peer_pubkey)?;
+        let tx = self.propose_citems_tx.clone();
+        dbtx.on_commit(move || {
+            tx.send_replace(proposals);
+        });
+        Ok(())
     }
 
-    pub(crate) fn refresh_consensus_proposals_dbtx<'dbtx>(
-        &self,
+    fn proposals<'dbtx>(
         dbtx: &impl ModuleReadableTransaction<'dbtx>,
+        peer_pubkey: PeerPubkey,
     ) -> DbResult<Vec<CItemRaw>> {
         let mut proposals = vec![];
 
@@ -173,7 +180,7 @@ impl MetaModule {
             let value = value.value();
 
             // Check if we already have the same vote for this key
-            let should_propose = match votes_tbl.get(&(key, self.peer_pubkey))? {
+            let should_propose = match votes_tbl.get(&(key, peer_pubkey))? {
                 Some(existing_vote) => existing_vote.value() != value,
                 None => true, // No existing vote, so we should propose
             };
@@ -371,8 +378,7 @@ impl MetaModule {
 #[async_trait]
 impl IModule for MetaModule {
     async fn propose_citems_rx(&self) -> Option<watch::Receiver<Vec<CItemRaw>>> {
-        self.refresh_consensus_proposals().await;
-        Some(self.propose_citems_rx.clone())
+        Some(self.propose_citems_tx.subscribe())
     }
 
     fn process_citem(
@@ -404,14 +410,7 @@ impl IModule for MetaModule {
             ),
         }?;
 
-        // Refresh proposals after processing
-        let proposals = self.refresh_consensus_proposals_dbtx(dbtx)?;
-        let tx = self.propose_citems_tx.clone();
-
-        dbtx.on_commit(move || {
-            tx.send_replace(proposals);
-        });
-
+        self.publish_on_commit(dbtx)?;
         Ok(res)
     }
 
@@ -439,17 +438,12 @@ impl IModule for MetaModule {
         peer_set: &PeerSet,
         effects: &[ModuleCItemEffect],
     ) -> DbTxResult<(), Whatever> {
-        for effect in effects {
-            // Only process effects from the consensus-ctrl module (peer management)
-            if effect.module_kind() != bfte_module_consensus_ctrl::KIND {
-                continue;
-            }
-
-            // Handle RemovePeerEffect
-            if RemovePeerEffect::matches(effect.inner()) {
-                // A peer was removed, recheck if existing votes can now reach consensus
-                self.recheck_consensus_after_peer_removal(dbtx, peer_set)?;
-            }
+        if effects.iter().any(|effect| {
+            effect.module_kind() == bfte_module_consensus_ctrl::KIND
+                && RemovePeerEffect::matches(effect.inner())
+        }) {
+            self.recheck_consensus_after_peer_removal(dbtx, peer_set)?;
+            self.publish_on_commit(dbtx)?;
         }
 
         Ok(())

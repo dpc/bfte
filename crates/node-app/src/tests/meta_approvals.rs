@@ -96,7 +96,9 @@ async fn check_rejected_meta_item(oversized_claim: bool) {
         ))
         .await
         .unwrap();
-    let meta = MetaModule::new(version, ModuleDatabase::new(MODULE_ID, db.clone()), b);
+    let meta = (inner.as_ref() as &dyn std::any::Any)
+        .downcast_ref::<MetaModule>()
+        .unwrap();
     let modules = SharedModules::new();
     modules.write().await.insert(
         MODULE_ID,
@@ -105,7 +107,9 @@ async fn check_rejected_meta_item(oversized_claim: bool) {
                 kind: bfte_module_meta::KIND,
                 version,
             },
-            inner: Arc::new(RollbackProbe { inner }),
+            inner: Arc::new(RollbackProbe {
+                inner: inner.clone(),
+            }),
         },
     );
     meta_db(&db)
@@ -291,10 +295,12 @@ async fn check_peer_removal(existing_value: bool) {
                 kind: bfte_module_meta::KIND,
                 version,
             },
-            inner,
+            inner: inner.clone(),
         },
     );
-    let meta = MetaModule::new(version, meta_db(&db), d);
+    let meta = (inner.as_ref() as &dyn std::any::Any)
+        .downcast_ref::<MetaModule>()
+        .unwrap();
     let payload = BlockPayloadRaw::encode_citems(&[]);
     let header = BlockHeader::builder()
         .round(BlockRound::ZERO)
