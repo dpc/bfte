@@ -33,6 +33,13 @@ impl ops::DerefMut for WriteTransactionCtx {
 }
 
 impl WriteTransactionCtx {
+    /// Registers a hook that runs synchronously after a successful commit.
+    ///
+    /// Hooks run in commit order under a database-wide lock. Keep them brief,
+    /// nonblocking, and nonpanicking. A hook must not perform or synchronously
+    /// wait for a write to the same database, even indirectly through a module
+    /// or worker. Signal follow-up work without waiting for it, or write after
+    /// the enclosing write call returns.
     pub fn on_commit(&self, f: impl FnOnce() + 'static) {
         self.on_commit
             .lock()

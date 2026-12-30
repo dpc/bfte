@@ -13,7 +13,11 @@ This crate provides a high-level interface over the `redb-bincode` database, off
 The crate provides transaction contexts that wrap database operations:
 - **ReadTransaction** - for read-only database access
 - **WriteTransactionCtx** - for transactional updates
-  - Notably supports emitting side-effects after transaction is successfully committed, using `on_commit` method
+  - `on_commit` hooks run synchronously after a successful commit, in commit
+    order under a database-wide lock. Keep them brief, nonblocking, and
+    nonpanicking. Never write to the same database or wait for such a write
+    from a hook, even indirectly. Signal follow-up work without waiting, or
+    write after the enclosing write call returns.
 - **Error Handling** - comprehensive error types and recovery
 
 ### Table Management
