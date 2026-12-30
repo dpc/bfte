@@ -1,4 +1,3 @@
-mod logging;
 mod opts;
 
 use std::collections::BTreeMap;
@@ -28,6 +27,10 @@ use tracing::info;
 #[allow(dead_code)]
 const LOG_TARGET: &str = "bfte::bin";
 
+/// Builds and runs the BFTE CLI with the caller's modules.
+///
+/// Configure tracing before calling the builder's `run()` method. Enable
+/// `bfte=info` to see the UI bind address and any temporary UI password.
 pub struct Bfte {
     _something: u32,
 }
@@ -149,8 +152,6 @@ impl Bfte {
             Arc<dyn IModuleInit + Send + Sync>,
         >,
     ) -> WhateverResult<()> {
-        logging::init_logging()?;
-
         let _ = modules_inits
             .insert(
                 bfte_module_consensus_ctrl::KIND,

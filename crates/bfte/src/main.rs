@@ -1,3 +1,5 @@
+mod logging;
+
 use std::sync::Arc;
 
 use bfte::Bfte;
@@ -9,6 +11,8 @@ use bfte_util_error::WhateverResult;
 #[tokio::main]
 #[snafu::report]
 async fn main() -> WhateverResult<()> {
+    logging::init_logging()?;
+
     Bfte::builder()
         .with_module_init(Arc::new(MetaModuleInit::new()))
         .with_module_init(Arc::new(AccountingModuleInit))
