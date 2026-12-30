@@ -157,6 +157,7 @@ async fn invite_pins_latest_finalized_real_block_across_dummy_gaps() {
 #[tokio::test(flavor = "multi_thread")]
 async fn join_preserves_vote_domain_and_excludes_legacy_transport() {
     use iroh::address_lookup::memory::MemoryLookup;
+    use iroh::endpoint::{ConnectError, ConnectingError, ConnectionError, TransportErrorCode};
     use iroh::{Endpoint, RelayMode};
 
     use crate::Node;
@@ -192,8 +193,6 @@ async fn join_preserves_vote_domain_and_excludes_legacy_transport() {
         .await
         .unwrap();
     tokio::time::timeout(Duration::from_secs(10), async {
-        assert!(client.connect(id, b"bfte-p2p-v1").await.is_err());
-
         let db = Arc::new(Database::new_in_memory().await.unwrap());
         assert!(matches!(
             Node::consensus_join_static(db.clone(), &invite, client.clone()).await,
@@ -226,6 +225,21 @@ async fn join_preserves_vote_domain_and_excludes_legacy_transport() {
         assert_eq!(
             pool.connect(key.pubkey()).await.unwrap().alpn(),
             b"bfte-p2p-v2"
+        );
+        let err = client.connect(id, b"bfte-p2p-v1").await.unwrap_err();
+        // TLS alert 120 is no_application_protocol.
+        assert!(
+            matches!(
+                &err,
+                ConnectError::Connecting {
+                    source: ConnectingError::ConnectionError {
+                        source: ConnectionError::ConnectionClosed(close),
+                        ..
+                    },
+                    ..
+                } if close.error_code == TransportErrorCode::crypto(120)
+            ),
+            "expected the peer to reject the legacy ALPN, got {err:?}"
         );
         reopened
             .process_notarized_block_response(
