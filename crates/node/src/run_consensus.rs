@@ -536,6 +536,7 @@ impl Node {
             payload,
         };
 
+        RoundDemand::record_proposal(&self.proposal_cursor, &pending_citems);
         RoundEvent::VoteSelfProposal {
             resp,
             peer_idx: our_peer_idx,

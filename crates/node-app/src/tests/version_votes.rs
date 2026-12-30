@@ -175,7 +175,7 @@ async fn runtime_add_queries_versions_before_notifying_collector_and_unblocks_up
         let weak = app.modules.downgrade();
         let (_finality_tx, finality_rx) = watch::channel(BlockRound::ZERO);
         let (_ack_tx, ack_rx) = watch::channel(BlockRound::ZERO);
-        let waiting = weak.wait_fresh_consensus_proposal(finality_rx, ack_rx);
+        let waiting = weak.wait_fresh_consensus_proposal(finality_rx, ack_rx, None);
         tokio::pin!(waiting);
         assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(waiting.as_mut().poll(cx))).await.is_pending());
         let mut add_notification = weak.get_update_rx();

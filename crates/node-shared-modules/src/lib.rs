@@ -89,10 +89,13 @@ impl WeakSharedModules {
         self.update_rx.clone()
     }
 
+    /// Pack ready snapshots in module order, wrapping after the previous leader
+    /// pick.
     pub async fn wait_fresh_consensus_proposal(
         &self,
         finality_consensus_rx: watch::Receiver<BlockRound>,
         mut node_app_ack_rx: watch::Receiver<BlockRound>,
+        start_after: Option<ModuleId>,
     ) -> Vec<CItem> {
         let mut shared_modules_changed_rx = self.get_update_rx();
         loop {
@@ -108,7 +111,7 @@ impl WeakSharedModules {
             shared_modules_changed_rx.mark_unchanged();
 
             select! {
-                res = self.wait_consensus_proposal() => {
+                res = self.wait_consensus_proposal(start_after) => {
                     break res;
                 }
                 res = shared_modules_changed_rx.changed() => {
@@ -122,55 +125,49 @@ impl WeakSharedModules {
         }
     }
 
-    /// Wait for any of the modules to return proposed citems
-    ///
-    /// This is supposed to get canceled from the outside,
-    /// so just hangs if the modules underneath disappeared.
-    async fn wait_consensus_proposal(&self) -> Vec<CItem> {
-        let arc = self.upgrade_or_hang().await;
+    /// Stay idle until at least one whole item fits or the caller cancels.
+    async fn wait_consensus_proposal(&self, start_after: Option<ModuleId>) -> Vec<CItem> {
+        use tokio_stream::StreamExt as _;
 
-        let mut stream_map: StreamMap<ModuleId, _> = StreamMap::new();
-
-        let read = arc.read().await;
-
-        for (&module_id, module) in read.iter() {
-            let Some(citems_rx) = module.propose_citems_rx().await else {
-                continue;
-            };
-            {
-                let citems = citems_rx.borrow();
-                let selected = select_citems(
-                    citems
-                        .iter()
-                        .map(|citem| CItem::PeerCItem(ModuleDyn::new(module_id, citem.clone()))),
-                );
-                if !selected.is_empty() {
-                    return selected;
+        let mut sources = Vec::new();
+        {
+            let arc = self.upgrade_or_hang().await;
+            let read = arc.read().await;
+            for (&id, module) in read.iter() {
+                if let Some(rx) = module.propose_citems_rx().await {
+                    sources.push((id, rx));
                 }
             }
-            stream_map.insert(
-                module_id,
-                WatchStream::new(citems_rx).filter(|v| !v.is_empty()),
-            );
+        }
+        if let Some(last) = start_after {
+            let split = sources.partition_point(|(id, _)| *id <= last);
+            sources.rotate_left(split);
         }
 
-        // Important; We don't want to be holding the lock. Big part of why
-        // `propose_citems_rx` returns watch channels - so we can wait on them
-        // and detect modules being distroyed from undrneath as well.
-        drop(read);
-
-        use tokio_stream::StreamExt as _;
-        while let Some((module_id, citems)) = stream_map.next().await {
-            let selected = select_citems(
-                citems
-                    .iter()
-                    .map(|citem| CItem::PeerCItem(ModuleDyn::new(module_id, citem.clone()))),
-            );
+        let mut changes = StreamMap::new();
+        loop {
+            let selected = select_citems(sources.iter_mut().flat_map(|(id, rx)| {
+                let id = *id;
+                rx.borrow_and_update()
+                    .clone()
+                    .into_iter()
+                    .map(move |item| CItem::PeerCItem(ModuleDyn::new(id, item)))
+            }));
             if !selected.is_empty() {
                 return selected;
             }
+
+            // Clone the versions seen by the initial scan. Any notification
+            // wakes the whole scan, not just the module that won the race.
+            if changes.is_empty() {
+                for (id, rx) in &sources {
+                    changes.insert(*id, WatchStream::from_changes(rx.clone()));
+                }
+            }
+            if changes.next().await.is_none() {
+                future::pending().await
+            }
         }
-        future::pending().await
     }
 
     async fn upgrade_or_hang(&self) -> Arc<RwLock<BTreeMap<ModuleId, DynModuleWithConfig>>> {

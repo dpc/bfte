@@ -12,6 +12,7 @@ use bfte_consensus_core::block::BlockRound;
 use bfte_consensus_core::citem::transaction::Transaction;
 use bfte_consensus_core::consensus_params::ConsensusParams;
 use bfte_consensus_core::federation_id::FederationId;
+use bfte_consensus_core::module::ModuleId;
 use bfte_consensus_core::peer::PeerPubkey;
 use bfte_consensus_core::peer_set::{InvalidPeerSet, PeerSet};
 use bfte_consensus_core::timestamp::Timestamp;
@@ -76,6 +77,9 @@ pub struct Node {
     /// Block round acknowledged by the node app processing
     pub(crate) node_app_ack_rx: watch::Receiver<BlockRound>,
     pub(crate) node_app_ack_tx: watch::Sender<BlockRound>,
+
+    /// First module packed in our previous local module proposal.
+    pub(crate) proposal_cursor: std::sync::Mutex<Option<ModuleId>>,
 
     pub(crate) pending_transactions_rx: watch::Receiver<Vec<Transaction>>,
     pub(crate) pending_transactions_tx: watch::Sender<Vec<Transaction>>,
@@ -264,6 +268,7 @@ impl Node {
                 shared_modules: std::sync::Mutex::new(Some(shared_modules)),
                 node_app_ack_rx,
                 node_app_ack_tx,
+                proposal_cursor: Default::default(),
                 pending_transactions_rx,
                 pending_transactions_tx,
             }

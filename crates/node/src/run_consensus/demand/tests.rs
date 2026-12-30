@@ -52,6 +52,7 @@ impl Fixture {
             demand: RoundDemand {
                 consensus: consensus.into(),
                 modules: modules.downgrade(),
+                start_after: None,
                 ack: ack_rx,
                 transactions: tx_rx,
             },
@@ -197,12 +198,12 @@ async fn round_pacing_stops_at_exclusive_committee_limit() {
     assert!(next.as_mut().poll(&mut cx).is_pending());
 }
 
-struct ReadyModule;
+struct ReadyModule(usize);
 
 #[async_trait::async_trait]
 impl IModule for ReadyModule {
     async fn propose_citems_rx(&self) -> Option<watch::Receiver<Vec<CItemRaw>>> {
-        Some(watch::channel(vec![CItemRaw(vec![42; 600_000].into())]).1)
+        Some(watch::channel(vec![CItemRaw(vec![42; self.0].into())]).1)
     }
 }
 
@@ -225,16 +226,7 @@ async fn queued_transactions_use_space_after_ready_module_items() {
         [CItem::Transaction(_)]
     ));
 
-    f.modules.write().await.insert(
-        ModuleId::new(1),
-        DynModuleWithConfig {
-            config: ModuleConfig {
-                kind: ModuleKind::new(1),
-                version: ConsensusVersion::new(0, 0),
-            },
-            inner: Arc::new(ReadyModule),
-        },
-    );
+    install_ready(&f, 1, 600_000).await;
     assert!(matches!(
         proposal().await.as_slice(),
         [CItem::PeerCItem(_), CItem::Transaction(_)]
@@ -243,4 +235,51 @@ async fn queued_transactions_use_space_after_ready_module_items() {
     f.transactions.send_replace(vec![transaction(600_000)]);
     assert!(matches!(proposal().await.as_slice(), [CItem::PeerCItem(_)]));
     assert_eq!(f.transactions.borrow().len(), 1);
+}
+
+async fn install_ready(f: &Fixture, id: u32, size: usize) {
+    f.modules.write().await.insert(
+        ModuleId::new(id),
+        DynModuleWithConfig {
+            config: ModuleConfig {
+                kind: ModuleKind::new(id),
+                version: ConsensusVersion::new(0, 0),
+            },
+            inner: Arc::new(ReadyModule(size)),
+        },
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn skipped_large_module_gets_next_leader_pick_despite_timeout_probes() {
+    let mut f = Fixture::new().await;
+    install_ready(&f, 0, 600_000).await;
+    install_ready(&f, 1, 600_000).await;
+    install_ready(&f, 2, 42).await;
+    let cursor = std::sync::Mutex::new(None);
+    let round = BlockRound::ZERO;
+    for expected in [[0, 2], [1, 2], [2, 0], [0, 2]] {
+        f.demand.start_after = *cursor.lock().unwrap();
+        timeout(
+            Duration::from_secs(1),
+            f.demand.wait_for_timeout_trigger(round),
+        )
+        .await
+        .unwrap();
+        let items = timeout(
+            Duration::from_secs(1),
+            f.demand.wait_for_proposal_items(round),
+        )
+        .await
+        .unwrap();
+        let ids = items
+            .iter()
+            .map(|item| match item {
+                CItem::PeerCItem(module) => module.module_id(),
+                _ => panic!("unexpected transaction"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(ids, expected.map(ModuleId::new));
+        RoundDemand::record_proposal(&cursor, &items);
+    }
 }

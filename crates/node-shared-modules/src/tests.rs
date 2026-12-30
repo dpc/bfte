@@ -47,7 +47,7 @@ async fn unfit_module_does_not_hide_fit_module_or_consume_snapshots() {
     let oversized = install(&modules, 0, vec![item(RPC_MESSAGE_BYTES_LIMIT)]).await;
     let fit = install(&modules, 1, vec![item(600_000), item(600_000), item(42)]).await;
     let weak = modules.downgrade();
-    let selected = tokio::time::timeout(Duration::from_secs(1), weak.wait_consensus_proposal())
+    let selected = tokio::time::timeout(Duration::from_secs(1), weak.wait_consensus_proposal(None))
         .await
         .unwrap();
     assert_eq!(selected.len(), 2);
@@ -63,7 +63,7 @@ async fn all_unfit_waits_and_replacement_wakes_without_recreating_subscription()
     let modules = SharedModules::new();
     let tx = install(&modules, 0, vec![item(RPC_MESSAGE_BYTES_LIMIT)]).await;
     let weak = modules.downgrade();
-    let waiting = weak.wait_consensus_proposal();
+    let waiting = weak.wait_consensus_proposal(None);
     tokio::pin!(waiting);
     assert!(
         tokio::time::timeout(Duration::from_millis(20), &mut waiting)
@@ -76,4 +76,42 @@ async fn all_unfit_waits_and_replacement_wakes_without_recreating_subscription()
         .unwrap();
     assert_eq!(selected.len(), 1);
     assert_eq!(tx.borrow().len(), 1);
+}
+
+#[tokio::test]
+async fn packs_all_ready_modules_on_wake_and_initial_scan() {
+    let modules = SharedModules::new();
+    let a = install(&modules, 1, vec![]).await;
+    let b = install(&modules, 3, vec![]).await;
+    let weak = modules.downgrade();
+    let waiting = weak.wait_consensus_proposal(None);
+    tokio::pin!(waiting);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), &mut waiting)
+            .await
+            .is_err()
+    );
+    a.send_replace(vec![item(42)]);
+    b.send_replace(vec![item(43)]);
+    let selected = tokio::time::timeout(Duration::from_secs(1), waiting)
+        .await
+        .unwrap();
+    let ids = |items: Vec<CItem>| {
+        items
+            .into_iter()
+            .map(|item| match item {
+                CItem::PeerCItem(module) => module.module_id(),
+                _ => panic!("unexpected transaction"),
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(selected), [1, 3].map(ModuleId::new));
+
+    let rotated = tokio::time::timeout(
+        Duration::from_secs(1),
+        weak.wait_consensus_proposal(Some(ModuleId::new(2))),
+    )
+    .await
+    .unwrap();
+    assert_eq!(ids(rotated), [3, 1].map(ModuleId::new));
 }

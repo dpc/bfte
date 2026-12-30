@@ -8,6 +8,7 @@ use bfte_consensus::consensus::Consensus;
 use bfte_consensus_core::block::BlockRound;
 use bfte_consensus_core::citem::CItem;
 use bfte_consensus_core::citem::transaction::Transaction;
+use bfte_consensus_core::module::ModuleId;
 use bfte_consensus_core::proposal::check_citem;
 use bfte_node_shared_modules::WeakSharedModules;
 use bfte_util_core::is_env_var_set;
@@ -26,6 +27,8 @@ pub(super) struct RoundDemand {
     consensus: Arc<Consensus>,
     /// Local module proposals.
     modules: WeakSharedModules,
+    /// Read-only priority snapshot, including for timeout probes.
+    start_after: Option<ModuleId>,
     /// Completed application effects, including parameter schedules.
     ack: watch::Receiver<BlockRound>,
     /// Pending local transactions.
@@ -38,8 +41,17 @@ impl RoundDemand {
         Self {
             consensus: node.consensus().clone(),
             modules: node.weak_shared_modules.clone(),
+            start_after: *node.proposal_cursor.lock().unwrap(),
             ack: node.node_app_ack_rx.clone(),
             transactions: node.pending_transactions_rx.clone(),
+        }
+    }
+
+    /// Advance past the first pick, not the last: small trailing items
+    /// could otherwise keep a skipped large module behind the same winner.
+    pub(super) fn record_proposal(cursor: &std::sync::Mutex<Option<ModuleId>>, items: &[CItem]) {
+        if let Some(CItem::PeerCItem(first)) = items.first() {
+            *cursor.lock().unwrap() = Some(first.module_id());
         }
     }
 
@@ -84,7 +96,7 @@ impl RoundDemand {
             tokio::select! {
                 biased;
                 Ok(()) = finality.changed() => continue,
-                items = self.modules.wait_fresh_consensus_proposal(module_finality, self.ack.clone()) => return items,
+                items = self.modules.wait_fresh_consensus_proposal(module_finality, self.ack.clone(), self.start_after) => return items,
                 Ok(_) = transactions.wait_for(|txs| eligible(txs)) => return vec![],
                 _ = async {
                     sleep(Duration::from_millis(1)).await;
