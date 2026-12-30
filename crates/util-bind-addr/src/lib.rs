@@ -4,7 +4,10 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-/// Bind address that can be either a TCP socket or Unix socket
+/// Bind address that can be either a TCP socket or Unix socket.
+///
+/// Text input accepts a numeric socket address or a Unix path containing `/`.
+/// Use `./ui.sock` for a socket in the current directory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BindAddr {
     Tcp(SocketAddr),
@@ -15,13 +18,15 @@ impl FromStr for BindAddr {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        // First try to parse as SocketAddr
         if let Ok(socket_addr) = s.parse::<SocketAddr>() {
             return Ok(BindAddr::Tcp(socket_addr));
         }
 
-        // If that fails, treat as a path
-        Ok(BindAddr::Unix(PathBuf::from(s)))
+        if s.contains('/') {
+            return Ok(BindAddr::Unix(PathBuf::from(s)));
+        }
+
+        Err("expected numeric IP:PORT or [IPv6]:PORT, or a Unix socket path containing '/' (e.g. ./ui.sock)".into())
     }
 }
 
@@ -40,14 +45,40 @@ mod tests {
 
     #[test]
     fn test_parse_tcp() {
-        let addr: BindAddr = "127.0.0.1:8080".parse().unwrap();
-        assert!(matches!(addr, BindAddr::Tcp(_)));
+        for input in ["127.0.0.1:8080", "[::1]:6910"] {
+            assert_eq!(
+                input.parse::<BindAddr>().unwrap(),
+                BindAddr::Tcp(input.parse().unwrap())
+            );
+        }
     }
 
     #[test]
     fn test_parse_unix() {
-        let addr: BindAddr = "/tmp/socket".parse().unwrap();
-        assert!(matches!(addr, BindAddr::Unix(_)));
+        for input in ["/tmp/socket", "tmp/ui.sock", "./127.0.0.1:65536"] {
+            assert_eq!(
+                input.parse::<BindAddr>().unwrap(),
+                BindAddr::Unix(PathBuf::from(input))
+            );
+        }
+    }
+
+    #[test]
+    fn test_parse_invalid() {
+        for input in [
+            "127.0.0.1:65536",
+            "127.0.0.1:http",
+            "::1:6910",
+            "127.0.0.1",
+            "::1",
+            "6910",
+            "localhost",
+            "localhost:6910",
+            "ui.sock",
+            "",
+        ] {
+            assert!(input.parse::<BindAddr>().is_err(), "{input:?}");
+        }
     }
 
     #[test]
