@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use bfte_consensus_core::bincode::RPC_MESSAGE_BYTES_LIMIT;
@@ -9,11 +10,14 @@ use super::*;
 
 struct TestModule {
     proposals: watch::Receiver<Vec<CItemRaw>>,
+    /// Number of times callers request the proposal receiver.
+    receiver_requests: Arc<AtomicUsize>,
 }
 
 #[async_trait::async_trait]
 impl IModule for TestModule {
     async fn propose_citems_rx(&self) -> Option<watch::Receiver<Vec<CItemRaw>>> {
+        self.receiver_requests.fetch_add(1, Ordering::Relaxed);
         Some(self.proposals.clone())
     }
 }
@@ -22,8 +26,9 @@ async fn install(
     modules: &SharedModules,
     id: u32,
     items: Vec<CItemRaw>,
-) -> watch::Sender<Vec<CItemRaw>> {
+) -> (watch::Sender<Vec<CItemRaw>>, Arc<AtomicUsize>) {
     let (tx, proposals) = watch::channel(items);
+    let receiver_requests = Arc::new(AtomicUsize::new(0));
     modules.write().await.insert(
         ModuleId::new(id),
         DynModuleWithConfig {
@@ -31,10 +36,13 @@ async fn install(
                 kind: ModuleKind::new(id),
                 version: ConsensusVersion::new(0, 0),
             },
-            inner: Arc::new(TestModule { proposals }),
+            inner: Arc::new(TestModule {
+                proposals,
+                receiver_requests: Arc::clone(&receiver_requests),
+            }),
         },
     );
-    tx
+    (tx, receiver_requests)
 }
 
 fn item(bytes: usize) -> CItemRaw {
@@ -44,11 +52,11 @@ fn item(bytes: usize) -> CItemRaw {
 #[tokio::test]
 async fn unfit_module_does_not_hide_fit_module_or_consume_snapshots() {
     let modules = SharedModules::new();
-    let oversized = install(&modules, 0, vec![item(RPC_MESSAGE_BYTES_LIMIT)]).await;
+    let (oversized, _) = install(&modules, 0, vec![item(RPC_MESSAGE_BYTES_LIMIT)]).await;
     let first = item(600_000);
     let skipped = CItemRaw(vec![43; 600_000].into());
     let last = item(42);
-    let fit = install(&modules, 1, vec![first.clone(), skipped, last.clone()]).await;
+    let (fit, _) = install(&modules, 1, vec![first.clone(), skipped, last.clone()]).await;
     let weak = modules.downgrade();
     let selected = tokio::time::timeout(Duration::from_secs(1), weak.wait_consensus_proposal(None))
         .await
@@ -71,7 +79,7 @@ async fn unfit_module_does_not_hide_fit_module_or_consume_snapshots() {
 #[tokio::test]
 async fn all_unfit_waits_and_replacement_wakes_without_recreating_subscription() {
     let modules = SharedModules::new();
-    let tx = install(&modules, 0, vec![item(RPC_MESSAGE_BYTES_LIMIT)]).await;
+    let (tx, receiver_requests) = install(&modules, 0, vec![item(RPC_MESSAGE_BYTES_LIMIT)]).await;
     let weak = modules.downgrade();
     let waiting = weak.wait_consensus_proposal(None);
     tokio::pin!(waiting);
@@ -81,10 +89,12 @@ async fn all_unfit_waits_and_replacement_wakes_without_recreating_subscription()
             .is_err()
     );
     let replacement = item(42);
+    assert_eq!(receiver_requests.load(Ordering::Relaxed), 1);
     tx.send_replace(vec![replacement.clone()]);
     let selected = tokio::time::timeout(Duration::from_secs(1), &mut waiting)
         .await
         .unwrap();
+    assert_eq!(receiver_requests.load(Ordering::Relaxed), 1);
     let [CItem::PeerCItem(selected)] = selected.as_slice() else {
         panic!("expected exactly one peer item after replacement");
     };
@@ -96,8 +106,8 @@ async fn all_unfit_waits_and_replacement_wakes_without_recreating_subscription()
 #[tokio::test]
 async fn packs_all_ready_modules_on_wake_and_initial_scan() {
     let modules = SharedModules::new();
-    let a = install(&modules, 1, vec![]).await;
-    let b = install(&modules, 3, vec![]).await;
+    let (a, _) = install(&modules, 1, vec![]).await;
+    let (b, _) = install(&modules, 3, vec![]).await;
     let weak = modules.downgrade();
     let waiting = weak.wait_consensus_proposal(None);
     tokio::pin!(waiting);
