@@ -16,35 +16,14 @@ use crate::{ArcUiState, ROUTE_INIT_CONSENSUS, ROUTE_LOGIN, ROUTE_SECRET_UNLOCK, 
 #[cfg(test)]
 mod tests;
 
+/// Prevent clients and proxies from storing errors from dynamic UI routes.
 pub async fn cache_control(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
 
-    if let Some(content_type) = response.headers().get(CONTENT_TYPE) {
-        const NON_CACHEABLE_CONTENT_TYPES: &[&str] = &["text/html", "text/event-stream"];
-        const SHORT_CACHE_CONTENT_TYPES: &[&str] = &["text/css"];
-
-        let cache_duration_secs = if SHORT_CACHE_CONTENT_TYPES
-            .iter()
-            .any(|&ct| content_type.as_bytes().starts_with(ct.as_bytes()))
-        {
-            Some(10 * 60)
-        } else if NON_CACHEABLE_CONTENT_TYPES
-            .iter()
-            .any(|&ct| content_type.as_bytes().starts_with(ct.as_bytes()))
-        {
-            None
-        } else {
-            Some(60 * 60)
-        };
-
-        if let Some(dur) = cache_duration_secs {
-            let value = format!("public, max-age={}", dur);
-
-            response.headers_mut().insert(
-                CACHE_CONTROL,
-                HeaderValue::from_str(&value).expect("Can't fail"),
-            );
-        }
+    if response.status().is_client_error() || response.status().is_server_error() {
+        response
+            .headers_mut()
+            .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
 
     response

@@ -5,12 +5,11 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use bfte_util_error::Whatever;
 use maud::html;
-use serde::Serialize;
 use snafu::Snafu;
 use tracing::debug;
 
 use crate::login_destination::LoginDestination;
-use crate::misc::{AppJson, Maud};
+use crate::misc::Maud;
 use crate::{LOG_TARGET, ROUTE_LOGIN};
 
 #[derive(Debug, Snafu)]
@@ -47,18 +46,12 @@ impl IntoResponse for &UserRequestError {
             UserRequestError::SomethingNotFound => (StatusCode::NOT_FOUND, html),
             UserRequestError::InvalidData => (StatusCode::BAD_REQUEST, html),
             UserRequestError::WrongPassword => (StatusCode::BAD_REQUEST, html),
-            UserRequestError::ConsensusCreate { .. } => (StatusCode::BAD_REQUEST, html),
+            UserRequestError::ConsensusCreate { .. } => (StatusCode::INTERNAL_SERVER_ERROR, html),
             UserRequestError::ConsensusJoin { .. } => (StatusCode::BAD_REQUEST, html),
             UserRequestError::Other { .. } => (StatusCode::BAD_REQUEST, html),
         };
         (status_code, html).into_response()
     }
-}
-
-// How we want user errors responses to be serialized
-#[derive(Serialize)]
-pub struct UserErrorResponse {
-    pub message: String,
 }
 
 #[derive(Debug, Snafu)]
@@ -81,34 +74,21 @@ pub type RequestResult<T> = std::result::Result<T, RequestError>;
 
 impl IntoResponse for RequestError {
     fn into_response(self) -> Response {
-        let (status_code, message) = match root_cause(&self).downcast_ref::<UserRequestError>() {
-            Some(user_err) => {
-                return user_err.into_response();
+        if let Some(user_err) = root_cause(&self).downcast_ref::<UserRequestError>() {
+            return user_err.into_response();
+        }
+
+        match self {
+            RequestError::LoginRequired { path } => {
+                Redirect::to(&login_redirect_path(path)).into_response()
             }
-            _ => match self {
-                RequestError::LoginRequired { path } => {
-                    // let headers = [
-                    //     (
-                    //         HeaderName::from_static("hx-redirect"),
-                    //         HeaderValue::from_static(ROUTE_LOGIN),
-                    //     ),
-                    //     (LOCATION, HeaderValue::from_static(ROUTE_LOGIN)),
-                    // ];
-                    // return (StatusCode::SEE_OTHER, headers).into_response();
-
-                    return Redirect::to(&login_redirect_path(path)).into_response();
-                }
-                RequestError::User { source } => {
-                    return source.into_response();
-                }
-                _ => (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Internal Service Error".to_owned(),
-                ),
-            },
-        };
-
-        (status_code, AppJson(UserErrorResponse { message })).into_response()
+            RequestError::User { source } => source.into_response(),
+            _ => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Maud(html! { p id="error-response" { "Server Error" } }),
+            )
+                .into_response(),
+        }
     }
 }
 

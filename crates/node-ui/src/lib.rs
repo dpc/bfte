@@ -15,7 +15,10 @@ use bfte_node_shared_modules::WeakSharedModules;
 use bfte_util_error::WhateverResult;
 use tokio::select;
 use tokio::sync::watch;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout_at};
+
+#[cfg(test)]
+mod tests;
 
 pub type RunUiFn = Box<
     dyn Fn(
@@ -101,11 +104,11 @@ pub trait INodeUiApi {
 
 #[async_trait]
 pub trait INodeUiApiExt {
-    /// Wait for the app round processing to stabilize
+    /// Briefly wait for app round processing so the UI can show fresher
+    /// results.
     ///
-    /// This is a loossy-goosy helper so that UI waits a little bit
-    /// for consensus processing so it can display up to date results
-    /// of user actions immediately.
+    /// This is a best-effort wait of at most two seconds, not confirmation
+    /// that the user's action was applied.
     async fn wait_for_app_ack_stabilized(&self);
 }
 
@@ -115,38 +118,51 @@ where
     T: INodeUiApi + Sync + ?Sized,
 {
     async fn wait_for_app_ack_stabilized(&self) {
-        let Ok(mut app_ack_rx) = self.get_node_app_ack_rx() else {
+        let Ok(app_ack_rx) = self.get_node_app_ack_rx() else {
             return;
         };
-        let Ok(mut round_rx) = self.get_round_and_timeout_rx() else {
+        let Ok(round_rx) = self.get_round_and_timeout_rx() else {
             return;
         };
 
-        let start_ack_round = *app_ack_rx.borrow();
+        wait_for_app_ack(app_ack_rx, round_rx).await;
+    }
+}
 
-        loop {
-            let cur_ack_round = *app_ack_rx.borrow();
-            // If enough rounds was processed, we're most probably OK, and the thresholds
-            // here are a bit loosey-goosy for the UI purposes anyway
-            if start_ack_round.checked_add(50).expect("Can't fail") < cur_ack_round {
-                return;
+async fn wait_for_app_ack(
+    mut app_ack_rx: watch::Receiver<BlockRound>,
+    mut round_rx: watch::Receiver<(BlockRound, bool)>,
+) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let start_ack_round = *app_ack_rx.borrow();
+
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            return;
+        }
+        let cur_ack_round = *app_ack_rx.borrow();
+        if cur_ack_round
+            .to_number()
+            .saturating_sub(start_ack_round.to_number())
+            > 50
+        {
+            return;
+        }
+
+        let quiet_deadline = now + Duration::from_millis(400);
+        let changed = timeout_at(quiet_deadline.min(deadline), async {
+            app_ack_rx.mark_unchanged();
+            round_rx.mark_unchanged();
+            select! {
+                res = app_ack_rx.changed() => res.is_ok(),
+                res = round_rx.changed() => res.is_ok(),
             }
+        })
+        .await;
 
-            let timeout = timeout(Duration::from_millis(400), async {
-                app_ack_rx.mark_unchanged();
-                round_rx.mark_unchanged();
-                select! {
-                     res = app_ack_rx.changed() => { res.is_ok() }
-                     res = round_rx.changed() => { res.is_ok() }
-                }
-            })
-            .await;
-
-            match timeout {
-                // Round changed, we keep waiting
-                Ok(true) => {}
-                Err(_) | Ok(false) => return,
-            }
+        if !matches!(changed, Ok(true)) {
+            return;
         }
     }
 }

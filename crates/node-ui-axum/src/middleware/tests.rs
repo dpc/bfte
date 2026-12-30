@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::Request;
-use axum::http::header::{CONTENT_TYPE, COOKIE, LOCATION, REFERER, SET_COOKIE};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, LOCATION, REFERER, SET_COOKIE};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse as _, Response};
 use axum::routing::get;
@@ -14,13 +14,79 @@ use bfte_db::Database;
 use bfte_derive_secret::DeriveableSecret;
 use bfte_invite::Invite;
 use bfte_node_ui::{IBaseUiApi, NodeUiApi};
-use bfte_util_error::WhateverResult;
+use bfte_util_error::{Whatever, WhateverResult};
 use tower::ServiceExt as _;
 use tower_sessions::{MemoryStore, SessionManagerLayer};
 
-use super::require_auth;
+use super::{cache_control, require_auth};
+use crate::assets::{ROUTE_STYLE_CSS, WithStaticRoutesExt as _};
+use crate::error::{RequestError, UserRequestError};
 use crate::routes::{consensus_status, login, module};
 use crate::{ROUTE_LOGIN, ROUTE_MODULE_META_KEY_REDIRECT, UiState};
+
+#[tokio::test]
+async fn ui_server_errors_return_uncacheable_html_fragments() {
+    let app = Router::new()
+        .route(
+            "/internal-error",
+            get(|| async {
+                RequestError::InternalServerError {
+                    msg: "private diagnostic",
+                }
+            }),
+        )
+        .route(
+            "/create-error",
+            get(|| async {
+                RequestError::from(UserRequestError::ConsensusCreate {
+                    source: Whatever::without_source("database unavailable"),
+                })
+            }),
+        )
+        .layer(axum::middleware::from_fn(cache_control));
+
+    for (path, message) in [
+        ("/internal-error", "Server Error"),
+        (
+            "/create-error",
+            "Failed to create consensus: database unavailable",
+        ),
+    ] {
+        let response = unauthenticated_request(&app, Method::GET, path, None).await;
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+        assert_eq!(response.headers()[CONTENT_TYPE], "text/html; charset=utf-8");
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(body, format!(r#"<p id="error-response">{message}</p>"#));
+    }
+}
+
+#[tokio::test]
+async fn dynamic_cache_policy_blocks_errors_without_overriding_assets() {
+    let app = Router::new()
+        .route(
+            "/json-error",
+            get(|| async {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    [(CACHE_CONTROL, "public, max-age=3600")],
+                    axum::Json("backend unavailable"),
+                )
+            }),
+        )
+        .route("/not-found", get(|| async { StatusCode::NOT_FOUND }))
+        .layer(axum::middleware::from_fn(cache_control))
+        .with_static_routes();
+    for (path, status, cache) in [
+        ("/json-error", StatusCode::INTERNAL_SERVER_ERROR, "no-store"),
+        ("/not-found", StatusCode::NOT_FOUND, "no-store"),
+        (ROUTE_STYLE_CSS, StatusCode::OK, "public, max-age=3600"),
+    ] {
+        let result = unauthenticated_request(&app, Method::GET, path, None).await;
+        assert_eq!(result.status(), status);
+        assert_eq!(result.headers()[CACHE_CONTROL], cache);
+    }
+}
 
 /// Isolates the login transport from consensus initialization.
 struct UnusedBaseApi;
