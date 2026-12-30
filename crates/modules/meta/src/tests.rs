@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use bfte_consensus_core::block::BlockRound;
+use bfte_consensus_core::citem::CItemRaw;
 use bfte_consensus_core::module::ModuleId;
 use bfte_consensus_core::peer::{PeerPubkey, PeerSeckey};
 use bfte_consensus_core::peer_set::PeerSet;
@@ -45,14 +46,8 @@ async fn oversized_submissions_preserve_pending_and_legacy_values_remain_replace
     let restarted = MetaModule::new(module.version, module.db, peer);
     restarted.refresh_consensus_proposals().await;
     assert_eq!(restarted.get_pending_proposals().await[&KEY], oversized);
-    assert!(
-        !restarted
-            .propose_citems_rx()
-            .await
-            .unwrap()
-            .borrow()
-            .is_empty()
-    );
+    let rx = restarted.propose_citems_rx().await.unwrap();
+    assert!(!rx.borrow().is_empty());
     restarted
         .propose_key_value(KEY, b"replacement".as_slice().into())
         .await
@@ -61,15 +56,7 @@ async fn oversized_submissions_preserve_pending_and_legacy_values_remain_replace
         &*restarted.get_pending_proposals().await[&KEY],
         b"replacement"
     );
-    assert!(
-        restarted
-            .propose_citems_rx()
-            .await
-            .unwrap()
-            .borrow()
-            .iter()
-            .all(|item| bfte_consensus_core::proposal::check_module_citem(item).is_ok())
-    );
+    assert_proposal(&rx.borrow(), b"replacement");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -366,8 +353,20 @@ async fn reject_unchanged(module: &MetaModule, peer: PeerPubkey, item: &MetaCite
 
 async fn acquire(module: &MetaModule) -> MetaCitem {
     let rx = module.propose_citems_rx().await.unwrap();
-    let items = rx.borrow();
+    sole_item(&rx.borrow())
+}
+
+fn assert_proposal(items: &[CItemRaw], expected: &[u8]) {
+    let MetaCitem::ProposeValue { key, value } = sole_item(items) else {
+        panic!("expected a full proposal");
+    };
+    assert_eq!(key, KEY);
+    assert_eq!(&*value, expected);
+}
+
+fn sole_item(items: &[CItemRaw]) -> MetaCitem {
     assert_eq!(items.len(), 1);
+    bfte_consensus_core::proposal::check_module_citem(&items[0]).unwrap();
     MetaCitem::decode_from_raw(&items[0]).unwrap()
 }
 
@@ -433,9 +432,11 @@ async fn stale_approvals_preserve_pending_and_reacquire_the_intended_value() {
             .propose_key_value(KEY, b"X".as_slice().into())
             .await
             .unwrap();
-        let stale = acquire(&module).await;
+        let rx = module.propose_citems_rx().await.unwrap();
+        let stale = sole_item(&rx.borrow());
         assert!(matches!(stale, MetaCitem::ApproveVote { .. }));
         apply(&module, a, &proposal(b"Y")).await;
+        assert_proposal(&rx.borrow(), b"X");
         reject_unchanged(&module, b, &stale).await;
         reject_unchanged(&module, c, &stale).await;
         let votes = module.get_votes_for_key(KEY).await;
