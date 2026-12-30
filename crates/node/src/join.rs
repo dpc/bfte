@@ -34,6 +34,10 @@ pub enum NodeJoinError {
     },
     #[snafu(display("Bootstrap timed out after 30 seconds. Retry joining the federation."))]
     BootstrapTimeout,
+    #[snafu(display(
+        "No usable signed peer address. Try another invite or retry after the bootstrap peer unlocks."
+    ))]
+    NoContact,
     #[snafu(display("Failed to initialize consensus: {source}"))]
     Init {
         source: bfte_consensus::consensus::InitError,
@@ -58,12 +62,24 @@ impl Node {
         invite: &Invite,
         iroh_endpoint: iroh::Endpoint,
     ) -> NodeJoinResult<Consensus> {
-        let (params, addresses) = tokio::time::timeout(
+        let (params, mut addresses) = tokio::time::timeout(
             Duration::from_secs(30),
             Self::bootstrap(invite, iroh_endpoint),
         )
         .await
         .map_err(|_| NodeJoinError::BootstrapTimeout)??;
+
+        addresses.retain(|update| {
+            let PeerAddress::Iroh(addr) = update.addr;
+            if iroh_base::EndpointId::try_from(addr).is_err() {
+                warn!(target: LOG_TARGET, peer_pubkey = %update.peer_pubkey, "Ignoring invalid bootstrap address");
+                return false;
+            }
+            true
+        });
+        if addresses.is_empty() {
+            return Err(NodeJoinError::NoContact);
+        }
 
         Consensus::init_with(&params, db, invite.pin, |ctx| {
             for address in &addresses {

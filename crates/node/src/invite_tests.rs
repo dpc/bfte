@@ -180,18 +180,7 @@ async fn join_preserves_vote_domain_and_excludes_legacy_transport() {
     let source_id = fixture.consensus.federation_id();
     Node::init_static(fixture.consensus.db()).await;
     let pool = ConnectionPool::new(fixture.consensus.db().clone(), server, source_id).await;
-    pool.handle_address_update(Signed::new_sign(
-        (),
-        AddressUpdate {
-            timestamp: Timestamp::now().unwrap(),
-            peer_pubkey: key.pubkey(),
-            addr: invite.address,
-        },
-        key,
-    ))
-    .await
-    .unwrap();
-    let source = Node::with_connection_pool(fixture.consensus, None, true, pool, true);
+    let source = Node::with_connection_pool(fixture.consensus, None, true, pool.clone(), true);
     let client = Endpoint::builder(iroh::endpoint::presets::Minimal)
         .relay_mode(RelayMode::Disabled)
         .address_lookup(lookup)
@@ -200,8 +189,28 @@ async fn join_preserves_vote_domain_and_excludes_legacy_transport() {
         .unwrap();
     tokio::time::timeout(Duration::from_secs(10), async {
         assert!(client.connect(id, b"bfte-p2p-v1").await.is_err());
-        assert_join_contacts(&client, &invite, key, &params, block).await;
+
         let db = Arc::new(Database::new_in_memory().await.unwrap());
+        assert!(matches!(
+            Node::consensus_join_static(db.clone(), &invite, client.clone()).await,
+            Err(crate::join::NodeJoinError::NoContact)
+        ));
+        assert!(matches!(
+            Consensus::open(db.clone()).await,
+            Err(bfte_consensus::consensus::OpenError::NotInitialized)
+        ));
+        pool.handle_address_update(Signed::new_sign(
+            (),
+            AddressUpdate {
+                timestamp: Timestamp::now().unwrap(),
+                peer_pubkey: key.pubkey(),
+                addr: invite.address,
+            },
+            key,
+        ))
+        .await
+        .unwrap();
+        assert_join_contacts(&client, &invite, key, &params, block).await;
         let pool = ConnectionPool::new(db.clone(), client.clone(), invite.federation_id()).await;
         let joined = Node::consensus_join_static(db.clone(), &invite, client.clone())
             .await
@@ -307,4 +316,103 @@ async fn assert_join_contacts(
             .timestamp,
         timestamp
     );
+}
+
+/// Only the replacement committee member has a usable address.
+#[tokio::test(flavor = "multi_thread")]
+async fn join_can_bootstrap_from_the_pin_alone() {
+    use iroh::address_lookup::memory::MemoryLookup;
+    use iroh::{Endpoint, RelayMode};
+
+    use crate::Node;
+    use crate::connection_pool::ConnectionPool;
+    use crate::peer_address::AddressUpdate;
+
+    let mut fixture = Fixture::new().await;
+    let original = fixture.key;
+    let replacement = PeerSeckey::generate();
+    let (_, params) = fixture.consensus.get_current_round_and_params().await;
+    let first = fixture.notarize(false).await;
+    fixture.notarize(true).await;
+    let third = fixture.notarize(false).await;
+    fixture.finalize(third).await;
+    fixture
+        .consensus
+        .db()
+        .write_with_expect(|ctx| {
+            fixture.consensus.consensus_params_change_tx(
+                ctx,
+                first.round,
+                Timestamp::ZERO,
+                PeerSet::new(vec![replacement.pubkey()]).unwrap(),
+            )?;
+            fixture
+                .consensus
+                .application_processed_tx(ctx, third.round.next_expect())
+        })
+        .await;
+    for _ in 3..params.consensus_params_schedulign_delay() {
+        fixture.notarize(true).await;
+    }
+    fixture.key = replacement;
+    let block = fixture.notarize(false).await;
+    fixture.finalize(block).await;
+
+    let local =
+        || Endpoint::builder(iroh::endpoint::presets::Minimal).relay_mode(RelayMode::Disabled);
+    let server = local().bind().await.unwrap();
+    let invite = generate_invite(&fixture.consensus, PeerAddress::Iroh(server.id().into())).await;
+    let lookup = MemoryLookup::new();
+    lookup.add_endpoint_info(server.addr());
+    let client = local().address_lookup(lookup).bind().await.unwrap();
+    Node::init_static(fixture.consensus.db()).await;
+    let pool = ConnectionPool::new(
+        fixture.consensus.db().clone(),
+        server,
+        invite.federation_id(),
+    )
+    .await;
+    let source = Node::with_connection_pool(fixture.consensus, None, true, pool.clone(), true);
+    let db = Arc::new(Database::new_in_memory().await.unwrap());
+    let address = |key: PeerSeckey, addr| {
+        Signed::new_sign(
+            (),
+            AddressUpdate {
+                timestamp: Timestamp::ZERO,
+                peer_pubkey: key.pubkey(),
+                addr,
+            },
+            key,
+        )
+    };
+    pool.handle_address_update(address(
+        original,
+        PeerAddress::Iroh(IrohAddress::from_bytes([2; 32])),
+    ))
+    .await
+    .unwrap();
+    assert!(matches!(
+        Node::consensus_join_static(db.clone(), &invite, client.clone()).await,
+        Err(crate::join::NodeJoinError::NoContact)
+    ));
+    pool.handle_address_update(address(replacement, invite.address))
+        .await
+        .unwrap();
+    Node::consensus_join_static(db.clone(), &invite, client.clone())
+        .await
+        .unwrap();
+    assert!(
+        ConnectionPool::get_peer_addr_static(&db, original.pubkey())
+            .await
+            .is_none()
+    );
+    assert_eq!(
+        ConnectionPool::get_peer_addr_static(&db, replacement.pubkey())
+            .await
+            .unwrap()
+            .addr,
+        invite.address
+    );
+    client.close().await;
+    drop(source);
 }
