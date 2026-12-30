@@ -447,7 +447,7 @@ async fn starting_consensus_and_generating_first_block_via_notarization() -> Box
 /// 1. Peer 1 (leader) proposes a block
 /// 2. Peer 0 votes on the proposal
 /// 3. Block becomes notarized and round advances
-/// 4. Finality vote is processed to confirm the block
+/// 4. The block becomes final only after both peers vote for finality
 /// Verifies proper round progression and finality consensus updates.
 #[test_log::test(tokio::test(flavor = "multi_thread"))]
 async fn two_peers_first_round() -> WhateverResult<()> {
@@ -502,6 +502,14 @@ async fn two_peers_first_round() -> WhateverResult<()> {
         setup.consensus.get_current_round().await
     );
 
+    setup
+        .consensus
+        .sign_finality_votes(|vote| {
+            Signed::new_sign(setup.consensus.federation_id(), vote, setup.seckey())
+        })
+        .await
+        .whatever_context("Failed to sign local finality")?;
+
     assert_eq!(
         BlockRound::from(0),
         *setup.consensus.finality_consensus_rx().borrow()
@@ -522,6 +530,20 @@ async fn two_peers_first_round() -> WhateverResult<()> {
         )
         .await
         .whatever_context("Failed to process finality vote from peer 1")?;
+
+    assert_eq!(
+        BlockRound::from(1),
+        *setup.consensus.finality_consensus_rx().borrow()
+    );
+    assert_eq!(
+        block,
+        setup
+            .consensus
+            .get_finalized_block(block.round)
+            .await
+            .unwrap()
+            .inner
+    );
 
     Ok(())
 }
