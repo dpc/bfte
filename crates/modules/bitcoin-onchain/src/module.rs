@@ -642,7 +642,7 @@ impl IModule for BitcoinOnchainModule {
 
         // Reload bitcoind if backend configuration changed
         if should_reload_bitcoind {
-            if let Err(e) = self.reload_bitcoind().await {
+            if let Err(e) = self.reload_bitcoind_locked() {
                 // Don't fail the operation, just warn
                 tracing::warn!(
                     target: LOG_TARGET,
@@ -682,6 +682,12 @@ impl BitcoinOnchainModule {
 
     /// Reload the bitcoind connection with the current configuration
     pub async fn reload_bitcoind(&self) -> WhateverResult<()> {
+        let _update = self.config_update.lock().await;
+        self.reload_bitcoind_locked()
+    }
+
+    /// Caller holds config_update through backend replacement.
+    fn reload_bitcoind_locked(&self) -> WhateverResult<()> {
         let new_bitcoind = self.create_bitcoind_from_config()?;
 
         // Update the bitcoind instance

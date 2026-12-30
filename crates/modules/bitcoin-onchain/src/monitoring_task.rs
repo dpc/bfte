@@ -26,38 +26,44 @@ impl BitcoinOnchainModule {
     /// Background task to monitor Bitcoin blockchain
     async fn blockchain_monitoring_task(handle: Weak<Self>) {
         loop {
-            // Try to upgrade the weak handle - exit if module is gone
-            let (refresh_duration, bitcoind_instance, chain_id) = {
-                let module = match handle.upgrade() {
-                    Some(module) => module,
-                    None => {
-                        debug!(target: LOG_TARGET, "Module dropped, exiting blockchain monitoring task");
-                        return;
-                    }
+            let refresh_duration = {
+                let Some(module) = handle.upgrade() else {
+                    debug!(target: LOG_TARGET, "Module dropped, exiting blockchain monitoring task");
+                    return;
                 };
+                let config = module.user_config.read().unwrap();
+                Duration::from_millis(config.refresh_rate_millis)
+            };
 
-                // Clone what we need and drop the module handle immediately
-                let refresh_duration = {
-                    let config = module.user_config.read().unwrap();
-                    Duration::from_millis(config.refresh_rate_millis)
-                };
-                let bitcoind_instance = module.bitcoind.read().unwrap().clone();
-                (refresh_duration, bitcoind_instance, module.chain_id)
-            }; // module is dropped here
+            Self::poll_backend(&handle, tokio::time::sleep(refresh_duration)).await;
+        }
+    }
 
-            // Sleep for the configured duration
-            tokio::time::sleep(refresh_duration).await;
+    /// Select the backend after the delay and admit results only while it
+    /// remains installed. Neither await needs to keep the module alive.
+    pub(crate) async fn poll_backend(handle: &Weak<Self>, delay: impl Future<Output = ()>) {
+        delay.await;
+        let (chain_id, backend) = {
+            let Some(module) = handle.upgrade() else {
+                return;
+            };
+            let backend = module.bitcoind.read().unwrap().clone();
+            (module.chain_id, backend)
+        };
+        let result = Self::get_current_block_info(chain_id, &backend).await;
 
-            let result = Self::get_current_block_info(chain_id, &bitcoind_instance).await;
-            if let Some(module) = handle.upgrade() {
-                module.record_backend_result(result).await;
-            }
+        let Some(module) = handle.upgrade() else {
+            return;
+        };
+        let _update = module.config_update.lock().await;
+        if Arc::ptr_eq(&backend, &module.bitcoind.read().unwrap()) {
+            module.record_backend_result(result).await;
         }
     }
 
     /// Publish only successfully checked observations; retain prior state on
     /// errors.
-    pub(crate) async fn record_backend_result(&self, result: WhateverResult<BlockHeightHash>) {
+    async fn record_backend_result(&self, result: WhateverResult<BlockHeightHash>) {
         match result {
             Ok(block_info) => {
                 // Update the shared latest block state

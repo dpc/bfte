@@ -10,6 +10,8 @@ struct Backend {
     genesis: Mutex<Option<BitcoinBlockHash>>,
     /// Current observation, independent of the claimed identity.
     tip: Mutex<BlockHeightHash>,
+    /// Pause a single in-flight identity check until released.
+    pause: Mutex<Option<oneshot::Receiver<()>>>,
     /// Ordered RPC requests; None denotes the tip request.
     requests: Mutex<Vec<Option<BitcoinHeight>>>,
 }
@@ -19,6 +21,7 @@ impl Backend {
         Arc::new(Self {
             genesis: Mutex::new(Some(genesis(network))),
             tip: Mutex::new(tip(10, 1)),
+            pause: Mutex::new(None),
             requests: Mutex::new(Vec::new()),
         })
     }
@@ -34,6 +37,10 @@ impl IBitcoinBackend for Backend {
 
     async fn get_block_hash(&self, height: BitcoinHeight) -> WhateverResult<BitcoinBlockHash> {
         self.requests.lock().unwrap().push(Some(height));
+        let pause = self.pause.lock().unwrap().take();
+        if let Some(pause) = pause {
+            pause.await.unwrap();
+        }
         if height == BitcoinHeight::from(0) {
             self.genesis
                 .lock()
@@ -56,9 +63,59 @@ fn genesis(network: bitcoin::Network) -> BitcoinBlockHash {
 /// Exercise the same fetch/admission path as the monitor, using its current
 /// backend.
 async fn observe(module: &BitcoinOnchainModule) {
-    let backend = module.bitcoind.read().unwrap().clone();
-    let result = BitcoinOnchainModule::get_current_block_info(module.chain_id, &backend).await;
-    module.record_backend_result(result).await;
+    BitcoinOnchainModule::poll_backend(&module.handle, std::future::ready(())).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn poll_selects_backend_after_sleep() {
+    let setup = TestSetup::new().await;
+    let module = &setup.module;
+    let old = Backend::new(bitcoin::Network::Regtest);
+    *module.bitcoind.write().unwrap() = old.clone();
+    let (wake, sleep) = oneshot::channel();
+    let mut poll = std::pin::pin!(BitcoinOnchainModule::poll_backend(&module.handle, async {
+        sleep.await.unwrap()
+    }));
+    assert_pending(poll.as_mut());
+
+    let current = Backend::new(bitcoin::Network::Regtest);
+    *module.bitcoind.write().unwrap() = current.clone();
+    wake.send(()).unwrap();
+    poll.await;
+    assert!(old.requests.lock().unwrap().is_empty());
+    assert_eq!(
+        *current.requests.lock().unwrap(),
+        vec![Some(0.into()), None]
+    );
+    assert_eq!(setup.pending().await, Some(tip(10, 1)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn replacement_discards_late_success_and_failure_but_keeps_admitted_votes() {
+    let setup = TestSetup::new().await;
+    let module = &setup.module;
+    for fail in [false, true] {
+        let old = Backend::new(bitcoin::Network::Regtest);
+        *module.bitcoind.write().unwrap() = old.clone();
+        observe(module).await;
+        let diagnostic = module.last_fetch_result.read().unwrap().clone();
+        *old.tip.lock().unwrap() = tip(20, 2);
+        if fail {
+            *old.genesis.lock().unwrap() = None;
+        }
+        let (resume, pause) = oneshot::channel();
+        *old.pause.lock().unwrap() = Some(pause);
+        let mut poll = std::pin::pin!(observe(module));
+        assert_pending(poll.as_mut());
+        assert!(old.pause.lock().unwrap().is_none());
+
+        module.reload_bitcoind().await.unwrap();
+        resume.send(()).unwrap();
+        poll.await;
+        assert_eq!(*module.last_fetch_result.read().unwrap(), diagnostic);
+        assert_eq!(module.get_latest_block_state(), Some(tip(10, 1)));
+        assert_eq!(setup.pending().await, Some(tip(10, 1)));
+    }
 }
 
 impl TestSetup {
