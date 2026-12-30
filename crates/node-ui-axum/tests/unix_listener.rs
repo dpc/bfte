@@ -4,12 +4,15 @@
 
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt as _, FileTypeExt as _, MetadataExt as _, symlink};
+use std::os::unix::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bfte_node_ui_axum::get_unix_listener;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::UnixStream;
+
+const SOCKET_NAME: &str = "ui.sock";
 
 /// Owns an isolated directory and removes its test entries on drop.
 struct TestDir {
@@ -19,7 +22,13 @@ struct TestDir {
 
 impl TestDir {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("bfte-ui-{:032x}", rand::random::<u128>()));
+        let name = format!("bfte-ui-{:016x}", rand::random::<u64>());
+        let candidate = std::env::temp_dir().join(&name);
+        let path = if SocketAddr::from_pathname(candidate.join(SOCKET_NAME)).is_ok() {
+            candidate
+        } else {
+            Path::new("/tmp").join(name)
+        };
         fs::DirBuilder::new()
             .mode(0o700)
             .create(&path)
@@ -46,7 +55,7 @@ fn entry_identity(path: &Path) -> (u64, u64) {
 #[tokio::test]
 async fn fresh_path_binds() {
     let dir = TestDir::new();
-    let path = dir.entry("ui.sock");
+    let path = dir.entry(SOCKET_NAME);
 
     let listener = get_unix_listener(&path).await.expect("bind fresh path");
 
@@ -60,7 +69,7 @@ async fn fresh_path_binds() {
 #[tokio::test]
 async fn regular_file_is_preserved() {
     let dir = TestDir::new();
-    let path = dir.entry("ui.sock");
+    let path = dir.entry(SOCKET_NAME);
     let contents = b"existing data\0\xff\n";
     fs::write(&path, contents).unwrap();
     let identity = entry_identity(&path);
@@ -75,7 +84,7 @@ async fn regular_file_is_preserved() {
 #[tokio::test]
 async fn live_listener_remains_reachable() {
     let dir = TestDir::new();
-    let path = dir.entry("ui.sock");
+    let path = dir.entry(SOCKET_NAME);
     let listener = get_unix_listener(&path).await.unwrap();
     let identity = entry_identity(&path);
 
@@ -97,7 +106,7 @@ async fn live_listener_remains_reachable() {
 #[tokio::test]
 async fn stale_socket_entry_is_preserved() {
     let dir = TestDir::new();
-    let path = dir.entry("ui.sock");
+    let path = dir.entry(SOCKET_NAME);
     let listener = get_unix_listener(&path).await.unwrap();
     drop(listener);
     let identity = entry_identity(&path);
@@ -111,7 +120,7 @@ async fn stale_socket_entry_is_preserved() {
 #[tokio::test]
 async fn dangling_symlink_is_preserved() {
     let dir = TestDir::new();
-    let path = dir.entry("ui.sock");
+    let path = dir.entry(SOCKET_NAME);
     let target = dir.entry("missing");
     symlink(&target, &path).unwrap();
     let identity = entry_identity(&path);
@@ -129,7 +138,7 @@ async fn dangling_symlink_is_preserved() {
 #[tokio::test]
 async fn symlink_and_existing_target_are_preserved() {
     let dir = TestDir::new();
-    let path = dir.entry("ui.sock");
+    let path = dir.entry(SOCKET_NAME);
     let target = dir.entry("data");
     let contents = b"target data\0\xff\n";
     fs::write(&target, contents).unwrap();
