@@ -57,8 +57,8 @@ anyhow = "1.0"
 assert_matches = "1.5.0"
 async-stream = "0.3.6"
 async-trait = "0.1.92"
-axum = "*"
-axum-extra = "*"
+axum = "0.8"
+axum-extra = "0.12"
 backon = "1.6.0"
 bfte = { path = "./crates/bfte" }
 bfte-consensus = { path = "./crates/consensus" }
@@ -96,11 +96,11 @@ bfte-util-db = { path = "./crates/util-db" }
 bfte-util-error = { path = "./crates/util-error" }
 bfte-util-fmt-opt = { path = "./crates/util-fmt-opt" }
 bincode = { version = "2.0.1", features = ["derive"] }
-bip39 = "2.0.0"
+bip39 = "2.2.2"
 bit-set = { version = "0.8" }
-bitcoin = "*"
+bitcoin = "0.32"
 bitcoincore-rpc = "0.19.0"
-blake3 = "1.8.2"
+blake3 = "1.8.9"
 bon = "3.10.1"
 bytes = "1.12"
 cbor4ii = "1.2.3"
@@ -113,37 +113,37 @@ ed25519-dalek = "2.2.0"
 futures = "0.3"
 hex = "0.4"
 hex-literal = "1"
-hkdf = "0.12.4"
+hkdf = "0.13"
 iroh = { version = "1.7.0", default-features = false, features = ["tls-ring-ml-kem"] }
 iroh-base = { version = "1.7.0", default-features = false, features = ["key"] }
 iroh-dpc-rpc = { version = "*", git = "https://github.com/dpc/iroh-dpc-rpc", rev = "0fbc2346a0345149116022b776b812e325c64512" }
 listenfd = "1.0.2"
 log = "0.4"
-maud = "*"
-n0-future = "0.1.3"
+maud = "0.27"
+n0-future = "0.3.2"
 num-bigint = "0.4.8"
 nutype = "0.6.2"
 once_cell = "1.21"
 rand = "0.8"
 redb-bincode = "0.4.0"
-secp256k1 = { version = "*" }
+secp256k1 = "0.31"
 serde = { version = "1.0", features = ["derive"] }
 serde_bytes = "0.11.19"
-serde_json = "1.0.151"
+serde_json = "1.0.157"
 snafu = { version = "0.8.9", features = ["rust_1_81"] }
-strum = { version = "*", features = ["derive"] }
+strum = { version = "0.28", features = ["derive"] }
 test-log = { version = "0.2.21", features = ["trace"] }
 time = "0.3.55"
-tokio = { version = "1.53", features = ["full"] }
-tokio-stream = "*"
+tokio = { version = "1.55.1", features = ["full"] }
+tokio-stream = "0.1"
 tokio-test = "0.4.6"
-tower = "*"
-tower-http = "0.5"
-tower-sessions = "0.14.0"
+tower = "0.5"
+tower-http = "0.7.1"
+tower-sessions = "0.15"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
-url = "*"
-urlencoding = "*"
+url = "2.5.9"
+urlencoding = "2"
 
 [profile]
 
@@ -164,7 +164,3 @@ opt-level = 1
 
 [patch.crates-io]
 redb-bincode = { git = "https://github.com/rustshop/redb-bincode", rev = "e8f2d2783b2972f8e6b097bf1e18d90f1cf570b1" }
-# temporarily unblock bip39 conflict with iroh 0.35
-# We might need to publish it as a fork, if we can't figure out a better way.
-bip39 = { git = "https://github.com/rust-bitcoin/rust-bip39/", rev = "bc2376d110f963e8be64f521016b2fdaf9a8dcee" }
-secp256k1 = { git = "https://github.com/rust-bitcoin/rust-secp256k1", rev = "2d672e20c7ce37640e86063fe8fa0a62481e8986" }

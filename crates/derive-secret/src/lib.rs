@@ -3,7 +3,6 @@
 use std::fmt;
 use std::str::FromStr;
 
-use hkdf::hmac::SimpleHmac;
 use rand::Rng;
 use snafu::Snafu;
 
@@ -75,8 +74,7 @@ impl DeriveableSecret {
     }
 
     pub fn derive(self, leaf: ChildId) -> Self {
-        let v: hkdf::Hkdf<blake3::Hasher, SimpleHmac<blake3::Hasher>> =
-            hkdf::Hkdf::<blake3::Hasher, SimpleHmac<_>>::new(Some("bfte".as_bytes()), &self.bytes);
+        let v = hkdf::SimpleHkdf::<blake3::Hasher>::new(Some(b"bfte"), &self.bytes);
         let mut bytes = [0; 32];
         v.expand(&leaf.0.to_be_bytes(), &mut bytes[..])
             .expect("Cant fail");
