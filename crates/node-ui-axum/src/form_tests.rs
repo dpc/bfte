@@ -85,7 +85,7 @@ async fn fixtures() -> BTreeMap<String, String> {
     let generic: DynModule = Arc::new(api::FormModule);
     let combined = html! {
         (state.render_consensus_module_page(module_id, consensus).await)
-        (state.render_generic_module_content(module_id, &generic).await)
+        (state.render_generic_module_content(ModuleId::new(7), &generic).await)
     };
     let mut pages = BTreeMap::from([
         (

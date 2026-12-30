@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
-use axum::routing::post;
 use bfte_consensus_core::module::ModuleId;
 use bfte_db::Database;
 use bfte_module::module::DynModuleWithConfig;
@@ -21,7 +20,6 @@ use tower::ServiceExt as _;
 use tracing::instrument::WithSubscriber as _;
 
 use crate::UiState;
-use crate::routes::module::generic::post_set_ui_value;
 
 /// Share captured tracing bytes with a per-future subscriber.
 #[derive(Clone)]
@@ -67,12 +65,7 @@ pub(super) async fn fixtures() -> BTreeMap<String, String> {
         .await
         .unwrap(),
     );
-    let router = axum::Router::new()
-        .route(
-            "/ui/module/{module_id}/set_ui_value",
-            post(post_set_ui_value),
-        )
-        .with_state(state);
+    let router = crate::routes::make_router().with_state(state);
     let logs = LogBuffer(Arc::default());
     let writer = logs.clone();
     let subscriber = tracing_subscriber::fmt()
@@ -145,10 +138,78 @@ pub(super) async fn fixtures() -> BTreeMap<String, String> {
             pages.insert(filename.to_owned(), html);
         }
     }
+    for (id, name, args, error) in [
+        (
+            7,
+            "RPC_NAME_SENTINEL",
+            "not JSON RPC_ARGS_SENTINEL",
+            Some((
+                "rpc-invalid.html",
+                "Enter valid JSON arguments, then retry.",
+            )),
+        ),
+        (
+            7,
+            "RPC_NAME_SENTINEL",
+            r#""RPC_ARGS_SENTINEL""#,
+            Some(("rpc-failed.html", "Could not call this RPC.")),
+        ),
+        (7, "success", "", None),
+        (8, "missing", "", None),
+    ] {
+        let previous_waits = api.waits.load(Ordering::SeqCst);
+        let encoded = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("name", name)
+            .append_pair("args", args)
+            .finish();
+        let response = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/ui/module/{id}/call_rpc"))
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(encoded))
+                    .unwrap(),
+            )
+            .with_subscriber(dispatch.clone())
+            .await
+            .unwrap();
+        if let Some((filename, message)) = error {
+            assert_eq!(api.waits.load(Ordering::SeqCst), previous_waits);
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            assert!(!response.headers().contains_key(header::LOCATION));
+            let headers = format!("{:?}", response.headers());
+            let html = super::body(response).await;
+            let log = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+            for sentinel in [
+                "RPC_NAME_SENTINEL",
+                "RPC_ARGS_SENTINEL",
+                "RPC_ERROR_SENTINEL",
+                "RPC_SOURCE_SENTINEL",
+            ] {
+                for output in [&html, &headers, &log] {
+                    assert!(!output.contains(sentinel), "leaked {sentinel}");
+                }
+            }
+            assert!(html.starts_with("<p id=\"error-response\">"));
+            assert!(html.contains(message));
+            assert!(html.contains("<a href=\"/ui/module/7\">Return to module</a>"));
+            pages.insert(filename.to_owned(), html);
+        } else {
+            assert_eq!(response.status(), StatusCode::SEE_OTHER);
+            assert_eq!(
+                response.headers()[header::LOCATION],
+                format!("/ui/module/{id}")
+            );
+            assert_eq!(
+                api.waits.load(Ordering::SeqCst),
+                previous_waits + usize::from(id == 7)
+            );
+        }
+    }
     pages
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn setter_failure_is_safe_and_success_still_waits() {
-    assert_eq!(fixtures().await.len(), 3);
+async fn generic_form_failures_are_safe_and_success_still_waits() {
+    assert_eq!(fixtures().await.len(), 5);
 }

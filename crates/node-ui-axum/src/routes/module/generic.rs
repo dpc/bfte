@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use axum::Form;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::response::{Html, IntoResponse, Redirect};
+use axum::response::{IntoResponse, Redirect, Response};
 use bfte_consensus_core::module::ModuleId;
 use bfte_module::module::DynModule;
 use bfte_node_ui::INodeUiApiExt as _;
@@ -12,6 +12,7 @@ use serde::Deserialize;
 use tracing::warn;
 
 use crate::error::RequestResult;
+use crate::misc::Maud;
 use crate::{ArcUiState, LOG_TARGET, UiState};
 
 #[derive(Deserialize)]
@@ -126,10 +127,12 @@ impl UiState {
                                         @if !info.possible_values.is_empty() {
                                             // Dropdown for fields with possible values
                                             template x-if=(format!("selectedField === '{}'", name)) {
-                                                select name="value" {
-                                                    option value="" { "Empty value" }
+                                                select name="value" required {
+                                                    option value="" disabled selected { "Select a value..." }
                                                     @for possible_value in &info.possible_values {
-                                                        option value=(possible_value) { (possible_value) }
+                                                        option value=(possible_value) {
+                                                            (if possible_value.is_empty() { "Empty value" } else { possible_value })
+                                                        }
                                                     }
                                                 }
                                             }
@@ -237,15 +240,10 @@ pub async fn post_set_ui_value(
         .is_err()
     {
         warn!(target: LOG_TARGET, %module_id, "Could not apply configuration change");
-        return Ok((
-            StatusCode::BAD_REQUEST,
-            Html(html! {
-                p id="error-response" {
-                    "Could not apply this configuration change. Check the selected field and its requirements, then retry. "
-                    a href=(format!("/ui/module/{module_id}")) { "Return to module" }
-                }
-            }.into_string()),
-        ).into_response());
+        return Ok(module_form_error(
+            module_id,
+            "Could not apply this configuration change. Check the selected field and its requirements, then retry.",
+        ));
     }
 
     state
@@ -273,18 +271,24 @@ pub async fn post_call_rpc(
     } else {
         match serde_json::from_str(&form.args) {
             Ok(value) => value,
-            Err(err) => {
-                warn!(target: LOG_TARGET, err = %err, "Invalid JSON arguments for RPC {}: {}", form.name, form.args);
-                return Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response());
+            Err(_) => {
+                warn!(target: LOG_TARGET, %module_id, "Invalid JSON arguments for module RPC");
+                return Ok(module_form_error(
+                    module_id,
+                    "Enter valid JSON arguments, then retry.",
+                ));
             }
         }
     };
 
     let result = match module.inner.handle_ui_rpc(&form.name, args).await {
         Ok(result) => result,
-        Err(err) => {
-            warn!(target: LOG_TARGET, err = %err, "Could not call RPC {}", form.name);
-            return Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response());
+        Err(_) => {
+            warn!(target: LOG_TARGET, %module_id, "Could not call module RPC");
+            return Ok(module_form_error(
+                module_id,
+                "Could not call this RPC. Check the selected RPC and its arguments, then retry.",
+            ));
         }
     };
 
@@ -303,4 +307,17 @@ pub async fn post_call_rpc(
         .await;
 
     Ok(Redirect::to(&format!("/ui/module/{module_id}")).into_response())
+}
+
+fn module_form_error(module_id: ModuleId, message: &str) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Maud(html! {
+            p id="error-response" {
+                (message) " "
+                a href=(format!("/ui/module/{module_id}")) { "Return to module" }
+            }
+        }),
+    )
+        .into_response()
 }

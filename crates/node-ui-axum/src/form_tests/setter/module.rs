@@ -15,4 +15,15 @@ impl IModule for SetterModule {
         Err(std::io::Error::other("SOURCE_SENTINEL"))
             .whatever_context(format!("ERROR_SENTINEL {name} {value}"))
     }
+    async fn handle_ui_rpc(
+        &self,
+        name: &str,
+        args: serde_json::Value,
+    ) -> WhateverResult<serde_json::Value> {
+        if name == "success" {
+            return Ok(serde_json::Value::Null);
+        }
+        Err(std::io::Error::other("RPC_SOURCE_SENTINEL"))
+            .whatever_context(format!("RPC_ERROR_SENTINEL {name} {args}"))
+    }
 }

@@ -7,8 +7,8 @@ Run from the repository root:
 
 No node, real credentials, consensus submissions, or deployment is involved.
 Responses are scripted, not live backend integration tests. Extractor errors
-come from real Axum extraction + hypermedia middleware; setter errors come from
-the real handler with a synthetic rejecting module. Redirects only check the
+come from real Axum extraction + hypermedia middleware; setter and RPC errors come from
+the real handlers with a synthetic rejecting module. Redirects only check the
 unchanged browser navigation contract, not authentication or backend policy.
 """
 
@@ -250,7 +250,9 @@ def run(directory):
             error(target)
         Select(form(value).find_element(By.NAME, "name")).select_by_value("choice")
         wait.until(lambda _: form(value).find_elements(By.CSS_SELECTOR, 'select[name="value"]'))
-        Select(form(value).find_element(By.NAME, "value")).select_by_value("two")
+        choice = form(value).find_element(By.NAME, "value")
+        assert not browser.execute_script("return arguments[0].checkValidity()", choice)
+        Select(choice).select_by_value("two")
         error(value, second=True)
         assert form(value).find_element(By.NAME, "value").get_attribute("value") == "two"
         print("PASS: five module forms, alternating errors, extractor fixtures, "
@@ -288,9 +290,24 @@ def run(directory):
                 link = browser.find_element(By.CSS_SELECTOR, f"#{value} a")
                 assert link.get_attribute("href") == base + "/ui/module/7"
                 assert payload not in browser.find_element(By.ID, value).get_attribute("innerHTML")
+                assert server.submissions[-1][0] == "/ui/module/7/set_ui_value"
                 error(rpc, second=True)
         print("PASS: production setter error responses, repeated alternating fields, "
               "retained inputs and masked password, safe retry link, isolated RPC feedback")
+
+        for payload, filename, message in [
+            ("invalid JSON", "rpc-invalid.html", "Enter valid JSON arguments"),
+            ('{"keep": true}', "rpc-failed.html", "Could not call this RPC"),
+        ]:
+            args = form(rpc).find_element(By.NAME, "args")
+            args.clear()
+            args.send_keys(payload)
+            submit(rpc, (400, filename))
+            wait.until(lambda _: message in text(rpc))
+            assert args.get_attribute("value") == payload
+            assert browser.find_element(By.CSS_SELECTOR, f"#{rpc} a").get_attribute(
+                "href") == base + "/ui/module/7"
+        print("PASS: production RPC failures merge inline and retain arguments")
 
         for filename, message in [("confirm.html", "Verification failed"),
                                   ("confirm-again.html", "Verification failed again")]:
@@ -316,9 +333,13 @@ def run(directory):
 
         for target in [value, rpc]:
             load("module")
-            Select(form(target).find_element(By.NAME, "name")).select_by_index(1)
+            field = Select(form(target).find_element(By.NAME, "name"))
             if target == value:
-                wait.until(lambda _: form(value).find_elements(By.NAME, "value"))
+                field.select_by_value("choice")
+                wait.until(lambda _: form(value).find_elements(By.CSS_SELECTOR, 'select[name="value"]'))
+                Select(form(value).find_element(By.NAME, "value")).select_by_value("two")
+            else:
+                field.select_by_index(1)
             navigate(target)
         print("PASS: generic redirects retain top-level navigation")
 
@@ -332,12 +353,16 @@ def run(directory):
         form(value).find_element(By.CSS_SELECTOR, 'input[type="submit"]').click()
         wait.until(lambda _: bool(browser.find_elements(By.ID, "error-response")))
         assert "Check the selected field" in text("error-response")
+        assert server.submissions[-1][0] == "/ui/module/7/set_ui_value"
         assert "SENSITIVE_SENTINEL" not in browser.page_source
         retry = browser.find_element(By.CSS_SELECTOR, "#error-response a")
         assert retry.get_attribute("href") == base + "/ui/module/7"
         retry.click()
         wait.until(lambda _: browser.current_url == base + "/ui/module/7")
-        assert form(value).is_displayed()
+        retry_form = form(value)
+        assert retry_form.is_displayed()
+        assert retry_form.get_attribute("method") == "post"
+        assert retry_form.get_attribute("action") == base + "/ui/module/7/set_ui_value"
         print("PASS: native setter failure has safe module retry navigation")
 
         # Native submission with JavaScript disabled still posts, without AJAX merging.
