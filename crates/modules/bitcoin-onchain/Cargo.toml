@@ -23,7 +23,6 @@ bfte-util-db = { workspace = true }
 bfte-util-error = { workspace = true }
 bincode = { workspace = true }
 bitcoin = { workspace = true }
-hex = { workspace = true }
 n0-future = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

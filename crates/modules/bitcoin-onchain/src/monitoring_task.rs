@@ -4,7 +4,6 @@ use std::time::Duration;
 use bfte_module_bitcoin_bitcoind::IBitcoinBackend;
 use bfte_util_error::WhateverResult;
 use bfte_util_error::fmt::FmtCompact as _;
-use bitcoin::hashes::Hash as _;
 use n0_future::task::AbortOnDropHandle;
 use snafu::ResultExt as _;
 use tracing::{debug, trace, warn};
@@ -71,11 +70,7 @@ impl BitcoinOnchainModule {
                 // Update diagnostic info with success
                 {
                     let mut diagnostic = self.last_fetch_result.write().unwrap();
-                    *diagnostic = format!(
-                        "{}: {}",
-                        u32::from(block_info.height),
-                        hex::encode(block_info.hash.to_byte_array())
-                    );
+                    *diagnostic = format!("{}: {}", u32::from(block_info.height), *block_info.hash);
                 }
 
                 if should_refresh {

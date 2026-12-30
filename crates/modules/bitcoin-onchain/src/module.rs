@@ -20,7 +20,6 @@ use bfte_module_bitcoin_bitcoind::{
 use bfte_module_bitcoin_onchain_common::BitcoinChainId;
 use bfte_util_db::redb_bincode::ReadableTable as _;
 use bfte_util_error::{Whatever, WhateverResult};
-use bitcoin::hashes::Hash as _;
 use n0_future::task::AbortOnDropHandle;
 use snafu::{OptionExt as _, ResultExt as _, whatever};
 #[cfg(test)]
@@ -543,11 +542,7 @@ impl IModule for BitcoinOnchainModule {
         // Consensus information (read-only)
         let consensus_value = match self.get_consensus_tip().await {
             None => "No consensus tip".to_string(),
-            Some(tip) => format!(
-                "{}: {}",
-                u32::from(tip.height),
-                hex::encode(tip.hash.to_byte_array())
-            ),
+            Some(tip) => format!("{}: {}", u32::from(tip.height), *tip.hash),
         };
 
         values.insert(

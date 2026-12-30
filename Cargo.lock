@@ -635,7 +635,6 @@ dependencies = [
  "bfte-util-error",
  "bincode",
  "bitcoin",
- "hex",
  "n0-future",
  "serde",
  "serde_json",

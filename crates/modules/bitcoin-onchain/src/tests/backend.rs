@@ -60,6 +60,25 @@ fn genesis(network: bitcoin::Network) -> BitcoinBlockHash {
         .into()
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn diagnostics_display_block_ids_as_bitcoin_core_does() {
+    let setup = TestSetup::new().await;
+    let network = bitcoin::Network::Regtest;
+    let backend = Backend::new(network);
+    let genesis_tip = BlockHeightHash::new(0.into(), genesis(network));
+    *backend.tip.lock().unwrap() = genesis_tip;
+    *setup.module.bitcoind.write().unwrap() = backend;
+    observe(&setup.module).await;
+    for peer in [1, 2, 3] {
+        setup.vote(peer, genesis_tip).await;
+    }
+
+    let values = setup.module.get_ui_values().await;
+    let expected = "0: 0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206";
+    assert_eq!(values["last_fetch_result"].value, expected);
+    assert_eq!(values["consensus"].value, expected);
+}
+
 /// Exercise the same fetch/admission path as the monitor, using its current
 /// backend.
 async fn observe(module: &BitcoinOnchainModule) {
