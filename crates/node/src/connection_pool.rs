@@ -86,10 +86,10 @@ impl ConnectionPool {
         iroh_secret: Option<iroh::SecretKey>,
         public_mode: bool,
     ) -> anyhow::Result<iroh::Endpoint> {
-        use iroh::address_lookup::dns::DnsAddressLookup;
-        use iroh::address_lookup::pkarr::PkarrPublisher;
+        use iroh::address_lookup::{DnsAddressLookup, PkarrPublisher};
 
-        let mut builder = iroh::Endpoint::builder()
+        let mut builder = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .relay_mode(iroh::endpoint::default_relay_mode())
             .address_lookup(PkarrPublisher::n0_dns())
             .address_lookup(DnsAddressLookup::n0_dns());
 

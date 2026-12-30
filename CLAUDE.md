@@ -83,7 +83,7 @@ Global options:
 ### Key Dependencies
 
 - **tokio** - Async runtime
-- **iroh** (v0.90.0) - IPFS-based P2P networking
+- **iroh** - QUIC-based P2P networking
 - **redb-bincode** - Embedded key-value database
 - **axum** - Web framework
 - **maud** - Type-safe HTML templating

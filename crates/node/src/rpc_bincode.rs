@@ -1,8 +1,7 @@
 //! Bound typed RPC decoding before allocating peer-declared containers.
 //!
-//! The pinned transport bounds raw frames to 1,000,000 bytes, but its typed
-//! decoder permits 4 GiB allocation claims. Keep its wire format and framing,
-//! while applying our own allocation limit and preflighting outgoing sizes.
+//! Apply BFTE's frame limit before buffering a body and a separate budget
+//! for decoder allocation claims, both tighter than the transport defaults.
 
 use bfte_consensus_core::bincode::{RPC_BINCODE_CONFIG, RPC_MESSAGE_BYTES_LIMIT, rpc_encoded_len};
 use bfte_util_bincode::decode_whole;
@@ -28,8 +27,8 @@ pub(crate) fn check_message_size<T: Encode>(message: &T) -> RpcWriteResult<()> {
     let len = rpc_encoded_len(message);
     if RPC_MESSAGE_BYTES_LIMIT < len {
         return Err(RpcWriteError::WriteLen {
-            len: u32::try_from(len).unwrap_or(u32::MAX),
-            limit: RPC_MESSAGE_BYTES_LIMIT as u32,
+            len,
+            limit: RPC_MESSAGE_BYTES_LIMIT,
         });
     }
     Ok(())
@@ -44,7 +43,11 @@ pub(crate) trait ReadMessageBounded {
 #[async_trait::async_trait]
 impl ReadMessageBounded for RpcRead {
     async fn read_message_bounded<T: Decode<()> + Send>(&mut self) -> RpcReadResult<T> {
-        decode_message(&self.read_message_raw().await?)
+        decode_message(
+            &self
+                .read_message_raw_with_limit(RPC_MESSAGE_BYTES_LIMIT as u32)
+                .await?,
+        )
     }
 }
 

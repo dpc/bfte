@@ -114,9 +114,9 @@ futures = "0.3"
 hex = "0.4"
 hex-literal = "1"
 hkdf = "0.12.4"
-iroh = { version = "0.96.1", default-features = false }
-iroh-base = { version = "0.96.1", default-features = false }
-iroh-dpc-rpc = { version = "*", git = "https://github.com/dpc/iroh-dpc-rpc", rev = "acd4f987fdd770a273f348ba1004fecaa3bc5a28" }
+iroh = { version = "1.7.0", default-features = false, features = ["tls-ring-ml-kem"] }
+iroh-base = { version = "1.7.0", default-features = false, features = ["key"] }
+iroh-dpc-rpc = { version = "*", git = "https://github.com/dpc/iroh-dpc-rpc", rev = "0fbc2346a0345149116022b776b812e325c64512" }
 listenfd = "1.0.2"
 log = "0.4"
 maud = "*"

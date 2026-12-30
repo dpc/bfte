@@ -1,11 +1,10 @@
 use bincode::config;
 
-/// Ordinary frames accepted by the pinned RPC transport, in bytes.
+/// Maximum ordinary BFTE RPC message size in bytes.
 pub const RPC_MESSAGE_BYTES_LIMIT: usize = 1_000_000;
 /// Bound decoder container claims as well as the separately bounded wire frame.
 pub const RPC_DECODE_BYTES_LIMIT: usize = 2 * RPC_MESSAGE_BYTES_LIMIT;
-/// Preserve the transport's encoding while correcting its excessive decode
-/// limit.
+/// Use the transport's encoding with BFTE's decoder budget.
 pub const RPC_BINCODE_CONFIG: config::Configuration<
     config::BigEndian,
     config::Varint,

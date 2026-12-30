@@ -102,7 +102,7 @@ async fn pull_broadcast_after_waiter_is_polled_is_observed() {
 async fn pool() -> ConnectionPool {
     let db = Arc::new(Database::new_in_memory().await.unwrap());
     ConnectionPool::init_static(&db).await;
-    let endpoint = iroh::Endpoint::builder()
+    let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
         .relay_mode(iroh::RelayMode::Disabled)
         .bind()
         .await
