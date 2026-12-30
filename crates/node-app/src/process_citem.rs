@@ -8,7 +8,7 @@ use bfte_consensus_core::peer_set::PeerSet;
 use bfte_consensus_core::timestamp::Timestamp;
 use bfte_db::ctx::WriteTransactionCtx;
 use bfte_db::error::{DbResult, DbTxResult, TxSnafu};
-use bfte_module::effect::{EffectKind as _, EffectKindExt as _, ModuleCItemEffect};
+use bfte_module::effect::{EffectKindExt as _, ModuleCItemEffect};
 use bfte_module::module::config::ModuleConfig;
 use bfte_module::module::db::ModuleWriteTransactionCtx;
 use bfte_module_consensus_ctrl::effects::{
@@ -240,7 +240,7 @@ impl NodeApp {
                 continue;
             }
 
-            if effect.inner().effect_id == ConsensusParamsChange::EFFECT_ID {
+            if ConsensusParamsChange::matches(effect.inner()) {
                 // Decode the consensus change event
                 let change = ConsensusParamsChange::decode(effect.inner())
                     .context(InvalidMembershipSnafu)
@@ -274,8 +274,8 @@ impl NodeApp {
                 continue;
             }
 
-            if effect.inner().effect_id == AddModuleEffect::EFFECT_ID
-                || effect.inner().effect_id == ModuleVersionUpgradeEffect::EFFECT_ID
+            if AddModuleEffect::matches(effect.inner())
+                || ModuleVersionUpgradeEffect::matches(effect.inner())
             {
                 // Just invalidate, so it gets re-read and reconfigured on next iteration
                 *modules_configs = None;

@@ -67,6 +67,7 @@ impl IModule for CountingModule {
         table.insert(&citem[0], &(count + 1, effects, round))?;
         let mut effects = vec![
             CItemEffect {
+                schema_kind: ConsensusParamsChange::MODULE_KIND,
                 effect_id: EffectId::new(u32::MAX),
                 raw: citem.0.clone(),
             },
@@ -82,6 +83,7 @@ impl IModule for CountingModule {
             keys.sort_unstable();
             assert!(keys.is_sorted_by(|a, b| a < b));
             effects.push(CItemEffect {
+                schema_kind: ConsensusParamsChange::MODULE_KIND,
                 effect_id: ConsensusParamsChange::EFFECT_ID,
                 raw: bincode::encode_to_vec(keys, bincode::config::standard())
                     .unwrap()

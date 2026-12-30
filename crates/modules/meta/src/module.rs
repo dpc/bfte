@@ -9,7 +9,7 @@ use bfte_consensus_core::peer::PeerPubkey;
 use bfte_consensus_core::peer_set::PeerSet;
 use bfte_consensus_core::ver::ConsensusVersion;
 use bfte_db::error::TxSnafu;
-use bfte_module::effect::{CItemEffect, EffectKind, EffectKindExt, ModuleCItemEffect};
+use bfte_module::effect::{CItemEffect, EffectKindExt, ModuleCItemEffect};
 use bfte_module::module::IModule;
 use bfte_module::module::db::{
     DbResult, DbTxResult, ModuleDatabase, ModuleReadableTransaction, ModuleWriteTransactionCtx,
@@ -446,7 +446,7 @@ impl IModule for MetaModule {
             }
 
             // Handle RemovePeerEffect
-            if effect.inner().effect_id == RemovePeerEffect::EFFECT_ID {
+            if RemovePeerEffect::matches(effect.inner()) {
                 // A peer was removed, recheck if existing votes can now reach consensus
                 self.recheck_consensus_after_peer_removal(dbtx, peer_set)?;
             }

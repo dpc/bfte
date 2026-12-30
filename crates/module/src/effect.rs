@@ -24,14 +24,20 @@ pub trait EffectKindExt: EffectKind {
         let encoded = bincode::encode_to_vec(self, bincode::config::standard())
             .expect("encoding should not fail");
         CItemEffect {
+            schema_kind: Self::MODULE_KIND,
             effect_id: Self::EFFECT_ID,
             raw: encoded.into(),
         }
     }
 
+    /// Check the effect schema independently of which module emitted it.
+    fn matches(effect: &CItemEffect) -> bool {
+        effect.schema_kind == Self::MODULE_KIND && effect.effect_id == Self::EFFECT_ID
+    }
+
     fn decode(effect: &CItemEffect) -> Result<Self, bincode::error::DecodeError> {
-        if effect.effect_id != Self::EFFECT_ID {
-            return Err(bincode::error::DecodeError::Other("effect ID mismatch"));
+        if !Self::matches(effect) {
+            return Err(bincode::error::DecodeError::Other("effect schema mismatch"));
         }
         decode_whole(&effect.raw, bincode::config::standard())
     }
@@ -41,6 +47,8 @@ impl<T: EffectKind> EffectKindExt for T {}
 
 #[derive(Deref, Encode, Decode)]
 pub struct CItemEffect {
+    /// Module kind defining the namespace for this ID.
+    pub schema_kind: ModuleKind,
     pub effect_id: EffectId,
     #[deref]
     pub raw: Arc<[u8]>,
@@ -101,3 +109,29 @@ impl ModuleCItemEffect {
 //         Ok(())
 //     }
 // }
+
+#[test]
+fn effect_ids_are_local_to_the_schema() {
+    #[derive(bincode::Encode, bincode::Decode)]
+    struct First(u8);
+    #[derive(bincode::Encode, bincode::Decode)]
+    struct Second(u8);
+
+    impl EffectKind for First {
+        const MODULE_KIND: ModuleKind = ModuleKind::new(1);
+        const EFFECT_ID: EffectId = EffectId::new(0);
+    }
+
+    impl EffectKind for Second {
+        const MODULE_KIND: ModuleKind = ModuleKind::new(2);
+        const EFFECT_ID: EffectId = EffectId::new(0);
+    }
+
+    let a = EffectKindExt::encode(&First(42));
+    let b = EffectKindExt::encode(&Second(42));
+    assert_eq!(a.raw, b.raw);
+    assert_eq!(<First as EffectKindExt>::decode(&a).unwrap().0, 42);
+    assert_eq!(<Second as EffectKindExt>::decode(&b).unwrap().0, 42);
+    assert!(<First as EffectKindExt>::decode(&b).is_err());
+    assert!(<Second as EffectKindExt>::decode(&a).is_err());
+}
