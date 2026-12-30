@@ -683,7 +683,7 @@ async fn cancelling_finality_poll_releases_node_and_preserves_sibling_poll() {
     let server = Endpoint::bind(Minimal).await.unwrap();
     let addr = server.addr();
     let pool = ConnectionPool::new(consensus.db().clone(), server, id).await;
-    let node = Node::with_connection_pool(consensus, None, true, pool, true.into());
+    let node = Node::with_connection_pool(consensus, None, true, pool, true);
     let client = Endpoint::bind(Minimal).await.unwrap();
 
     tokio::time::timeout(Duration::from_secs(10), async {

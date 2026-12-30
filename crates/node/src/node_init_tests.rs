@@ -81,9 +81,11 @@ async fn initial_capacity_includes_local_peer_and_extras() {
 async fn unlock_records_the_peer_identity_for_the_ui() {
     let (node, secret) = locked_node(None).await;
     let ui = node.node_ui_api();
+    let initial = node.connection_pool().read().await.clone();
     assert!(!ui.has_recorded_peer_pubkey().await.unwrap());
     node.unlock_secret(secret).await.unwrap();
     assert!(ui.has_recorded_peer_pubkey().await.unwrap());
+    assert!(Arc::ptr_eq(&initial, &*node.connection_pool().read().await));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -130,7 +132,7 @@ async fn locked_node(
         .unwrap();
     let pool = ConnectionPool::new(db, endpoint, consensus.federation_id()).await;
     (
-        Node::with_connection_pool(consensus, app, true, pool, true.into()),
+        Node::with_connection_pool(consensus, app, true, pool, true),
         secret,
     )
 }

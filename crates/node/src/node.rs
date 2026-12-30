@@ -1,10 +1,11 @@
 mod getters;
 mod init;
+#[cfg(test)]
+mod unlock_tests;
 
 use std::convert::Infallible;
 use std::option::Option;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use bfte_consensus::consensus::Consensus;
@@ -45,6 +46,9 @@ pub struct NodeUnlocked {
 
     #[allow(dead_code /* only for drop */)]
     app_task: Option<AbortOnDropHandle<WhateverResult<Infallible>>>,
+
+    /// Serve the secret-derived endpoint alongside the startup router.
+    _replacement_router: Option<Router>,
 }
 
 pub struct Node {
@@ -68,7 +72,8 @@ pub struct Node {
 
     /// Connection pool (wrapped in RwLock for recreation on secret unlock)
     connection_pool: Arc<tokio::sync::RwLock<Arc<ConnectionPool>>>,
-    connection_pool_is_permanent: AtomicBool,
+    /// Whether startup already bound the secret-derived endpoint.
+    initial_pool_is_permanent: bool,
 
     /// When true, allows direct IP connections (exposes IP address).
     /// When false (default), uses relay-only mode for privacy.
@@ -161,19 +166,16 @@ impl Node {
         federation_id: FederationId,
         root_secret: Option<DeriveableSecret>,
         public_mode: bool,
-    ) -> NodeInitResult<(Arc<ConnectionPool>, AtomicBool)> {
+    ) -> NodeInitResult<Arc<ConnectionPool>> {
         let iroh_secret = if let Some(root_secret) = root_secret {
             Some(root_secret.get_iroh_secret()?)
         } else {
             None
         };
-        let iroh_endpoint = ConnectionPool::make_iroh_endpoint(iroh_secret.clone(), public_mode)
+        let iroh_endpoint = ConnectionPool::make_iroh_endpoint(iroh_secret, public_mode)
             .await
             .context(IrohEndpointSnafu)?;
-        Ok((
-            ConnectionPool::new(db, iroh_endpoint, federation_id).await,
-            AtomicBool::new(iroh_secret.is_some()),
-        ))
+        Ok(ConnectionPool::new(db, iroh_endpoint, federation_id).await)
     }
 
     async fn recreate_connection_pool(
@@ -208,7 +210,7 @@ impl Node {
         let db = consensus.db().clone();
         Self::init_static(&db).await;
 
-        let (connection_pool, connection_pool_is_permanent) = Self::create_initial_connection_pool(
+        let connection_pool = Self::create_initial_connection_pool(
             db.clone(),
             federation_id,
             root_secret,
@@ -221,7 +223,7 @@ impl Node {
             app_fn,
             public_mode,
             connection_pool,
-            connection_pool_is_permanent,
+            root_secret.is_some(),
         );
 
         // If root_secret is provided, unlock the node immediately
@@ -244,7 +246,7 @@ impl Node {
         app_fn: Option<RunNodeAppFn>,
         public_mode: bool,
         connection_pool: Arc<ConnectionPool>,
-        connection_pool_is_permanent: AtomicBool,
+        initial_pool_is_permanent: bool,
     ) -> Arc<Self> {
         Arc::new_cyclic(|weak| {
             let shared_modules = SharedModules::default();
@@ -262,7 +264,7 @@ impl Node {
                 iroh_router,
                 db: consensus.db().clone(),
                 connection_pool: Arc::new(tokio::sync::RwLock::new(connection_pool)),
-                connection_pool_is_permanent,
+                initial_pool_is_permanent,
                 public_mode,
                 unlocked: tokio::sync::OnceCell::new(),
                 consensus: Arc::new(consensus),
@@ -288,6 +290,20 @@ impl Node {
     }
 
     pub async fn unlock_secret(&self, root_secret: DeriveableSecret) -> WhateverResult<()> {
+        let replacement = Self::recreate_connection_pool(
+            self.db.clone(),
+            self.consensus.federation_id(),
+            root_secret,
+            self.public_mode,
+        );
+        self.unlock_with_pool(root_secret, replacement).await
+    }
+
+    async fn unlock_with_pool(
+        &self,
+        root_secret: DeriveableSecret,
+        replacement: impl Future<Output = WhateverResult<Arc<ConnectionPool>>>,
+    ) -> WhateverResult<()> {
         if let Some(unlocked) = self.unlocked.get() {
             if unlocked
                 .root_secret
@@ -342,7 +358,24 @@ impl Node {
 
         self.unlocked
             .get_or_try_init(|| async {
+                let replacement = if self.initial_pool_is_permanent {
+                    None
+                } else {
+                    Some(replacement.await?)
+                };
                 self.consensus.set_peer_pubkey(peer_pubkey).await?;
+
+                // After acquiring the write lock, finish without yielding so
+                // cancellation cannot leave a half-installed unlock.
+                let replacement_router = if let Some(pool) = replacement {
+                    let mut current = self.connection_pool.write().await;
+                    let router =
+                        Self::make_iroh_router(self.handle.clone(), pool.endpoint().clone());
+                    *current = pool;
+                    Some(router)
+                } else {
+                    None
+                };
                 let app_task = self
                     .app_fn
                     .lock()
@@ -367,32 +400,10 @@ impl Node {
                     root_secret,
                     peer_pubkey,
                     app_task,
+                    _replacement_router: replacement_router,
                 })
             })
             .await?;
-
-        if !self.connection_pool_is_permanent.load(Ordering::Relaxed) {
-            let federation_id = {
-                let old_pool = self.connection_pool.read().await;
-                old_pool.federation_id()
-            };
-
-            let new_connection_pool = Self::recreate_connection_pool(
-                self.db.clone(),
-                federation_id,
-                root_secret,
-                self.public_mode,
-            )
-            .await?;
-
-            // Replace the connection pool with the new secret-derived one
-            {
-                let mut pool_lock = self.connection_pool.write().await;
-                *pool_lock = new_connection_pool;
-            }
-            self.connection_pool_is_permanent
-                .store(true, Ordering::Relaxed);
-        }
 
         if let Err(err) = self
             .connection_pool()

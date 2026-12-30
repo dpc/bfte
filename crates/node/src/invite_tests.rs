@@ -189,7 +189,7 @@ async fn join_preserves_vote_domain_and_excludes_legacy_transport() {
     ))
     .await
     .unwrap();
-    let source = Node::with_connection_pool(fixture.consensus, None, true, pool, true.into());
+    let source = Node::with_connection_pool(fixture.consensus, None, true, pool, true);
     let client = Endpoint::builder(iroh::endpoint::presets::Minimal)
         .relay_mode(RelayMode::Disabled)
         .address_lookup(lookup)
