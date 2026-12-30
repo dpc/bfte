@@ -153,6 +153,62 @@ async fn notarize(node: &Consensus, keys: &[PeerSeckey]) -> BoxedErrorResult<Blo
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn round_timings_survive_retry_and_history_replay() -> BoxedErrorResult<()> {
+    let f = Fixture::new(1);
+    let round = BlockRound::ZERO;
+    let header = |timestamp| {
+        BlockHeader::builder()
+            .consensus_params(&f.params)
+            .round(round)
+            .payload(&BlockPayloadRaw::empty())
+            .timestamp(timestamp)
+            .build()
+    };
+    let first = header(Timestamp::ZERO);
+    let node = Consensus::init(
+        &f.params,
+        Database::new_in_memory().await?.into(),
+        Some((round, first.hash())),
+    )
+    .await?;
+    let proposal = |block| WaitVoteResponse::Proposal {
+        block: Signed::new_sign(f.federation_id(), block, f.keys[0]),
+        payload: BlockPayloadRaw::empty(),
+    };
+    assert!(matches!(
+        node.process_vote_response(PeerIdx::MIN, proposal(header(1.into())))
+            .await,
+        Err(ProcessVoteError::RoundInvariant { .. })
+    ));
+    assert!(node.get_round_timestamps(round).is_none());
+    node.process_vote_response(PeerIdx::MIN, proposal(first))
+        .await?;
+    let before = node.get_round_timestamps(round).unwrap();
+    assert!(before.proposed.is_some() && before.notarized.is_some());
+    assert!(before.finalized.is_none());
+
+    let second = f.child(1, first);
+    node.install_tentative_history(vec![f.certified_block(first), f.certified_block(second)])
+        .await?;
+    let third = notarize(&node, &f.keys).await?;
+    let mut proofs = proof(f.certificate(second.round));
+    proofs.certificates.push(f.certificate(third.round));
+    node.process_finality_vote_update_response(f.keys[0].pubkey(), proofs)
+        .await?;
+    let after = node.get_round_timestamps(round).unwrap();
+    assert_eq!(after.proposed, before.proposed);
+    assert_eq!(after.notarized, before.notarized);
+    assert!(after.finalized.is_some());
+    for block in [second, third] {
+        assert_eq!(
+            node.get_round_timestamps(block.round).unwrap().finalized,
+            after.finalized
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn finalized_block_lookup_does_not_cross_dummy_rounds() -> BoxedErrorResult<()> {
     let fixture = Fixture::new(1);
     let node = fixture.node(None).await?;
@@ -181,6 +237,7 @@ async fn finalized_block_lookup_does_not_cross_dummy_rounds() -> BoxedErrorResul
         );
     }
     assert!(node.get_finalized_block(skipped).await.is_none());
+    assert!(node.get_round_timestamps(skipped).is_none());
     Ok(())
 }
 
@@ -311,6 +368,7 @@ async fn bounded_atomic_history_recovery() -> BoxedErrorResult<()> {
                 .is_err()
         );
         assert!(client.install_tentative_history(invalid).await.is_err());
+        assert!(client.get_all_round_timestamps().is_empty());
     }
     assert!(
         client

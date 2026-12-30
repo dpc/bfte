@@ -42,7 +42,7 @@ const LOG_TARGET: &str = "bfte::consensus";
 pub struct BlockTimestamps {
     /// When the block was first proposed (by us or received)
     pub proposed: Option<Timestamp>,
-    /// When the block was notarized
+    /// When the first notarization for this round was observed and committed
     pub notarized: Option<Timestamp>,
     /// When the block round reached finalization
     pub finalized: Option<Timestamp>,
@@ -107,7 +107,7 @@ pub struct Consensus {
 
     /// Timestamp tracking for the last 1000 rounds
     /// Protected by mutex for thread-safe access
-    round_timestamps: Mutex<BTreeMap<BlockRound, BlockTimestamps>>,
+    round_timestamps: Arc<Mutex<BTreeMap<BlockRound, BlockTimestamps>>>,
 
     /// Base timeout in milliseconds for round timeouts (local per-node setting)
     base_timeout_millis: AtomicU64,

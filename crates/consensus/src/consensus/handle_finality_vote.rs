@@ -323,6 +323,7 @@ impl Consensus {
             .range(boundary..=available.round)?
             .map(|entry| entry.map(|(round, _)| round.value()))
             .collect::<Result<Vec<_>, _>>()?;
+        let mut activated = Vec::new();
         for round in certificates {
             if ctx.get_notarized_block(round)?.is_none() {
                 continue;
@@ -334,7 +335,7 @@ impl Consensus {
                 .collect::<Result<Vec<_>, _>>()?;
             let mut candidate = previous;
             let mut connected = true;
-            for block in blocks {
+            for &block in &blocks {
                 if !block.does_directly_extend(candidate)
                     || ctx.get_block_payload(block.payload_hash)?.is_none()
                 {
@@ -349,6 +350,7 @@ impl Consensus {
             let block = candidate.expect("checked candidate");
             ctx.open_table(&tables::cons_finality_anchor::TABLE)?
                 .insert(&(), &(round, block.hash()))?;
+            activated.extend(blocks.iter().map(|block| block.round));
             boundary = round.next_expect();
             previous = candidate;
         }
@@ -364,7 +366,7 @@ impl Consensus {
             ctx.open_table(&tables::cons_local_dummy::TABLE)?
                 .retain(|round, _| boundary <= *round)?;
             let tx = self.finality_consensus_tx.clone();
-            self.record_ts_finality_cons(boundary);
+            self.record_ts_finality_cons(ctx, activated);
             ctx.on_commit(move || {
                 tx.send_replace(boundary);
             });

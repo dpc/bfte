@@ -73,7 +73,7 @@ impl Consensus {
                     if proposal.does_directly_extend(ctx.get_prev_notarized_block(cur_round)?) {
                         ctx.insert_notarized_block(cur_round, proposal, None)?;
                         ctx.archive_notarized_block(proposal)?;
-                        self.record_ts_round_notarized(cur_round);
+                        self.record_ts_round_notarized(ctx, cur_round);
                     } else {
                         self.restore_proposal_history(ctx, proposal)?;
                     }

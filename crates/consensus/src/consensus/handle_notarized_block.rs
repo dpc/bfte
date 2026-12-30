@@ -375,7 +375,7 @@ impl Consensus {
         let block_round = block.round;
 
         // Record notarization timestamp
-        self.record_ts_round_notarized(block_round);
+        self.record_ts_round_notarized(ctx, block_round);
 
         for (peer_idx, sig) in block.sigs {
             ctx.insert_block_vote(

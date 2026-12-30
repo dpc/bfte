@@ -127,7 +127,7 @@ impl Consensus {
             new_votes_rx,
             new_proposal_tx,
             new_proposal_rx,
-            round_timestamps: Mutex::new(BTreeMap::new()),
+            round_timestamps: Arc::new(Mutex::new(BTreeMap::new())),
             base_timeout_millis: AtomicU64::new(200),
         };
 
