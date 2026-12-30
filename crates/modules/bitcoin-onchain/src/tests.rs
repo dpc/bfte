@@ -491,18 +491,29 @@ async fn return_to_agreed_tip_replaces_stale_dissent() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn returning_backend_cancels_unsubmitted_stale_proposal() {
+async fn returning_backend_cancels_and_corrects_a_stale_vote() {
     let setup = TestSetup::new().await;
     let agreed = tip(100, 1);
+    let dissent = tip(102, 2);
     for peer in [1, 2, 3] {
         setup.vote(peer, agreed).await;
     }
     assert!(!setup.observe(agreed).await);
-    assert!(setup.observe(tip(102, 2)).await);
-    assert_eq!(setup.proposals(), [tip(102, 2)]);
+    assert!(setup.observe(dissent).await);
+    assert_eq!(setup.proposals(), [dissent]);
     assert!(setup.observe(agreed).await);
     assert!(setup.proposals().is_empty());
     assert!(!setup.observe(agreed).await);
+
+    setup.vote(0, dissent).await;
+    assert_eq!(setup.proposals(), [agreed]);
+    setup.vote(0, agreed).await;
+    assert!(setup.proposals().is_empty());
+
+    setup.vote(0, dissent).await;
+    assert_eq!(setup.proposals(), [agreed]);
+    assert!(setup.observe(dissent).await);
+    assert!(setup.proposals().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -66,11 +66,7 @@ impl BitcoinOnchainModule {
     async fn record_backend_result(&self, result: WhateverResult<BlockHeightHash>) {
         match result {
             Ok(block_info) => {
-                // Update the shared latest block state
-                {
-                    let mut state = self.latest_block_state.lock().expect("Mutex poisoned");
-                    *state = Some(block_info);
-                }
+                let should_refresh = self.record_current_pending_vote(block_info).await;
 
                 // Update diagnostic info with success
                 {
@@ -82,10 +78,6 @@ impl BitcoinOnchainModule {
                     );
                 }
 
-                // Check if this differs from our previous vote and update pending proposal
-                let should_refresh = self.record_current_pending_vote(block_info).await;
-
-                // Use the standard refresh proposal logic
                 if should_refresh {
                     self.refresh_consensus_proposals().await;
                 }
@@ -155,19 +147,22 @@ impl BitcoinOnchainModule {
                     .should_vote_for_tip(dbtx, block_info)?
                     .then_some(block_info);
                 let mut pending_tbl = dbtx.open_table(&tables::pending_block_proposal::TABLE)?;
-                let previous = pending_tbl.get(&())?.map(|v| v.value());
-                if previous == pending {
-                    return Ok(false);
-                }
-                match pending {
-                    Some(tip) => {
-                        pending_tbl.insert(&(), &tip)?;
+                let stored = pending_tbl.get(&())?.map(|v| v.value());
+                let previous_proposal = self.current_proposal_tip(dbtx, stored)?;
+
+                if stored != pending {
+                    match pending {
+                        Some(tip) => {
+                            pending_tbl.insert(&(), &tip)?;
+                        }
+                        None => {
+                            pending_tbl.remove(&())?;
+                        }
                     }
-                    None => {
-                        pending_tbl.remove(&())?;
-                    }
                 }
-                Ok(true)
+
+                *self.latest_block_state.lock().expect("Mutex poisoned") = Some(block_info);
+                Ok(previous_proposal != pending)
             })
             .await
     }

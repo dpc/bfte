@@ -280,32 +280,38 @@ impl BitcoinOnchainModule {
     ) -> DbResult<Vec<CItemRaw>> {
         let mut proposals: Vec<CItemRaw> = vec![];
 
-        // Get pending block proposals
         let pending_tbl = dbtx.open_table(&tables::pending_block_proposal::TABLE)?;
+        let pending = pending_tbl.get(&())?.map(|v| v.value());
 
-        // Check if we have any pending proposals
-        if let Some(pending_proposal) = pending_tbl.get(&())? {
-            let pending_block = pending_proposal.value();
+        if let Some(tip) = self.current_proposal_tip(dbtx, pending)? {
+            let citem = BitcoinOnchainCitem::VoteBlock {
+                height: tip.height,
+                block_hash: tip.hash,
+            };
+            proposals.push(citem.encode_to_raw());
 
-            let should_propose = self.should_vote_for_tip(dbtx, pending_block)?;
-
-            if should_propose {
-                // Create a VoteBlock CItem
-                let citem = BitcoinOnchainCitem::VoteBlock {
-                    height: pending_block.height,
-                    block_hash: pending_block.hash,
-                };
-                proposals.push(citem.encode_to_raw());
-
-                debug!(target: LOG_TARGET,
-                    height = ?pending_block.height,
-                    hash = ?pending_block.hash,
-                    "Generated block vote proposal"
-                );
-            }
+            debug!(target: LOG_TARGET,
+                height = ?tip.height,
+                hash = ?tip.hash,
+                "Generated block vote proposal"
+            );
         }
 
         Ok(proposals)
+    }
+
+    /// Use the durable pending tip only until the first successful observation.
+    pub(crate) fn current_proposal_tip<'dbtx>(
+        &self,
+        dbtx: &impl ModuleReadableTransaction<'dbtx>,
+        pending: Option<BlockHeightHash>,
+    ) -> DbResult<Option<BlockHeightHash>> {
+        if let Some(tip) = self.get_latest_block_state().or(pending)
+            && self.should_vote_for_tip(dbtx, tip)?
+        {
+            return Ok(Some(tip));
+        }
+        Ok(None)
     }
 
     /// Suppress unchanged tips, but replace a stale vote even when the backend
