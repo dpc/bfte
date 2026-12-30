@@ -209,13 +209,20 @@ async fn malformed_committee_is_not_normalized_on_decode_or_reopen() {
         .map(|n| PeerSeckey::from([n; 32]).pubkey())
         .collect();
     oversized.sort_unstable();
-    for peers in [vec![], vec![a, b, b, b], vec![b, a], oversized] {
+    let scheduled = BlockRound::from(initial.consensus_params_schedulign_delay());
+    for (apply_round, peers) in [
+        (BlockRound::ZERO, vec![]),
+        (BlockRound::ZERO, vec![a, b, b, b]),
+        (BlockRound::ZERO, vec![b, a]),
+        (BlockRound::ZERO, oversized),
+        (scheduled, vec![a, b, b, b]),
+    ] {
         let legacy = (
             initial.consensus_params_format_version,
             initial.init_core_module_cons_version,
             initial.timestamp,
             initial.schedule_round,
-            initial.apply_round,
+            apply_round,
             initial.prev_mid_block,
             peers,
         );
@@ -224,6 +231,9 @@ async fn malformed_committee_is_not_normalized_on_decode_or_reopen() {
         assert!(ConsensusParams::from_raw(&raw).is_err());
 
         let db = Arc::new(Database::new_in_memory().await.unwrap());
+        if apply_round != BlockRound::ZERO {
+            drop(Consensus::init(&initial, db.clone(), None).await.unwrap());
+        }
         let hash = raw.hash();
         type LegacyParams = (
             u8,
@@ -239,7 +249,7 @@ async fn malformed_committee_is_not_normalized_on_decode_or_reopen() {
         db.write_with_expect(|ctx| {
             ctx.open_table(&table)?.insert(&hash, &legacy)?;
             ctx.open_table(&cons_params_schedule::TABLE)?
-                .insert(&BlockRound::ZERO, &hash)?;
+                .insert(&apply_round, &hash)?;
             Ok(())
         })
         .await;
@@ -248,7 +258,9 @@ async fn malformed_committee_is_not_normalized_on_decode_or_reopen() {
         );
         assert!(matches!(
             Consensus::init(&initial, db.clone(), None).await,
-            Err(super::InitError::StoredValidation { .. })
+            Err(super::InitError::StoredValidation {
+                source: OpenError::InvalidStoredParams { hash: bad, .. },
+            }) if bad == hash
         ));
         db.read_with_expect(|ctx| {
             assert_eq!(ctx.open_table(&table)?.get(&hash)?.unwrap().value(), legacy);
