@@ -295,7 +295,7 @@ macro_rules! impl_consensus_read_db_ops {
 
                 Ok(tbl
                     .range(&(round, PeerIdx::MIN)..=&(round, PeerIdx::MAX))?
-                    .count())
+                    .try_fold(0usize, |n, row| row.map(|_| n + 1))?)
             }
 
             fn get_num_votes_proposal(&self, round: BlockRound) -> DbResult<usize> {
@@ -303,7 +303,7 @@ macro_rules! impl_consensus_read_db_ops {
 
                 Ok(tbl
                     .range(&(round, PeerIdx::MIN)..=&(round, PeerIdx::MAX))?
-                    .count())
+                    .try_fold(0usize, |n, row| row.map(|_| n + 1))?)
             }
 
             fn get_votes_dummy(&self, round: BlockRound) -> DbResult<Vec<(PeerIdx, Signature)>> {
