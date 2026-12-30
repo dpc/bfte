@@ -16,7 +16,7 @@ async fn install_query_peer(pool: &ConnectionPool) -> PeerPubkey {
     pool.handle_address_update(Signed::new_sign(
         (),
         AddressUpdate {
-            timestamp: Timestamp::now(),
+            timestamp: Timestamp::now().unwrap(),
             peer_pubkey: known.pubkey(),
             addr: PeerAddress::Iroh(pool.endpoint.id().into()),
         },
@@ -179,7 +179,7 @@ async fn selected_demand_can_install_signed_update_and_resolve_later() {
     pool.handle_address_update(Signed::new_sign(
         (),
         AddressUpdate {
-            timestamp: Timestamp::now(),
+            timestamp: Timestamp::now().unwrap(),
             peer_pubkey: known.pubkey(),
             addr: PeerAddress::Iroh(address.into()),
         },
@@ -198,7 +198,7 @@ async fn selected_demand_can_install_signed_update_and_resolve_later() {
     pool.handle_address_update(Signed::new_sign(
         (),
         AddressUpdate {
-            timestamp: Timestamp::now(),
+            timestamp: Timestamp::now().unwrap(),
             peer_pubkey: target.pubkey(),
             addr: PeerAddress::Iroh(address.into()),
         },
@@ -228,7 +228,7 @@ async fn invalid_known_address_preserves_resolution_error_without_enqueue() {
     pool.handle_address_update(Signed::new_sign(
         (),
         AddressUpdate {
-            timestamp: Timestamp::now(),
+            timestamp: Timestamp::now().unwrap(),
             peer_pubkey: peer.pubkey(),
             addr: PeerAddress::Iroh(IrohAddress::from_bytes([2; 32])),
         },

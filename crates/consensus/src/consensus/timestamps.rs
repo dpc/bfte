@@ -34,7 +34,7 @@ impl Consensus {
         field: fn(&mut BlockTimestamps) -> &mut Option<Timestamp>,
     ) {
         const MAX_ROUNDS: usize = 1000;
-        let now = Timestamp::now();
+        let Ok(now) = Timestamp::now() else { return };
         let timestamps = self.round_timestamps.clone();
         ctx.on_commit(move || {
             let mut map = timestamps.lock().expect("Mutex poisoned");

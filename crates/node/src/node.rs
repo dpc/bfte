@@ -99,6 +99,10 @@ pub struct Node {
 #[derive(Debug, Snafu)]
 pub enum NodeInitError {
     #[snafu(transparent)]
+    Clock {
+        source: bfte_consensus_core::timestamp::TimestampError,
+    },
+    #[snafu(transparent)]
     InvalidCommittee {
         source: InvalidPeerSet,
     },
@@ -420,7 +424,7 @@ impl Node {
             peers: PeerSet::new(std::iter::once(pubkey).chain(extra_peers))?,
             consensus_params_format_version: ConsensusParams::FORMAT_VERSION,
             init_core_module_cons_version,
-            timestamp: Timestamp::now(),
+            timestamp: Timestamp::now()?,
             schedule_round: 0.into(),
             apply_round: 0.into(),
         };

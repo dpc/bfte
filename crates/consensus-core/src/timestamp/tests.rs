@@ -1,6 +1,8 @@
+use std::time::{Duration, UNIX_EPOCH};
+
 use time::UtcDateTime;
 
-use super::Timestamp;
+use super::{Timestamp, TimestampError};
 
 #[test]
 fn zero_is_the_unix_epoch() {
@@ -57,5 +59,40 @@ fn datetime_range_boundary_is_preserved() {
     } else {
         let datetime = Timestamp::from(u64::MAX).to_datetime().unwrap();
         assert_eq!(datetime.unix_timestamp_nanos(), i128::from(u64::MAX) * 1000);
+    }
+}
+
+#[test]
+fn system_time_checks_range_before_truncating() {
+    for delta in [Duration::from_nanos(1), Duration::from_micros(1)] {
+        if let Some(time) = UNIX_EPOCH.checked_sub(delta).filter(|t| *t < UNIX_EPOCH) {
+            assert!(matches!(
+                Timestamp::from_system_time(time),
+                Err(TimestampError::BeforeEpoch)
+            ));
+        }
+    }
+    assert_eq!(
+        Timestamp::from_system_time(UNIX_EPOCH).unwrap(),
+        Timestamp::ZERO
+    );
+    let time = UNIX_EPOCH + Duration::from_nanos(1_234_500);
+    assert_eq!(
+        Timestamp::from_system_time(time).unwrap(),
+        Timestamp::from(1234)
+    );
+
+    let max = Duration::from_micros(u64::MAX);
+    if let Some(time) = UNIX_EPOCH.checked_add(max) {
+        assert_eq!(
+            Timestamp::from_system_time(time).unwrap(),
+            Timestamp::from(u64::MAX)
+        );
+    }
+    if let Some(time) = UNIX_EPOCH.checked_add(max + Duration::from_micros(1)) {
+        assert!(matches!(
+            Timestamp::from_system_time(time),
+            Err(TimestampError::Overflow)
+        ));
     }
 }

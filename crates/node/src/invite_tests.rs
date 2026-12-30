@@ -181,7 +181,7 @@ async fn join_preserves_vote_domain_and_excludes_legacy_transport() {
     pool.handle_address_update(Signed::new_sign(
         (),
         AddressUpdate {
-            timestamp: Timestamp::now(),
+            timestamp: Timestamp::now().unwrap(),
             peer_pubkey: key.pubkey(),
             addr: invite.address,
         },

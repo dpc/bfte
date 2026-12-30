@@ -42,7 +42,7 @@ impl Setup {
             peers: PeerSet::new(seckeys.iter().map(|s| s.pubkey())).unwrap(),
             consensus_params_format_version: ConsensusParams::FORMAT_VERSION,
             init_core_module_cons_version,
-            timestamp: Timestamp::now(),
+            timestamp: Timestamp::now().unwrap(),
             schedule_round: 0.into(),
             apply_round: 0.into(),
         };

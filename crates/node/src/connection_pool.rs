@@ -604,7 +604,7 @@ impl ConnectionPool {
         let update = Signed::new_sign(
             (),
             AddressUpdate {
-                timestamp: Timestamp::now(),
+                timestamp: Timestamp::now().whatever_context("Cannot timestamp local address")?,
                 peer_pubkey: peer_secret.pubkey(),
                 addr: PeerAddress::Iroh(self.endpoint.id().into()),
             },

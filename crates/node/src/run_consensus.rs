@@ -15,7 +15,7 @@ use bfte_consensus_core::msg::{
 use bfte_consensus_core::peer::{PeerIdx, PeerPubkey};
 use bfte_consensus_core::proposal::select_citems;
 use bfte_consensus_core::signed::Signed;
-use bfte_consensus_core::timestamp::Timestamp;
+use bfte_consensus_core::timestamp::{Timestamp, TimestampError};
 use bfte_util_error::WhateverResult;
 use bfte_util_error::fmt::FmtCompact as _;
 use bfte_util_fmt_opt::AsFmtOption as _;
@@ -482,6 +482,9 @@ impl Node {
                     }
                 }
 
+                RoundEvent::SkippedProposal(err) => {
+                    warn!(target: LOG_TARGET, %cur_round, %err, "Skipping local proposal");
+                }
                 RoundEvent::VoteSelfProposal { peer_idx, resp } => {
                     if let Err(err) = consensus.process_vote_response(peer_idx, resp).await {
                         warn!(
@@ -528,7 +531,10 @@ impl Node {
             .await;
 
         debug!(target: LOG_TARGET, %cur_round, items = %pending_citems.len(), "Building new block proposal");
-        let (block, payload) = self.generate_proposal(cur_round, &pending_citems).await;
+        let (block, payload) = match self.generate_proposal(cur_round, &pending_citems).await {
+            Ok(proposal) => proposal,
+            Err(err) => return RoundEvent::SkippedProposal(err),
+        };
 
         let seckey = self.get_peer_secret_expect();
         let resp = WaitVoteResponse::Proposal {
@@ -543,11 +549,12 @@ impl Node {
         }
     }
 
+    /// Build an unsigned proposal with a local wall-clock timestamp.
     pub async fn generate_proposal(
         &self,
         round: BlockRound,
         citems: &[CItem],
-    ) -> (BlockHeader, BlockPayloadRaw) {
+    ) -> Result<(BlockHeader, BlockPayloadRaw), TimestampError> {
         let consensus = self.consensus();
         let consensus_params = consensus.get_consensus_params(round).await;
         let prev_block = consensus.get_prev_notarized_block(round).await;
@@ -564,7 +571,7 @@ impl Node {
             .round(round)
             .consensus_params(&consensus_params)
             .payload(&payload)
-            .timestamp(Timestamp::now())
+            .timestamp(Timestamp::now()?)
             .build();
         let certified = WaitNotarizedBlockResponse {
             block: bfte_consensus_core::signed::Notarized::new(
@@ -594,7 +601,7 @@ impl Node {
         .expect("Local packing must fit finalized headers");
         crate::rpc_bincode::check_message_size(&Some(certified))
             .expect("Local packing must fit complete certified history");
-        (block, payload)
+        Ok((block, payload))
     }
 
     async fn request_peer_vote(
@@ -710,6 +717,8 @@ pub(crate) enum RoundEvent {
         peer_idx: PeerIdx,
         peer_pubkey: PeerPubkey,
     },
+    /// No usable proposal timestamp this round.
+    SkippedProposal(TimestampError),
     /// Our own proposal
     VoteSelfProposal {
         resp: WaitVoteResponse,
