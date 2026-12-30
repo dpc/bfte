@@ -112,35 +112,37 @@ pub struct AddModuleVoteForm {
     module_kind: ModuleKindVersion,
 }
 
-#[derive(Debug)]
-pub struct MetaValue(pub Arc<[u8]>);
+/// Decoded vote input, retaining malformed hex so the voter can correct it.
+#[derive(Debug, PartialEq, Eq)]
+enum MetaValue {
+    /// Bytes decoded from hex or taken directly from plain text.
+    Bytes(Arc<[u8]>),
+    /// The original input with a hex prefix but invalid hex digits or length.
+    InvalidHex(String),
+}
 
 impl<'de> Deserialize<'de> for MetaValue {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
     {
-        use serde::de::Error;
         let s = String::deserialize(deserializer)?;
 
-        let value_bytes: Arc<[u8]> = if s.starts_with("0x") || s.starts_with("0X") {
-            // Parse as hex
-            let hex_str = &s[2..];
-            match hex::decode(hex_str) {
-                Ok(bytes) => bytes.into(),
-                Err(_) => return Err(D::Error::custom(format!("Invalid hex value: {}", s))),
+        Ok(if s.starts_with("0x") || s.starts_with("0X") {
+            match hex::decode(&s[2..]) {
+                Ok(bytes) => Self::Bytes(bytes.into()),
+                Err(_) => Self::InvalidHex(s),
             }
         } else {
-            // Treat as plain text
-            s.into_bytes().into()
-        };
-
-        Ok(MetaValue(value_bytes))
+            Self::Bytes(s.into_bytes().into())
+        })
     }
 }
 
+/// Form submitted by either the Meta vote editor or an approval button.
 #[derive(Deserialize)]
 pub struct MetaVoteForm {
+    /// The proposed value, or malformed hex to return to the editor.
     value: MetaValue,
 }
 

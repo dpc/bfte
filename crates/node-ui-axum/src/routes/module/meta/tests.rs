@@ -3,8 +3,9 @@ use axum::body::Body;
 use axum::extract::FromRequest as _;
 use axum::extract::rejection::FormRejection;
 use axum::http::Request;
+use bfte_consensus_core::module::ModuleId;
 
-use super::{MetaVoteForm, render_approval_value};
+use super::{MetaValue, MetaVoteForm, VoteRetry, render_approval_value, render_vote_form};
 
 #[test]
 fn pending_values_show_size_and_replacement_without_rendering_payload() {
@@ -51,10 +52,13 @@ async fn rejected_vote_form_preserves_bytes_and_explains_retry() {
     let error = bfte_module_meta::MetaModule::check_proposed_value(7, &value)
         .unwrap_err()
         .to_string();
-    let html = super::render_vote_form(
-        bfte_consensus_core::module::ModuleId::new(42),
+    let html = render_vote_form(
+        ModuleId::new(42),
         7,
-        Some((&value, &error)),
+        Some(VoteRetry::Oversized {
+            value: &value,
+            error,
+        }),
     )
     .into_string();
     assert!(html.contains("role=\"alert\""));
@@ -70,7 +74,7 @@ async fn rejected_vote_form_preserves_bytes_and_explains_retry() {
         .next()
         .unwrap();
     let Form(retry) = parse_vote(value_field).await.unwrap();
-    assert_eq!(retry.value.0, value);
+    assert_eq!(retry.value, MetaValue::Bytes(value));
 }
 
 #[tokio::test]
@@ -108,7 +112,7 @@ async fn rendered_approval_preserves_original_bytes() {
         assert_eq!(hex_value.len(), value.len() * 2);
 
         let Form(form) = parse_vote(field).await.expect("valid approval form");
-        assert_eq!(form.value.0.as_ref(), *value, "input bytes: {value:?}");
+        assert_eq!(form.value, MetaValue::Bytes((*value).into()));
     }
 }
 
@@ -126,9 +130,14 @@ async fn manual_vote_input_contract_is_unchanged() {
     ];
     for (input, expected) in valid {
         let Form(form) = parse_vote(input).await.expect("valid manual vote");
-        assert_eq!(form.value.0.as_ref(), *expected, "input: {input:?}");
+        assert_eq!(form.value, MetaValue::Bytes((*expected).into()));
     }
-    for input in ["0xhello", "0Xhello", "0x1", "0Xabc"] {
-        assert!(parse_vote(input).await.is_err(), "input: {input:?}");
+}
+
+#[tokio::test]
+async fn malformed_hex_stays_distinct_from_decoded_bytes() {
+    for input in ["0x1", "0Xabc", "0xzz", "0X\"><&'"] {
+        let Form(form) = parse_vote(input).await.expect("readable submitted form");
+        assert_eq!(form.value, MetaValue::InvalidHex(input.to_owned()));
     }
 }

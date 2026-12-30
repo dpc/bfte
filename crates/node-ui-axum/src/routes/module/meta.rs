@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -14,7 +15,7 @@ use maud::html;
 use snafu::ResultExt as _;
 use tracing::warn;
 
-use super::{MetaKeyRedirectForm, MetaVoteForm};
+use super::{MetaKeyRedirectForm, MetaValue, MetaVoteForm};
 use crate::error::{OtherSnafu, RequestResult};
 use crate::misc::Maud;
 use crate::page::NavbarSelector;
@@ -54,7 +55,22 @@ fn render_pending_values(module_id: ModuleId, pending: &BTreeMap<u8, Arc<[u8]>>)
     }
 }
 
-fn render_vote_form(module_id: ModuleId, key: u8, rejected: Option<(&[u8], &str)>) -> maud::Markup {
+enum VoteRetry<'a> {
+    InvalidHex(&'a str),
+    Oversized {
+        /// Decoded bytes to encode back into the editor without loss.
+        value: &'a [u8],
+        /// The proposal size check's explanation.
+        error: String,
+    },
+}
+
+fn render_vote_form(module_id: ModuleId, key: u8, retry: Option<VoteRetry<'_>>) -> maud::Markup {
+    let input = match &retry {
+        Some(VoteRetry::InvalidHex(input)) => Cow::Borrowed(*input),
+        Some(VoteRetry::Oversized { value, .. }) => Cow::Owned(format!("0x{}", hex::encode(value))),
+        None => Cow::Borrowed(""),
+    };
     html! {
         section {
             h2 { "Submit Your Vote" }
@@ -62,13 +78,23 @@ fn render_vote_form(module_id: ModuleId, key: u8, rejected: Option<(&[u8], &str)
                 method="post"
                 action=(format!("/ui/module/{module_id}/meta_key/{key}/vote"))
             {
-                @if let Some((_, error)) = rejected {
-                    p role="alert" { (error) " Submit a smaller value; your previous pending value has not changed." }
+                @if let Some(retry) = retry {
+                    p role="alert" {
+                        @match retry {
+                            VoteRetry::InvalidHex(_) => {
+                                "After 0x or 0X, enter pairs of hex digits, as in 0x01af."
+                            }
+                            VoteRetry::Oversized { error, .. } => {
+                                (error) " Submit a smaller value."
+                            }
+                        }
+                        " Your previous pending value has not changed."
+                    }
                 }
                 fieldset {
                     label for="value" { "Value to vote for:" }
                     input type="text" name="value" id="value"
-                        value=(rejected.map(|(value, _)| format!("0x{}", hex::encode(value))).unwrap_or_default())
+                        value=(input.as_ref())
                         placeholder="Enter value (text or hex with 0x prefix)" required;
                     small { "You can enter plain text or hex values (prefix with 0x)" }
                 }
@@ -144,12 +170,12 @@ impl UiState {
         }
     }
 
-    pub(crate) async fn render_meta_key_voting_page(
+    async fn render_meta_key_voting_page(
         &self,
         module_id: bfte_consensus_core::module::ModuleId,
         meta_module_ref: &MetaModule,
         key: u8,
-        rejected: Option<(&[u8], &str)>,
+        retry: Option<VoteRetry<'_>>,
     ) -> maud::PreEscaped<String> {
         let votes = meta_module_ref.get_votes_for_key(key).await;
         let consensus_values = meta_module_ref.get_consensus_values().await;
@@ -218,7 +244,7 @@ impl UiState {
                 }
             }
 
-            (render_vote_form(module_id, key, rejected))
+            (render_vote_form(module_id, key, retry))
         }
     }
 }
@@ -276,33 +302,48 @@ pub async fn post_meta_vote(
             );
         };
 
-        if let Err(error) = MetaModule::check_proposed_value(key, &form.value.0) {
-            let error = error.to_string();
-            let content = state
-                .render_meta_key_voting_page(
-                    module_id,
-                    meta_module_ref,
-                    key,
-                    Some((&form.value.0, &error)),
+        let value = match &form.value {
+            MetaValue::InvalidHex(input) => Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                VoteRetry::InvalidHex(input),
+            )),
+            MetaValue::Bytes(value) => MetaModule::check_proposed_value(key, value)
+                .map(|()| value)
+                .map_err(|error| {
+                    (
+                        StatusCode::BAD_REQUEST,
+                        VoteRetry::Oversized {
+                            value,
+                            error: error.to_string(),
+                        },
+                    )
+                }),
+        };
+
+        let value = match value {
+            Ok(value) => value,
+            Err((status, retry)) => {
+                let content = state
+                    .render_meta_key_voting_page(module_id, meta_module_ref, key, Some(retry))
+                    .await;
+                return Ok((
+                    status,
+                    Maud(
+                        state
+                            .render_html_page(
+                                Some(NavbarSelector::Module(module_id)),
+                                &format!("Meta Key {key} Voting"),
+                                content,
+                            )
+                            .await,
+                    ),
                 )
-                .await;
-            return Ok((
-                StatusCode::BAD_REQUEST,
-                Maud(
-                    state
-                        .render_html_page(
-                            Some(NavbarSelector::Module(module_id)),
-                            &format!("Meta Key {key} Voting"),
-                            content,
-                        )
-                        .await,
-                ),
-            )
-                .into_response());
-        }
+                    .into_response());
+            }
+        };
 
         meta_module_ref
-            .propose_key_value(key, form.value.0)
+            .propose_key_value(key, Arc::clone(value))
             .await
             .inspect_err(|err| {
                 warn!(target: LOG_TARGET, err = %err.fmt_compact(), "Could not submit meta vote");
