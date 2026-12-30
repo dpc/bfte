@@ -31,13 +31,13 @@ pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
 
             section {
                 p {
-                    "Share this code with others to invite them to join the consensus:"
+                    "Share this bootstrap invite code to let another node join and follow this federation:"
                 }
                 code style="display: block; padding: 1em; background: var(--pico-code-background-color); word-break: break-all; margin: 1em 0;" {
                     (invite_code)
                 }
                 p ."text-muted" {
-                    "Note: This invite code allows other nodes to join your consensus network. Keep it secure and only share with trusted parties."
+                    "This code lets a node sync federation data, so share it only with trusted parties. It does not grant voting rights. To admit a new voting peer, existing peers vote on its public key under Modules → Consensus Ctrl → Membership → Add Peer."
                 }
             }
         }
