@@ -49,7 +49,7 @@ impl FromStr for Invite {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let bytes = data_encoding::BASE32_DNSCURVE
-            .decode(s.as_bytes())
+            .decode(s.trim().as_bytes())
             .context(Base32Snafu)?;
 
         cbor4ii::serde::from_slice(&bytes).context(CborSnafu)
