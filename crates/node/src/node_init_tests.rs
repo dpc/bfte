@@ -49,3 +49,43 @@ async fn initial_capacity_includes_local_peer_and_extras() {
     assert_eq!(peers.len(), MAX_PEERS);
     assert!(peers.contains(&local));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn idle_app_does_not_keep_unlocked_node_alive() {
+    use std::time::Duration;
+
+    use iroh::{Endpoint, RelayMode};
+
+    use crate::connection_pool::ConnectionPool;
+
+    let secret = DeriveableSecret::generate();
+    let db = Arc::new(Database::new_in_memory().await.unwrap());
+    let consensus =
+        Node::consensus_init_static(db.clone(), secret, vec![], ConsensusVersion::new(1, 0))
+            .await
+            .unwrap();
+    Node::init_static(&db).await;
+    let endpoint = Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .bind()
+        .await
+        .unwrap();
+    let pool = ConnectionPool::new(db, endpoint, consensus.federation_id()).await;
+    let app: bfte_node_app_core::RunNodeAppFn = Box::new(|_, _, api, _, _| {
+        Box::pin(async move {
+            api.ack_and_wait_next_block(BlockRound::ZERO).await;
+            panic!("no blocks have finalized")
+        })
+    });
+    let node = Node::with_connection_pool(consensus, Some(app), true, pool, true.into());
+    let mut ack = node.node_app_ack_tx.subscribe();
+    node.unlock_secret(secret).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), ack.changed())
+        .await
+        .unwrap()
+        .unwrap();
+
+    let weak = Arc::downgrade(&node);
+    drop(node);
+    assert!(weak.upgrade().is_none());
+}

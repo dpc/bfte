@@ -42,15 +42,18 @@ impl INodeAppApi for NodeAppApi {
         &self,
         req_round: BlockRound,
     ) -> (BlockHeader, PeerPubkey, BlockPayloadRaw) {
-        let node_ref = self.node_ref_wait().await;
-
-        let consensus = node_ref.consensus();
+        // The node owns the app task, so the task must not pin it while idle.
+        let (consensus, ack) = {
+            let node = self.node_ref_wait().await;
+            (node.consensus().clone(), node.node_app_ack_tx.clone())
+        };
 
         assert!(
             req_round <= consensus.application_processed_frontier().await,
             "application acknowledgement must not outrun committed effects"
         );
-        node_ref.node_app_ack_tx.send_replace(req_round);
+        ack.send_replace(req_round);
+        drop(ack);
         let finalized = consensus.wait_next_finalized_block(req_round).await;
         let block = finalized.block.inner;
         let block_payload = finalized.payload;
