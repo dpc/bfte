@@ -162,6 +162,19 @@ impl Bfte {
 
         let opts = Opts::parse();
 
+        if matches!(opts.command, Some(Commands::GenSecret)) {
+            let root_seckey = DeriveableSecret::generate();
+            let peer_seckey = root_seckey.get_peer_seckey().expect("Just generated");
+            eprintln!("PeerId: {}", peer_seckey.pubkey());
+            eprintln!();
+            println!("{}", root_seckey.reveal_display());
+            eprintln!();
+            eprintln!(
+                "This mnemonic is irrecoverable if lost. Please make a back up before using it!",
+            );
+            return Ok(());
+        }
+
         let root_secret = if let Some(path) = opts.secret_path.as_ref() {
             info!(target: LOG_TARGET, path = %path.display(), "Secret provided from file");
             Some(Self::read_secret_from_file(path).await?)
@@ -196,18 +209,7 @@ impl Bfte {
             .max_supported_version();
 
         let db = match opts.command.unwrap_or(Commands::Run) {
-            Commands::GenSecret => {
-                let root_seckey = DeriveableSecret::generate();
-                let peer_seckey = root_seckey.get_peer_seckey().expect("Just generated");
-                eprintln!("PeerId: {}", peer_seckey.pubkey());
-                eprintln!();
-                println!("{}", root_seckey.reveal_display());
-                eprintln!();
-                eprintln!(
-                    "This mnemonic is irrecoverable if lost. Please make a back up before using it!",
-                );
-                return Ok(());
-            }
+            Commands::GenSecret => unreachable!("Handled before node setup"),
 
             Commands::Join { invite, run } => {
                 let db = Arc::new(
