@@ -41,9 +41,15 @@ impl Database {
 
         let inner = tokio::task::spawn_blocking(move || {
             let mut db = redb::Database::create(path)?;
-            let _ = db.compact().inspect_err(|err| {
-                warn!(target: LOG_TARGET, err = %err.fmt_compact(), "Failed to compact database");
-            });
+            match db.compact() {
+                Ok(_) => {}
+                Err(redb::CompactionError::Storage(err)) => {
+                    return Err(redb::DatabaseError::Storage(err));
+                }
+                Err(err) => {
+                    warn!(target: LOG_TARGET, err = %err.fmt_compact(), "Failed to compact database");
+                }
+            }
             Ok(db)
         })
         .await
