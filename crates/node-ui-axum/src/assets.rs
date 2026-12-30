@@ -8,7 +8,7 @@ use axum::routing::get;
 // Asset route constants
 // pub const BOOTSTRAP_CSS_ROUTE: &str = "/assets/bootstrap.min.css";
 pub const ROUTE_STATUS_JS: &str = "/assets/consensus-status.js";
-pub const ROUTE_ALPINEJS_JS: &str = "/assets/alpine/alpinejs-3.18.8.js";
+pub const ROUTE_ALPINEJS_JS: &str = "/assets/alpine/alpinejs-3.14.8.js";
 pub const ROUTE_ALPINEAJAX_JS: &str = "/assets/alpine/alpine-ajax-0.12.2.js";
 pub const ROUTE_PICO_CSS: &str = "/assets/pico@2.indigo.min.css";
 pub const ROUTE_STYLE_CSS: &str = "/assets/style.css";
@@ -69,7 +69,7 @@ where
             ROUTE_ALPINEJS_JS,
             get(|| async move {
                 get_static_js(
-                    include_str!("../assets/alpine/alpinejs-3.18.8.js"),
+                    include_str!("../assets/alpine/alpinejs-3.14.8.js"),
                     CACHE_FOR_ONE_HOUR,
                 )
             }),
