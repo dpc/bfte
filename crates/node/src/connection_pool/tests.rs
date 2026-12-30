@@ -18,19 +18,27 @@ fn poll_once<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
 
 /// Keep query selection usable without requiring a wire RPC.
 async fn install_query_peer(pool: &ConnectionPool) -> PeerPubkey {
-    let known = PeerSeckey::from([8; 32]);
+    let remote = iroh::SecretKey::from_bytes(&[1; 32]).public();
+    install_contact(pool, PeerSeckey::from([8; 32]), remote).await
+}
+
+async fn install_contact(
+    pool: &ConnectionPool,
+    key: PeerSeckey,
+    endpoint: EndpointId,
+) -> PeerPubkey {
     pool.handle_address_update(Signed::new_sign(
         (),
         AddressUpdate {
             timestamp: Timestamp::now().unwrap(),
-            peer_pubkey: known.pubkey(),
-            addr: PeerAddress::Iroh(pool.endpoint.id().into()),
+            peer_pubkey: key.pubkey(),
+            addr: PeerAddress::Iroh(endpoint.into()),
         },
-        known,
+        key,
     ))
     .await
     .unwrap();
-    known.pubkey()
+    key.pubkey()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -41,6 +49,7 @@ async fn pull_demand_committed_before_predicate_is_selected() {
     pool.mark_peer_addr_as_needed(target).await;
     let mut selection = std::pin::pin!(ConnectionPool::pick_pull_need_gossip_pair_or_wait(
         &pool.db,
+        pool.endpoint.id(),
         pool.peer_addr_needed(),
         None,
     ));
@@ -64,6 +73,7 @@ async fn pull_broadcast_between_empty_predicate_and_first_wait_poll_is_observed(
     };
     let mut selection = std::pin::pin!(ConnectionPool::pick_pull_need_gossip_pair_or_wait(
         &pool.db,
+        pool.endpoint.id(),
         pool.peer_addr_needed(),
         Some(&enqueue),
     ));
@@ -73,6 +83,7 @@ async fn pull_broadcast_between_empty_predicate_and_first_wait_poll_is_observed(
     // The production loop retains its 60-second sleep before this next selection.
     let mut next = std::pin::pin!(ConnectionPool::pick_pull_need_gossip_pair_or_wait(
         &pool.db,
+        pool.endpoint.id(),
         pool.peer_addr_needed(),
         None,
     ));
@@ -88,6 +99,7 @@ async fn pull_broadcast_after_waiter_is_polled_is_observed() {
     let target = PeerSeckey::from([7; 32]).pubkey();
     let mut selection = std::pin::pin!(ConnectionPool::pick_pull_need_gossip_pair_or_wait(
         &pool.db,
+        pool.endpoint.id(),
         pool.peer_addr_needed(),
         None,
     ));
@@ -96,6 +108,7 @@ async fn pull_broadcast_after_waiter_is_polled_is_observed() {
     assert_eq!(poll_once(selection.as_mut()), Poll::Ready(None));
     let mut next = std::pin::pin!(ConnectionPool::pick_pull_need_gossip_pair_or_wait(
         &pool.db,
+        pool.endpoint.id(),
         pool.peer_addr_needed(),
         None,
     ));
@@ -220,20 +233,51 @@ async fn missing_connect(pool: &ConnectionPool, peer: PeerPubkey) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn local_miss_enqueues_and_requeues_after_unsuccessful_pull_selection() {
+async fn pull_demand_survives_until_a_remote_contact_arrives() {
     let pool = pool().await;
-    let peer = PeerSeckey::from([7; 32]).pubkey();
-    missing_connect(&pool, peer).await;
-    missing_connect(&pool, peer).await;
+    let target = PeerSeckey::from([7; 32]).pubkey();
+    missing_connect(&pool, target).await;
+    let select = || {
+        ConnectionPool::pick_pull_need_gossip_pair_or_wait(
+            &pool.db,
+            pool.endpoint.id(),
+            pool.peer_addr_needed(),
+            None,
+        )
+    };
 
-    // With no query peer, selection consumes the demand without resolving it.
+    // No destination must not use the no-demand notification wait.
+    assert_eq!(poll_once(std::pin::pin!(select())), Poll::Ready(None));
+    assert!(needed(&pool, target).await);
+    install_contact(&pool, PeerSeckey::from([6; 32]), pool.endpoint.id()).await;
+    assert_eq!(poll_once(std::pin::pin!(select())), Poll::Ready(None));
+    assert!(needed(&pool, target).await);
+
+    let remote = install_query_peer(&pool).await;
+    assert_eq!(
+        poll_once(std::pin::pin!(select())),
+        Poll::Ready(Some((target, remote)))
+    );
+    assert!(!needed(&pool, target).await);
+    pool.endpoint.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn push_gossip_only_selects_remote_destinations() {
+    let pool = pool().await;
+    let local_endpoint = pool.endpoint.id();
+    install_contact(&pool, PeerSeckey::from([6; 32]), local_endpoint).await;
     assert!(
-        ConnectionPool::pick_pull_need_gossip_pair(&pool.db)
+        ConnectionPool::pick_push_gossip_pair(&pool.db, local_endpoint)
             .await
             .is_none()
     );
-    assert!(!needed(&pool, peer).await);
-    missing_connect(&pool, peer).await;
+
+    let remote = install_query_peer(&pool).await;
+    let (destination, _) = ConnectionPool::pick_push_gossip_pair(&pool.db, local_endpoint)
+        .await
+        .unwrap();
+    assert_eq!(destination, remote);
     pool.endpoint.close().await;
 }
 
@@ -293,23 +337,18 @@ async fn address_lookup_completes_while_a_writer_is_active() {
 async fn selected_demand_can_install_signed_update_and_resolve_later() {
     let pool = pool().await;
     let target = PeerSeckey::from([7; 32]);
-    let known = PeerSeckey::from([8; 32]);
+    let known = install_query_peer(&pool).await;
     let address = pool.endpoint.id();
-    pool.handle_address_update(Signed::new_sign(
-        (),
-        AddressUpdate {
-            timestamp: Timestamp::now().unwrap(),
-            peer_pubkey: known.pubkey(),
-            addr: PeerAddress::Iroh(address.into()),
-        },
-        known,
-    ))
-    .await
-    .unwrap();
     missing_connect(&pool, target.pubkey()).await;
     assert_eq!(
-        ConnectionPool::pick_pull_need_gossip_pair(&pool.db).await,
-        Some((target.pubkey(), known.pubkey()))
+        ConnectionPool::pick_pull_need_gossip_pair_or_wait(
+            &pool.db,
+            address,
+            pool.peer_addr_needed(),
+            None,
+        )
+        .await,
+        Some((target.pubkey(), known))
     );
     assert!(!needed(&pool, target.pubkey()).await);
 

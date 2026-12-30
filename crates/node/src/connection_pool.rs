@@ -18,6 +18,7 @@ use bfte_node_core::address::PeerAddress;
 use bfte_util_db::random::get_random;
 use bfte_util_error::fmt::FmtCompact as _;
 use bfte_util_error::{Whatever, WhateverResult};
+use iroh::EndpointId;
 use iroh::endpoint::Connection;
 use iroh_dpc_rpc::RpcExt as _;
 use n0_future::task::AbortOnDropHandle;
@@ -65,6 +66,12 @@ pub enum ConnectError {
 }
 
 pub type ConnectResult<T> = Result<T, ConnectError>;
+
+enum PullGossipSelection {
+    NoDemand,
+    NoDestination,
+    Pair(PeerPubkey, PeerPubkey),
+}
 
 /// Connection pool keeps around existing connections so they can be cheaply
 /// reused
@@ -130,9 +137,14 @@ impl ConnectionPool {
 
         Arc::new_cyclic(|weak| {
             let peer_addr_needed = Arc::new(Notify::new());
-            let pull_task =
-                Self::spawn_pull_task(db.clone(), peer_addr_needed.clone(), weak.clone());
-            let push_task = Self::spawn_push_task(db.clone(), weak.clone());
+            let local_endpoint = endpoint.id();
+            let pull_task = Self::spawn_pull_task(
+                db.clone(),
+                local_endpoint,
+                peer_addr_needed.clone(),
+                weak.clone(),
+            );
+            let push_task = Self::spawn_push_task(db.clone(), local_endpoint, weak.clone());
 
             ConnectionPool {
                 iroh_connections: tokio::sync::Mutex::new(Default::default()).into(),
@@ -157,11 +169,12 @@ impl ConnectionPool {
 
     fn spawn_pull_task(
         db: Arc<Database>,
+        local_endpoint: EndpointId,
         peer_addr_needed: Arc<Notify>,
         pool_weak: Weak<ConnectionPool>,
     ) -> AbortOnDropHandle<WhateverResult<Infallible>> {
         AbortOnDropHandle::new(tokio::spawn(async move {
-            Self::run_pull_gossip(db, peer_addr_needed, pool_weak)
+            Self::run_pull_gossip(db, local_endpoint, peer_addr_needed, pool_weak)
                 .await
                 .inspect_err(|err| {
                     panic!("Pull gossip task failed: {}", err.fmt_compact());
@@ -171,10 +184,11 @@ impl ConnectionPool {
 
     fn spawn_push_task(
         db: Arc<Database>,
+        local_endpoint: EndpointId,
         pool_weak: Weak<ConnectionPool>,
     ) -> AbortOnDropHandle<WhateverResult<Infallible>> {
         AbortOnDropHandle::new(tokio::spawn(async move {
-            Self::run_push_gossip(db, pool_weak)
+            Self::run_push_gossip(db, local_endpoint, pool_weak)
                 .await
                 .inspect_err(|err| {
                     panic!("Push gossip task failed: {}", err.fmt_compact());
@@ -189,6 +203,7 @@ impl ConnectionPool {
     )]
     pub(crate) async fn run_pull_gossip(
         db: Arc<Database>,
+        local_endpoint: EndpointId,
         peer_addr_needed: Arc<Notify>,
         pool_weak: Weak<ConnectionPool>,
     ) -> WhateverResult<Infallible> {
@@ -199,6 +214,7 @@ impl ConnectionPool {
             let Some((peer_pubkey_to_refresh, peer_pubkey_to_query)) =
                 Self::pick_pull_need_gossip_pair_or_wait(
                     &db,
+                    local_endpoint,
                     &peer_addr_needed,
                     #[cfg(test)]
                     None,
@@ -241,13 +257,16 @@ impl ConnectionPool {
     )]
     pub(crate) async fn run_push_gossip(
         db: Arc<Database>,
+        local_endpoint: EndpointId,
         pool_weak: Weak<ConnectionPool>,
     ) -> WhateverResult<Infallible> {
         let mut interval = tokio::time::interval(Duration::from_secs(60));
 
         loop {
             interval.tick().await;
-            let Some((peer_pubkey, address_update)) = Self::pick_push_gossip_pair(&db).await else {
+            let Some((peer_pubkey, address_update)) =
+                Self::pick_push_gossip_pair(&db, local_endpoint).await
+            else {
                 continue;
             };
 
@@ -273,20 +292,19 @@ impl ConnectionPool {
         }
     }
 
-    async fn pick_push_gossip_pair(db: &Database) -> Option<(PeerPubkey, Signed<AddressUpdate>)> {
+    async fn pick_push_gossip_pair(
+        db: &Database,
+        local_endpoint: EndpointId,
+    ) -> Option<(PeerPubkey, Signed<AddressUpdate>)> {
         db.read_with_expect(|ctx| {
             let tbl_updates = ctx.open_table(&peer_addresses::TABLE)?;
 
-            let Some(peer_pubkey_1) = get_random(
-                &tbl_updates,
-                rand::thread_rng().r#gen(),
-                rand::thread_rng().r#gen(),
-            )?
-            .map(|(k, _v)| k) else {
+            let Some(destination) = Self::pick_gossip_destination(&tbl_updates, local_endpoint)?
+            else {
                 return Ok(None);
             };
 
-            let Some(peer_pubkey_2) = get_random(
+            let Some(address_update) = get_random(
                 &tbl_updates,
                 rand::thread_rng().r#gen(),
                 rand::thread_rng().r#gen(),
@@ -295,9 +313,36 @@ impl ConnectionPool {
                 return Ok(None);
             };
 
-            Ok(Some((peer_pubkey_1, peer_pubkey_2)))
+            Ok(Some((destination, address_update)))
         })
         .await
+    }
+
+    fn pick_gossip_destination(
+        contacts: &impl peer_addresses::ReadableTable,
+        local_endpoint: EndpointId,
+    ) -> DbResult<Option<PeerPubkey>> {
+        let local_addr = PeerAddress::Iroh(local_endpoint.into());
+        let Some((peer, update)) = get_random(
+            contacts,
+            rand::thread_rng().r#gen(),
+            rand::thread_rng().r#gen(),
+        )?
+        else {
+            return Ok(None);
+        };
+        if update.addr != local_addr {
+            return Ok(Some(peer));
+        }
+
+        // Don't waste the tick when the random draw lands on a local contact.
+        for row in contacts.range(..)? {
+            let (key, value) = row?;
+            if value.value().addr != local_addr {
+                return Ok(Some(key.value()));
+            }
+        }
+        Ok(None)
     }
 
     async fn send_push_gossip(
@@ -327,27 +372,34 @@ impl ConnectionPool {
         .whatever_context("Address gossip push timed out")?
     }
 
-    /// Select demand or wait for a broadcast before the next rate-limited
-    /// iteration.
+    /// Wait for a broadcast only if there is no demand. When demand has no
+    /// destination, the next rate-limited iteration checks for new contacts.
     async fn pick_pull_need_gossip_pair_or_wait(
         db: &Database,
+        local_endpoint: EndpointId,
         peer_addr_needed: &Notify,
         #[cfg(test)] after_empty: Option<&(dyn Fn() + Sync)>,
     ) -> Option<(PeerPubkey, PeerPubkey)> {
         // Construction snapshots notify_waiters' generation, even before first poll.
         let notified = peer_addr_needed.notified();
-        let pair = Self::pick_pull_need_gossip_pair(db).await;
-        if pair.is_none() {
-            #[cfg(test)]
-            if let Some(after_empty) = after_empty {
-                after_empty();
+        match Self::pick_pull_need_gossip_pair(db, local_endpoint).await {
+            PullGossipSelection::NoDemand => {
+                #[cfg(test)]
+                if let Some(after_empty) = after_empty {
+                    after_empty();
+                }
+                notified.await;
+                None
             }
-            notified.await;
+            PullGossipSelection::NoDestination => None,
+            PullGossipSelection::Pair(target, destination) => Some((target, destination)),
         }
-        pair
     }
 
-    async fn pick_pull_need_gossip_pair(db: &Database) -> Option<(PeerPubkey, PeerPubkey)> {
+    async fn pick_pull_need_gossip_pair(
+        db: &Database,
+        local_endpoint: EndpointId,
+    ) -> PullGossipSelection {
         db.write_with_expect(|ctx| {
             let mut tbl_needed = ctx.open_table(&peer_addresses_we_need::TABLE)?;
 
@@ -357,22 +409,22 @@ impl ConnectionPool {
                 rand::thread_rng().r#gen(),
             )?
             .map(|(k, _v)| k) else {
-                return Ok(None);
+                return Ok(PullGossipSelection::NoDemand);
+            };
+
+            let tbl_updates = ctx.open_table(&peer_addresses::TABLE)?;
+            let Some(peer_pubkey_to_query) =
+                Self::pick_gossip_destination(&tbl_updates, local_endpoint)?
+            else {
+                return Ok(PullGossipSelection::NoDestination);
             };
 
             tbl_needed.remove(&peer_pubkey_to_refresh)?;
 
-            let tbl_updates = ctx.open_table(&peer_addresses::TABLE)?;
-            let Some(peer_pubkey_to_query) = get_random(
-                &tbl_updates,
-                rand::thread_rng().r#gen(),
-                rand::thread_rng().r#gen(),
-            )?
-            .map(|(k, _v)| k) else {
-                return Ok(None);
-            };
-
-            Ok(Some((peer_pubkey_to_refresh, peer_pubkey_to_query)))
+            Ok(PullGossipSelection::Pair(
+                peer_pubkey_to_refresh,
+                peer_pubkey_to_query,
+            ))
         })
         .await
     }
