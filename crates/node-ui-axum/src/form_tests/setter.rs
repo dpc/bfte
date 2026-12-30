@@ -83,6 +83,7 @@ pub(super) async fn fixtures() -> BTreeMap<String, String> {
         (7, "success", "accepted", ""),
         (8, "missing", "unused", ""),
     ] {
+        logs.0.lock().unwrap().clear();
         let encoded = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("name", name)
             .append_pair("value", value)
