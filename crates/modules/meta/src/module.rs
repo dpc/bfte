@@ -256,29 +256,35 @@ impl MetaModule {
         // Check if we've reached threshold
         let threshold = peer_set.to_num_peers().threshold();
         if vote_count >= threshold {
-            // Threshold reached - set consensus value and emit effect
-
-            // Remove pending proposal for this key if it exists
-            {
-                let mut pending_tbl = dbtx.open_table(&tables::pending_proposals::TABLE)?;
-                pending_tbl.remove(&key)?;
-            }
-
-            // Set the consensus value
-            {
-                let mut consensus_tbl = dbtx.open_table(&tables::consensus_values::TABLE)?;
-                consensus_tbl.insert(&key, &value)?;
-            }
-
-            // Clear votes for this key from current peer set since consensus is reached
-            votes_tbl
-                .retain(|(vote_key, voter), _| *vote_key != key || !peer_set.contains(voter))?;
-
+            self.settle(dbtx, &mut votes_tbl, key, &value)?;
             // Emit consensus effect
             effects.push((KeyValueConsensusEffect { key, value }).encode());
         }
 
         Ok(effects)
+    }
+
+    fn settle(
+        &self,
+        dbtx: &ModuleWriteTransactionCtx,
+        votes: &mut tables::key_value_votes::Table<'_>,
+        key: u8,
+        value: &Arc<[u8]>,
+    ) -> DbResult<()> {
+        // An in-flight vote can settle after the user submitted a replacement.
+        // Consume matching or already cast requests, not outstanding ones.
+        let mut pending = dbtx.open_table(&tables::pending_proposals::TABLE)?;
+        let request = pending.get(&key)?.map(|v| v.value());
+        if let Some(request) = request {
+            let cast = votes.get(&(key, self.peer_pubkey))?.map(|v| v.value());
+            if &request == value || cast.as_ref() == Some(&request) {
+                pending.remove(&key)?;
+            }
+        }
+        dbtx.open_table(&tables::consensus_values::TABLE)?
+            .insert(&key, value)?;
+        votes.retain(|(vote_key, _), _| *vote_key != key)?;
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -322,7 +328,22 @@ impl MetaModule {
         peer_set: &PeerSet,
     ) -> DbTxResult<(), Whatever> {
         let mut votes_tbl = dbtx.open_table(&tables::key_value_votes::TABLE)?;
-        let mut consensus_tbl = dbtx.open_table(&tables::consensus_values::TABLE)?;
+        if !peer_set.contains(&self.peer_pubkey) {
+            // Pruning our vote must not reactivate an already cast request.
+            let mut pending = dbtx.open_table(&tables::pending_proposals::TABLE)?;
+            for entry in votes_tbl.range(..)? {
+                let (key_peer, value) = entry?;
+                let (key, voter) = key_peer.value();
+                if voter == self.peer_pubkey
+                    && pending
+                        .get(&key)?
+                        .is_some_and(|v| v.value() == value.value())
+                {
+                    pending.remove(&key)?;
+                }
+            }
+        }
+        votes_tbl.retain(|(_, voter), _| peer_set.contains(voter))?;
 
         // Collect all unique keys that have votes
         let mut keys_with_votes = std::collections::BTreeSet::new();
@@ -337,30 +358,15 @@ impl MetaModule {
             // Count votes for each value from current peer set members
             let mut value_counts: BTreeMap<Arc<[u8]>, u32> = BTreeMap::new();
             for kv in votes_tbl.range((key, PeerPubkey::ZERO)..=(key, PeerPubkey::MAX))? {
-                let (key_and_peer, vote_value) = kv?;
-                let (_, voter) = key_and_peer.value();
-
-                if peer_set.contains(&voter) {
-                    let value = vote_value.value();
-                    *value_counts.entry(value).or_insert(0) += 1;
-                }
+                let (_, value) = kv?;
+                *value_counts.entry(value.value()).or_insert(0) += 1;
             }
 
             // Check if any value has reached threshold
             let threshold = peer_set.to_num_peers().threshold();
             for (value, count) in value_counts {
                 if usize::cast_from(count) >= threshold {
-                    // Consensus reached! Set the value
-                    consensus_tbl.insert(&key, &value)?;
-
-                    // Remove pending proposal for this key if it exists
-                    let mut pending_tbl = dbtx.open_table(&tables::pending_proposals::TABLE)?;
-                    pending_tbl.remove(&key)?;
-
-                    // Clear votes for this key from current peer set since consensus is reached
-                    votes_tbl.retain(|(vote_key, voter), _| {
-                        *vote_key != key || !peer_set.contains(voter)
-                    })?;
+                    self.settle(dbtx, &mut votes_tbl, key, &value)?;
 
                     // Note: We don't emit KeyValueConsensusEffect here because process_effects
                     // is not designed to emit effects. The consensus is recorded in the database

@@ -65,9 +65,6 @@ async fn oversized_submissions_preserve_pending_and_legacy_values_remain_replace
 
 #[tokio::test(flavor = "multi_thread")]
 async fn removal_rechecks_updates_using_only_surviving_votes() {
-    use bfte_module::effect::ModuleCItemEffect;
-    use bfte_module_consensus_ctrl::effects::RemovePeerEffect;
-
     let [a, b, c, d, e] = [1, 2, 3, 4, 5].map(|seed| PeerSeckey::from([seed; 32]).pubkey());
     let before = PeerSet::new([a, b, c, d, e]).unwrap();
     for (removed, voters, completes) in [
@@ -123,20 +120,7 @@ async fn removal_rechecks_updates_using_only_surviving_votes() {
         assert_eq!(module.get_consensus_values().await.len(), 1);
         assert_eq!(module.get_votes_for_key(KEY).await.len(), voters.len());
         let after = PeerSet::new([a, b, c, d, e].into_iter().filter(|p| *p != removed)).unwrap();
-        module
-            .db
-            .write_with_expect_falliable(|tx| {
-                module.process_effects(
-                    tx,
-                    &after,
-                    &[ModuleCItemEffect::new(
-                        bfte_module_consensus_ctrl::KIND,
-                        RemovePeerEffect { peer: removed }.encode(),
-                    )],
-                )
-            })
-            .await
-            .unwrap();
+        remove_peer(&module, removed, &after).await;
         let values = module.get_consensus_values().await;
         assert_eq!(&*values[&KEY], if completes { b"Y" } else { b"X" });
         assert_eq!(values.len(), if completes { 2 } else { 1 });
@@ -146,8 +130,11 @@ async fn removal_rechecks_updates_using_only_surviving_votes() {
                 assert!(module.get_votes_for_key(key).await.is_empty());
             } else {
                 let votes = module.get_votes_for_key(key).await;
-                assert_eq!(votes.len(), voters.len());
-                for peer in &voters {
+                assert_eq!(
+                    votes.len(),
+                    voters.iter().filter(|p| after.contains(p)).count()
+                );
+                for peer in voters.iter().filter(|p| after.contains(p)) {
                     assert_eq!(&*votes[peer], b"Y");
                 }
             }
@@ -169,9 +156,6 @@ async fn removal_rechecks_updates_using_only_surviving_votes() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn removal_rechecks_multiple_unset_keys_in_one_transaction() {
-    use bfte_module::effect::ModuleCItemEffect;
-    use bfte_module_consensus_ctrl::effects::RemovePeerEffect;
-
     let [a, b, c, d, removed] = [1, 2, 3, 4, 5].map(|seed| PeerSeckey::from([seed; 32]).pubkey());
     let module = module(d).await;
     let before = PeerSet::new([a, b, c, d, removed]).unwrap();
@@ -213,20 +197,7 @@ async fn removal_rechecks_multiple_unset_keys_in_one_transaction() {
     assert!(module.get_consensus_values().await.is_empty());
     let rx = module.propose_citems_rx().await.unwrap();
     assert_eq!(rx.borrow().len(), 3);
-    module
-        .db
-        .write_with_expect_falliable(|tx| {
-            module.process_effects(
-                tx,
-                &PeerSet::new([a, b, c, d]).unwrap(),
-                &[ModuleCItemEffect::new(
-                    bfte_module_consensus_ctrl::KIND,
-                    RemovePeerEffect { peer: removed }.encode(),
-                )],
-            )
-        })
-        .await
-        .unwrap();
+    remove_peer(&module, removed, &PeerSet::new([a, b, c, d]).unwrap()).await;
     assert!(matches!(
         sole_item(&rx.borrow()),
         MetaCitem::ApproveVote { key: 9, .. }
@@ -237,10 +208,9 @@ async fn removal_rechecks_multiple_unset_keys_in_one_transaction() {
         assert_eq!(&*values[&key], b"X");
     }
     let votes = module.get_votes_for_key(7).await;
-    assert_eq!(votes.len(), 1);
-    assert_eq!(&*votes[&removed], b"Y");
+    assert!(votes.is_empty());
     assert!(module.get_votes_for_key(8).await.is_empty());
-    assert_eq!(module.get_votes_for_key(9).await.len(), 3);
+    assert_eq!(module.get_votes_for_key(9).await.len(), 2);
     module
         .db
         .write_with_expect(|tx| {
@@ -473,5 +443,148 @@ async fn missing_changed_and_restored_references_are_value_based() {
         apply(&module, a, &proposal(x)).await;
         assert!(apply(&module, b, &item).await.is_empty());
         assert_eq!(&*module.get_votes_for_key(KEY).await[&b], x);
+    }
+}
+
+async fn remove_peer(module: &MetaModule, peer: PeerPubkey, after: &PeerSet) {
+    use bfte_module::effect::ModuleCItemEffect;
+    use bfte_module_consensus_ctrl::effects::RemovePeerEffect;
+
+    module
+        .db
+        .write_with_expect_falliable(|tx| {
+            module.process_effects(
+                tx,
+                after,
+                &[ModuleCItemEffect::new(
+                    bfte_module_consensus_ctrl::KIND,
+                    RemovePeerEffect { peer }.encode(),
+                )],
+            )
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn in_flight_approval_settles_without_consuming_a_replacement() {
+    let [a, b, c, _] = peers();
+    let module = module(c).await;
+    for peer in [a, b] {
+        apply(&module, peer, &proposal(b"X")).await;
+    }
+    module
+        .propose_key_value(KEY, b"X".as_slice().into())
+        .await
+        .unwrap();
+    let approval = acquire(&module).await;
+    assert!(matches!(approval, MetaCitem::ApproveVote { .. }));
+    module
+        .propose_key_value(KEY, b"Y".as_slice().into())
+        .await
+        .unwrap();
+    assert_effect(&apply(&module, c, &approval).await, b"X");
+    assert_eq!(&*module.get_consensus_values().await[&KEY], b"X");
+    assert_eq!(&*module.get_pending_proposals().await[&KEY], b"Y");
+    assert_proposal(&module.propose_citems_rx().await.unwrap().borrow(), b"Y");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removal_settlement_preserves_only_uncast_competing_requests() {
+    let [a, b, c, d] = peers();
+    let e = PeerSeckey::from([5; 32]).pubkey();
+    let before = PeerSet::new([a, b, c, d, e]).unwrap();
+    for cast in [false, true] {
+        let module = module(d).await;
+        module
+            .propose_key_value(KEY, b"Y".as_slice().into())
+            .await
+            .unwrap();
+        if cast {
+            apply_with_peers(&module, d, &before, &proposal(b"Y")).await;
+        }
+        for peer in [a, b, c] {
+            apply_with_peers(&module, peer, &before, &proposal(b"X")).await;
+        }
+        let rx = module.propose_citems_rx().await.unwrap();
+        remove_peer(&module, e, &PeerSet::new(peers()).unwrap()).await;
+        assert_eq!(&*module.get_consensus_values().await[&KEY], b"X");
+        if cast {
+            assert!(module.get_pending_proposals().await.is_empty());
+            assert!(rx.borrow().is_empty());
+        } else {
+            assert_eq!(&*module.get_pending_proposals().await[&KEY], b"Y");
+            assert_proposal(&rx.borrow(), b"Y");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rejoining_peer_must_vote_again_even_without_intervening_settlement() {
+    let [a, b, c, d] = peers();
+    let e = PeerSeckey::from([5; 32]).pubkey();
+    let all = PeerSet::new([a, b, c, d, e]).unwrap();
+    for initial in [0, 2, 3] {
+        let module = module(d).await;
+        apply_with_peers(&module, e, &all, &proposal(b"Y")).await;
+        module
+            .propose_key_value(KEY, b"Y".as_slice().into())
+            .await
+            .unwrap();
+        let rx = module.propose_citems_rx().await.unwrap();
+        assert!(matches!(
+            sole_item(&rx.borrow()),
+            MetaCitem::ApproveVote { .. }
+        ));
+        for peer in &peers()[..initial] {
+            apply_with_peers(&module, *peer, &all, &proposal(b"X")).await;
+        }
+        remove_peer(&module, e, &PeerSet::new(peers()).unwrap()).await;
+        assert_proposal(&rx.borrow(), b"Y");
+        if initial == 2 {
+            assert_effect(&apply(&module, c, &proposal(b"X")).await, b"X");
+        }
+        for peer in [a, b, c] {
+            assert!(
+                apply_with_peers(&module, peer, &all, &proposal(b"Y"))
+                    .await
+                    .is_empty()
+            );
+        }
+        assert_eq!(module.get_votes_for_key(KEY).await.len(), 3);
+        assert_effect(
+            &apply_with_peers(&module, e, &all, &proposal(b"Y")).await,
+            b"Y",
+        );
+        assert!(rx.borrow().is_empty());
+        assert!(module.get_pending_proposals().await.is_empty());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn self_removal_does_not_reactivate_cast_requests() {
+    let [a, b, c, d] = peers();
+    for replace in [false, true] {
+        let module = module(d).await;
+        module
+            .propose_key_value(KEY, b"X".as_slice().into())
+            .await
+            .unwrap();
+        apply(&module, d, &proposal(b"X")).await;
+        if replace {
+            module
+                .propose_key_value(KEY, b"Y".as_slice().into())
+                .await
+                .unwrap();
+        }
+        let rx = module.propose_citems_rx().await.unwrap();
+        remove_peer(&module, d, &PeerSet::new([a, b, c]).unwrap()).await;
+        assert!(module.get_votes_for_key(KEY).await.is_empty());
+        if replace {
+            assert_proposal(&rx.borrow(), b"Y");
+        } else {
+            assert!(module.get_pending_proposals().await.is_empty());
+            assert!(rx.borrow().is_empty());
+        }
     }
 }
