@@ -47,9 +47,15 @@ struct Input {
 
 type Packets = BTreeMap<(usize, String), Message>;
 
-async fn observe(h: &Harness, blocks: &[BlockHeader], released: &Packets) -> Vec<Value> {
+async fn observe(
+    h: &Harness,
+    blocks: &[BlockHeader],
+    payloads: &[BlockPayloadRaw],
+    released: &Packets,
+) -> Vec<Value> {
+    let block_index = |b: &BlockHeader| blocks.iter().position(|candidate| candidate == b).unwrap();
     let identify = |b: &BlockHeader| {
-        let i = blocks.iter().position(|candidate| candidate == b).unwrap();
+        let i = block_index(b);
         ["G0", "X1", "Y2", "X3", "Y4", "W5", "W6", "W7"][i]
     };
     let mut peers = vec![];
@@ -72,6 +78,12 @@ async fn observe(h: &Harness, blocks: &[BlockHeader], released: &Packets) -> Vec
                 node.get_finalized_block(block.round).await.unwrap().inner,
                 *block
             );
+            let i = block_index(block);
+            if i != 0 {
+                let delivered = node.get_next_finalized_block(block.round).await.unwrap();
+                assert_eq!(delivered.block.inner, *block);
+                assert_eq!(delivered.payload, payloads[i]);
+            }
         }
         peers.push(json!({
             "peer": p,
@@ -258,7 +270,7 @@ async fn replay_fork() -> BoxedErrorResult<()> {
             "work"
         };
         let event = json!({"step":step,"action":action,"src":i,"dst":p,"block":id,"round":r,"parent":parent,"payload":payload,"result":result,"signers":signers});
-        let observations = observe(&h, &blocks, &released).await;
+        let observations = observe(&h, &blocks, &payloads, &released).await;
         events.push(json!({"event":event,"observations":observations}));
     }
     assert!(pending.is_empty());
