@@ -10,3 +10,8 @@ bitcoin = { workspace = true }
 derive_more = { workspace = true, features = ["from", "into", "deref", "add"] }
 secp256k1 = { workspace = true }
 serde = { workspace = true }
+serde_bytes = { workspace = true }
+
+[dev-dependencies]
+cbor4ii = { workspace = true, features = ["serde1"] }
+serde_json = { workspace = true }

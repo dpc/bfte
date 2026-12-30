@@ -110,7 +110,17 @@ impl<'de, Context> bincode::BorrowDecode<'de, Context> for BitcoinBlockHash {
     }
 }
 
-// Serde implementations for custom serialization
+// JSON arrays must remain sequences: byte visitors also accept JSON strings.
+fn deserialize_bytes<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<u8>, D::Error> {
+    if deserializer.is_human_readable() {
+        Vec::deserialize(deserializer)
+    } else {
+        Ok(serde_bytes::ByteBuf::deserialize(deserializer)?.into_vec())
+    }
+}
+
 impl Serialize for Secp256k1PublicKey {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -126,7 +136,7 @@ impl<'de> Deserialize<'de> for Secp256k1PublicKey {
     where
         D: serde::Deserializer<'de>,
     {
-        let bytes: Vec<u8> = Vec::deserialize(deserializer)?;
+        let bytes = deserialize_bytes(deserializer)?;
         let key = secp256k1::PublicKey::from_slice(&bytes).map_err(serde::de::Error::custom)?;
         Ok(Self(key))
     }
@@ -165,7 +175,7 @@ impl<'de> Deserialize<'de> for BitcoinBlockHash {
     where
         D: serde::Deserializer<'de>,
     {
-        let bytes: Vec<u8> = Vec::deserialize(deserializer)?;
+        let bytes = deserialize_bytes(deserializer)?;
         if bytes.len() != 32 {
             return Err(serde::de::Error::custom("Invalid block hash length"));
         }
