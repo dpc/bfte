@@ -126,17 +126,10 @@ impl BitcoinOnchainModule {
             );
         }
 
-        // Get current Bitcoin blockchain height
-        let current_height = bitcoind
-            .get_block_count()
+        let (current_height, current_hash) = bitcoind
+            .get_tip()
             .await
-            .whatever_context("Failed to get block count")?;
-
-        // Get the hash for the current height
-        let current_hash = bitcoind
-            .get_block_hash(current_height)
-            .await
-            .whatever_context("Failed to get block hash")?;
+            .whatever_context("Failed to get Bitcoin tip")?;
 
         trace!(target: LOG_TARGET,
             height = ?current_height,

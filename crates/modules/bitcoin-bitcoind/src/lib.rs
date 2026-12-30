@@ -9,9 +9,8 @@ use snafu::ResultExt as _;
 /// Trait for querying Bitcoin blockchain information
 #[async_trait]
 pub trait IBitcoinBackend {
-    /// Get the current number of blocks, where latest block is at `count - 1`
-    /// height or not all (if `0`).
-    async fn get_block_count(&self) -> WhateverResult<BitcoinHeight>;
+    /// Observe the tip's zero-based height (genesis = 0) and hash together.
+    async fn get_tip(&self) -> WhateverResult<(BitcoinHeight, BitcoinBlockHash)>;
 
     /// Get the block hash at a specific height
     async fn get_block_hash(&self, height: BitcoinHeight) -> WhateverResult<BitcoinBlockHash>;
@@ -55,14 +54,22 @@ impl BitcoindBackend {
 
 #[async_trait]
 impl IBitcoinBackend for BitcoindBackend {
-    async fn get_block_count(&self) -> WhateverResult<BitcoinHeight> {
+    async fn get_tip(&self) -> WhateverResult<(BitcoinHeight, BitcoinBlockHash)> {
         let client = self.client.clone();
-        let count = tokio::task::spawn_blocking(move || client.get_block_count())
+        #[derive(serde::Deserialize)]
+        struct Tip {
+            /// Zero-based height, range checked by Serde.
+            blocks: u32,
+            /// Active chain tip at that height.
+            bestblockhash: bitcoincore_rpc::bitcoin::BlockHash,
+        }
+
+        let tip: Tip = tokio::task::spawn_blocking(move || client.call("getblockchaininfo", &[]))
             .await
             .whatever_context("Tokio task join failed")?
-            .whatever_context("RPC get_block_count failed")?;
+            .whatever_context("RPC getblockchaininfo failed")?;
 
-        Ok(BitcoinHeight::from(count as u32))
+        Ok((tip.blocks.into(), tip.bestblockhash.into()))
     }
 
     async fn get_block_hash(&self, height: BitcoinHeight) -> WhateverResult<BitcoinBlockHash> {
@@ -82,7 +89,7 @@ pub struct StubBitcoinBackend;
 
 #[async_trait]
 impl IBitcoinBackend for StubBitcoinBackend {
-    async fn get_block_count(&self) -> WhateverResult<BitcoinHeight> {
+    async fn get_tip(&self) -> WhateverResult<(BitcoinHeight, BitcoinBlockHash)> {
         Err(Whatever::without_source(
             "No real Bitcoin Core connection configured",
         ))

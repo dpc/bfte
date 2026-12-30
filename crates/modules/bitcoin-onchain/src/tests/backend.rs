@@ -10,7 +10,7 @@ struct Backend {
     genesis: Mutex<Option<BitcoinBlockHash>>,
     /// Current observation, independent of the claimed identity.
     tip: Mutex<BlockHeightHash>,
-    /// Ordered RPC requests; None denotes the current-height request.
+    /// Ordered RPC requests; None denotes the tip request.
     requests: Mutex<Vec<Option<BitcoinHeight>>>,
 }
 
@@ -26,9 +26,10 @@ impl Backend {
 
 #[async_trait::async_trait]
 impl IBitcoinBackend for Backend {
-    async fn get_block_count(&self) -> WhateverResult<BitcoinHeight> {
+    async fn get_tip(&self) -> WhateverResult<(BitcoinHeight, BitcoinBlockHash)> {
         self.requests.lock().unwrap().push(None);
-        Ok(self.tip.lock().unwrap().height)
+        let tip = *self.tip.lock().unwrap();
+        Ok((tip.height, tip.hash))
     }
 
     async fn get_block_hash(&self, height: BitcoinHeight) -> WhateverResult<BitcoinBlockHash> {
@@ -96,7 +97,7 @@ async fn standard_networks_check_identity_before_tip() {
         );
         assert_eq!(
             *backend.requests.lock().unwrap(),
-            vec![Some(0.into()), None, Some(10.into())]
+            vec![Some(0.into()), None]
         );
 
         *backend.genesis.lock().unwrap() =
@@ -130,10 +131,7 @@ async fn unpinned_networks_leave_identity_to_operator() {
                 .unwrap(),
             tip(10, 1)
         );
-        assert_eq!(
-            *backend.requests.lock().unwrap(),
-            vec![None, Some(10.into())]
-        );
+        assert_eq!(*backend.requests.lock().unwrap(), vec![None]);
     }
 }
 

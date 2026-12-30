@@ -9,5 +9,6 @@ async-trait = { workspace = true }
 bfte-module-bitcoin-common = { workspace = true }
 bfte-util-error = { workspace = true }
 bitcoincore-rpc = { workspace = true }
+serde = { workspace = true }
 snafu = { workspace = true }
 tokio = { workspace = true }
