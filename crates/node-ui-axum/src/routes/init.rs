@@ -3,7 +3,7 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Redirect, Response};
 use bfte_invite::InviteString;
 use bfte_util_error::whatever2;
-use maud::{Markup, html};
+use maud::{Html, html};
 use serde::Deserialize;
 use snafu::{OptionExt as _, ResultExt as _};
 
@@ -63,7 +63,8 @@ pub async fn post(state: State<ArcUiState>, Form(form): Form<Input>) -> RequestR
         whatever2!("Already initialized").context(OtherSnafu)?;
     }
 
-    // Keep the pending secret visible to middleware until the node is published.
+    // Keep the pending secret visible to middleware until the node is
+    // published.
     state
         .pending_root_secret
         .lock()
@@ -74,7 +75,7 @@ pub async fn post(state: State<ArcUiState>, Form(form): Form<Input>) -> RequestR
 }
 
 impl UiState {
-    pub(crate) async fn render_consensus_init_page(&self) -> RequestResult<Markup> {
+    pub(crate) async fn render_consensus_init_page(&self) -> RequestResult<Html> {
         let is_db_ephemeral = self.db.is_ephemeral();
         let content = html! {
             section ."init-consensus-form" {

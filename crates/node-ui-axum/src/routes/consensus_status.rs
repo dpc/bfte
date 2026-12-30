@@ -11,7 +11,7 @@ use bfte_consensus_core::module::ModuleId;
 use bfte_module_consensus_ctrl::ConsensusCtrlModule;
 use bfte_node_ui::INodeUiApi;
 use bfte_util_error::WhateverResult;
-use maud::{Markup, html};
+use maud::{Html, html};
 use snafu::OptionExt as _;
 
 use crate::error::RequestResult;
@@ -63,7 +63,7 @@ fn status_response(node_api: &dyn INodeUiApi, lease_duration: Duration) -> Reque
         .into_response())
 }
 
-fn read_values(node_api: &dyn INodeUiApi) -> RequestResult<Markup> {
+fn read_values(node_api: &dyn INodeUiApi) -> RequestResult<Html> {
     Ok(StatusUpdates::new(node_api)?.render())
 }
 
@@ -72,7 +72,7 @@ fn render_values(
     vote: BlockRound,
     consensus: BlockRound,
     ack: BlockRound,
-) -> Markup {
+) -> Html {
     html! {
         div id="consensus-status-values" {
             div { "Current Round: " span { (round) } }
@@ -83,7 +83,7 @@ fn render_values(
     }
 }
 
-fn render_status(values: Markup) -> Markup {
+fn render_status(values: Html) -> Html {
     html! {
         section
             x-data="consensusStatus"

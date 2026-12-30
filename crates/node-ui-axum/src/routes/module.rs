@@ -13,7 +13,7 @@ use bfte_consensus_core::peer::PeerPubkey;
 use bfte_consensus_core::ver::{ConsensusVersion, ConsensusVersionMajor, ConsensusVersionMinor};
 use bfte_module_consensus_ctrl::ConsensusCtrlModule;
 use bfte_module_meta::MetaModule;
-use maud::{Markup, html};
+use maud::{Html, html};
 use serde::Deserialize;
 
 use crate::error::RequestResult;
@@ -152,7 +152,7 @@ pub struct MetaKeyRedirectForm {
 }
 
 impl UiState {
-    async fn render_module_page(&self, module_id: ModuleId) -> Option<(String, Markup)> {
+    async fn render_module_page(&self, module_id: ModuleId) -> Option<(String, Html)> {
         let module = self.node_expect().modules.get_module(module_id).await?;
         let display_name = self
             .modules_inits
@@ -163,7 +163,7 @@ impl UiState {
             None => format!("Module {module_id}"),
         };
 
-        let specialized: Option<Markup> = match module.config.kind {
+        let specialized: Option<Html> = match module.config.kind {
             bfte_module_consensus_ctrl::KIND => {
                 let Some(consensus_module_ref) =
                     (module.inner.as_ref() as &dyn Any).downcast_ref::<ConsensusCtrlModule>()

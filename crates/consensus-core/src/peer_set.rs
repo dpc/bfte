@@ -109,7 +109,7 @@ impl<'a> IntoIterator for &'a PeerSet {
     type IntoIter = <&'a [PeerPubkey] as IntoIterator>::IntoIter;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.0.as_slice().iter()
+        self.0.iter()
     }
 }
 

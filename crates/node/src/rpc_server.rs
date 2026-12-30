@@ -147,16 +147,16 @@ impl RpcServer {
             }
 
             if req_round < cur_round_rx.borrow().0 {
-                // We either have a non-dummy vote and consensus, while request was for dummy
-                // only, in which case we are not going to produce any
-                // response ever, or we might have deleted old dummy votes
+                // We either have a non-dummy vote and consensus, while request
+                // was for dummy only, in which case we are not going to produce
+                // any response ever, or we might have deleted old dummy votes
                 // altogether.
                 //
-                // In any case, fail the request, and the requester should figure out everything
-                // via notarized block request anyway.
+                // In any case, fail the request, and the requester should
+                // figure out everything via notarized block request anyway.
                 //
-                // TODO: make a propoper response case? There's probably no reason
-                // to send anything back anyway?
+                // TODO: make a propoper response case? There's probably no
+                // reason to send anything back anyway?
                 whatever2!("Not available").boxed()?;
             }
 
@@ -251,7 +251,8 @@ impl RpcServer {
         let min_notarized_round = req.min_notarized_round;
 
         let mut cur_round_rx = consensus.current_round_with_timeout_rx();
-        // Subscribe before querying so a commit between query and wait stays visible.
+        // Subscribe before querying so a commit between query and wait stays
+        // visible.
         let mut new_votes_rx = consensus.new_votes_rx();
 
         // We can't respond with a vote until we reached or passed a given round

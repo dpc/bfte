@@ -115,8 +115,8 @@ impl Consensus {
         let block_round = block.round;
 
         if let Some(our_latest) = our_latest_notarized_block {
-            // The block needs to be higher than our current highest notarized block
-            // for us to consider it.
+            // The block needs to be higher than our current highest notarized
+            // block for us to consider it.
             if block_round == our_latest.round {
                 // There's no point in sending error
                 if our_latest != block.inner {

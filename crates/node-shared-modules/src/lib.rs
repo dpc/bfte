@@ -99,8 +99,8 @@ impl WeakSharedModules {
     ) -> Vec<CItem> {
         let mut shared_modules_changed_rx = self.get_update_rx();
         loop {
-            // We only want to propose anything, if app layer is up to date with the
-            // latest finality
+            // We only want to propose anything, if app layer is up to date with
+            // the latest finality
             let Ok(_) = node_app_ack_rx
                 .wait_for(|app_ack| *app_ack == *finality_consensus_rx.borrow())
                 .await

@@ -240,7 +240,8 @@ impl Node {
                 );
                 continue;
             }
-            // Once a correct peer votes dummy, it can not meaningfully vote again
+            // Once a correct peer votes dummy, it can not meaningfully vote
+            // again
             if existing_dummy_votes.contains(peer_idx) {
                 trace!(
                     target: LOG_TARGET,
@@ -258,7 +259,8 @@ impl Node {
                     .peers
                     .get(peer_idx.as_usize())
                     .expect("Must have an entry"),
-                // if we already have a non-dummy vote, we only care about dummy ones
+                // if we already have a non-dummy vote, we only care about dummy
+                // ones
                 existing_non_dummy_votes.contains(peer_idx),
             ));
         }
@@ -472,7 +474,8 @@ impl Node {
                         continue;
                     }
                     // Only the leader can return DoesNotExtend; keep at most
-                    // its single proposal while still listening for its timeout.
+                    // its single proposal while still listening for its
+                    // timeout.
                     let proposal = resp.is_proposal().then(|| (peer_idx, resp.clone()));
                     match consensus.process_vote_response(peer_idx, resp).await {
                         Ok(()) => {}

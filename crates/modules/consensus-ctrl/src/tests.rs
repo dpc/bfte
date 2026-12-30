@@ -336,7 +336,8 @@ async fn test_vote_add_peer_produces_effect() -> BoxedErrorResult<()> {
         })
         .await?;
 
-    // Check that exactly two effects were produced (AddPeerEffect + PeerSetChange)
+    // Check that exactly two effects were produced (AddPeerEffect +
+    // PeerSetChange)
     assert_eq!(effects.len(), 2, "Expected exactly two effects");
 
     // Check that the first effect is an AddPeerEffect with the correct peer

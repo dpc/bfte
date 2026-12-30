@@ -200,7 +200,8 @@ impl MetaModule {
                 }
 
                 let citem = if let Some(matching_peer) = found_matching_peer {
-                    // Approve existing vote instead of proposing the same value again
+                    // Approve existing vote instead of proposing the same value
+                    // again
                     MetaCitem::ApproveVote {
                         key,
                         peer_pubkey: matching_peer,
@@ -242,7 +243,8 @@ impl MetaModule {
         // Record the vote
         votes_tbl.insert(&(key, voter_pubkey), &value)?;
 
-        // Count votes for this specific value from peers in the current peer set
+        // Count votes for this specific value from peers in the current peer
+        // set
         let mut vote_count = 0;
         for kv in votes_tbl.range((key, PeerPubkey::ZERO)..=(key, PeerPubkey::MAX))? {
             let (key_and_peer, vote_value) = kv?;
@@ -368,9 +370,10 @@ impl MetaModule {
                 if usize::cast_from(count) >= threshold {
                     self.settle(dbtx, &mut votes_tbl, key, &value)?;
 
-                    // Note: We don't emit KeyValueConsensusEffect here because process_effects
-                    // is not designed to emit effects. The consensus is recorded in the database
-                    // and can be observed through get_consensus_values().
+                    // Note: We don't emit KeyValueConsensusEffect here because
+                    // process_effects is not designed to emit effects. The
+                    // consensus is recorded in the database and can be observed
+                    // through get_consensus_values().
 
                     break; // Only one value can reach consensus per key
                 }

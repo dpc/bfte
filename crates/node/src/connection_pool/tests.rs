@@ -80,7 +80,8 @@ async fn pull_broadcast_between_empty_predicate_and_first_wait_poll_is_observed(
     assert_eq!(poll_once(selection.as_mut()), Poll::Ready(None));
     assert!(needed(&pool, target).await);
 
-    // The production loop retains its 60-second sleep before this next selection.
+    // The production loop retains its 60-second sleep before this next
+    // selection.
     let mut next = std::pin::pin!(ConnectionPool::pick_pull_need_gossip_pair_or_wait(
         &pool.db,
         pool.endpoint.id(),

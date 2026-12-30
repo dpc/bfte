@@ -274,7 +274,8 @@ impl NodeApp {
         if modules_configs.is_none() {
             *modules_configs = Some(consensus_ctrl.get_modules_configs().await);
 
-            // Must release read lock before setup_modules_to acquires write lock
+            // Must release read lock before setup_modules_to acquires write
+            // lock
             drop(modules_read);
 
             // Reload modules in case of any changes
@@ -423,8 +424,9 @@ impl NodeApp {
                     .get(&new_module_config.kind)
                     .whatever_context("Missing module init for kind")?;
 
-                // (if any) existing module needs to drop all the resources before starting it
-                // again to avoid running two instances at the same time
+                // (if any) existing module needs to drop all the resources
+                // before starting it again to avoid running two instances at
+                // the same time
                 existing_modules.remove(module_id);
 
                 debug!(target: LOG_TARGET, %module_id, config = ?new_module_config, "Initializing module");

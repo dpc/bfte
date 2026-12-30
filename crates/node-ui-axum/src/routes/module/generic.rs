@@ -7,7 +7,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use bfte_consensus_core::module::ModuleId;
 use bfte_module::module::DynModule;
 use bfte_node_ui::INodeUiApiExt as _;
-use maud::{Markup, html};
+use maud::{Html, html};
 use serde::Deserialize;
 use tracing::warn;
 
@@ -34,7 +34,7 @@ impl UiState {
         &self,
         module_id: ModuleId,
         module: &DynModule,
-    ) -> Markup {
+    ) -> Html {
         let ui_values = module.get_ui_values().await;
         let ui_rpcs = module.list_ui_rpcs();
 

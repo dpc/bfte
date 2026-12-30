@@ -1,6 +1,6 @@
 use bfte_consensus_core::block::BlockRound;
 use bfte_node_ui::INodeUiApi;
-use maud::Markup;
+use maud::Html;
 use snafu::ResultExt as _;
 use tokio::sync::watch;
 
@@ -31,7 +31,7 @@ impl StatusUpdates {
     }
 
     /// Render and mark each independently published value as observed.
-    pub(super) fn render(&mut self) -> Markup {
+    pub(super) fn render(&mut self) -> Html {
         render_values(
             self.round.borrow_and_update().0,
             *self.vote.borrow_and_update(),

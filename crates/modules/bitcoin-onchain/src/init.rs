@@ -67,7 +67,8 @@ impl IModuleInit for BitcoinOnchainModuleInit {
             .write_with_expect(|dbtx| Self::init_db_tx(dbtx, args.module_consensus_version))
             .await;
 
-        // Initialize with stub bitcoind initially, will be replaced after config load
+        // Initialize with stub bitcoind initially, will be replaced after
+        // config load
         let initial_bitcoind = std::sync::Arc::new(bfte_module_bitcoin_bitcoind::StubBitcoinBackend)
             as std::sync::Arc<dyn bfte_module_bitcoin_bitcoind::IBitcoinBackend + Send + Sync>;
         let bitcoind = std::sync::Arc::new(std::sync::RwLock::new(initial_bitcoind));

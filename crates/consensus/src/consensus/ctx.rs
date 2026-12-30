@@ -389,9 +389,9 @@ impl ConsensusWriteDbOps for WriteTransactionCtx {
 
         // Delete any votes that were for a block different than this one
         //
-        // This is because we optimistically collect proposal votes even before we have
-        // the proposal itself, so once we receive the proposal, we need to throw away
-        // any sigs that were incorrect.
+        // This is because we optimistically collect proposal votes even before
+        // we have the proposal itself, so once we receive the proposal, we need
+        // to throw away any sigs that were incorrect.
         tbl_votes_blocks.retain_in(&(round, PeerIdx::MIN)..&(round, PeerIdx::MAX), |_, vote| {
             vote.inner == block
         })?;
@@ -432,8 +432,8 @@ impl ConsensusWriteDbOps for WriteTransactionCtx {
         assert!(!block.is_dummy());
         let mut tbl_blocks = self.open_table(&tables::cons_blocks_notarized::TABLE)?;
         if let Some(existing) = tbl_blocks.get(&round)?.map(|x| x.value()) {
-            // We already inserted this block before, and since it is notarized, it has to
-            // be the same one.
+            // We already inserted this block before, and since it is notarized,
+            // it has to be the same one.
             debug_assert_eq!(existing, block);
             return Ok(InsertOutcome::AlreadyPresent(existing));
         }

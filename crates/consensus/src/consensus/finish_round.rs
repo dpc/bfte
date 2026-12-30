@@ -27,7 +27,8 @@ impl Consensus {
 
         let cur_round_needs_a_timeout = loop {
             if cur_round_start != cur_round {
-                // Every time we advance the round, we check for existing block pins
+                // Every time we advance the round, we check for existing block
+                // pins
                 let prev_round = cur_round.prev().expect("Can't underflow");
                 if let Some(pinned_hash) = ctx.get_pinned_block(prev_round)? {
                     if Some(pinned_hash) != ctx.get_notarized_block(prev_round)?.map(|b| b.hash()) {
@@ -116,7 +117,8 @@ impl Consensus {
             break needs_a_timeout;
         };
 
-        // Advancing is relatively uncommon, so skip an update if nothing changed
+        // Advancing is relatively uncommon, so skip an update if nothing
+        // changed
         if cur_round_start != cur_round {
             debug!(
                 target: LOG_TARGET,
@@ -144,7 +146,8 @@ impl Consensus {
                 round_timeout_tx.send_if_modified(|value| {
                     let prev = *value;
                     if value.0 == cur_round && value.1 {
-                        // If we already had a timeout set, we should never revert
+                        // If we already had a timeout set, we should never
+                        // revert
                         debug_assert!(cur_round_needs_a_timeout);
                         return false;
                     }

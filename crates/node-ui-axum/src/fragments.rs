@@ -1,4 +1,4 @@
-use maud::{Markup, html};
+use maud::{Html, html};
 
 #[cfg(test)]
 mod tests;
@@ -12,7 +12,7 @@ pub(crate) fn labeled_input(
     placeholder: Option<&str>,
     required: Option<bool>,
     autocomplete: Option<&str>,
-) -> Markup {
+) -> Html {
     let id = id.unwrap_or(name);
     let required = required.unwrap_or_default();
 
@@ -31,7 +31,7 @@ pub(crate) fn labeled_textarea(
     id: Option<&str>,
     placeholder: Option<&str>,
     required: Option<bool>,
-) -> Markup {
+) -> Html {
     let id = id.unwrap_or(name);
     let required = required.unwrap_or_default();
 

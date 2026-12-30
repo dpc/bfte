@@ -96,7 +96,7 @@ array_type_define! {
 
 impl PeerSeckey {
     pub fn generate() -> Self {
-        Self(ed25519_dalek::SigningKey::generate(&mut rand::thread_rng()).to_bytes())
+        Self(ed25519_dalek::SigningKey::generate(&mut rand::rng()).to_bytes())
     }
 
     pub fn pubkey(self) -> PeerPubkey {

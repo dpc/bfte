@@ -23,7 +23,7 @@ use bfte_consensus_core::peer_set::PeerSet;
 use bfte_db::Database;
 use bfte_module::module::{DynModule, DynModuleInit, IModuleInit, ModuleInitArgs};
 use bfte_module_consensus_ctrl::{ConsensusCtrlModule, ConsensusCtrlModuleInit};
-use maud::{Markup, html};
+use maud::{Html, html};
 use tower::ServiceExt as _;
 
 use crate::UiState;
@@ -165,8 +165,8 @@ async fn fixtures() -> BTreeMap<String, String> {
         pages.insert(filename.to_owned(), body(error.into_response()).await);
     }
 
-    // Exercise real typed extraction and the production non-HTML error middleware,
-    // without calling module handlers or starting a node.
+    // Exercise real typed extraction and the production non-HTML error
+    // middleware, without calling module handlers or starting a node.
     let router = axum::Router::new()
         .route(
             "/set",
@@ -311,6 +311,6 @@ async fn export_form_fixtures() {
     for (filename, markup) in fixtures().await {
         std::fs::write(output.join(filename), markup).unwrap();
     }
-    let done: Markup = html! { p id="done" { "Navigated" } };
+    let done: Html = html! { p id="done" { "Navigated" } };
     std::fs::write(output.join("done.html"), done.into_string()).unwrap();
 }

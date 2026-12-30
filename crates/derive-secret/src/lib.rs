@@ -3,7 +3,6 @@
 use std::fmt;
 use std::str::FromStr;
 
-use rand::Rng;
 use snafu::Snafu;
 
 #[derive(Clone, Copy, Debug)]
@@ -45,7 +44,7 @@ impl fmt::Debug for DeriveableSecret {
 impl DeriveableSecret {
     pub fn generate() -> Self {
         Self {
-            bytes: rand::thread_rng().r#gen(),
+            bytes: rand::random(),
             level: 0,
         }
     }

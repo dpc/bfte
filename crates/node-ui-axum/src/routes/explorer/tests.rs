@@ -34,7 +34,7 @@ fn explorer_renders_inspectable_history() {
     empty.round = 1.into();
 
     let page = render_explorer_page(&[block, bad_time, dummy_votes, empty]);
-    let markup = &page.0;
+    let markup = page.clone().into_string();
     let rows: Vec<_> = markup
         .split_once("<tbody>")
         .unwrap()
@@ -63,7 +63,7 @@ fn explorer_renders_inspectable_history() {
     assert!(!rows[3].contains("<details>"));
     assert!(
         render_explorer_page(&[])
-            .0
+            .into_string()
             .contains("No consensus history available.")
     );
 
@@ -73,6 +73,6 @@ fn explorer_renders_inspectable_history() {
             crate::page::render_page_navbar(crate::page::NavbarSelector::Explorer, []),
             page,
         );
-        std::fs::write(path, fixture.0).unwrap();
+        std::fs::write(path, fixture.into_string()).unwrap();
     }
 }

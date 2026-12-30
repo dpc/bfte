@@ -251,8 +251,9 @@ impl BlockHeader {
                 && prev_block.round < self.round
                 && prev_block.hash() == self.prev_block_hash
         } else {
-            // Note: multiple first blocks could be dummy blocks, so `round` does
-            // not need to be a `0` for the block to commit to zero: .seq & prev_block_hash
+            // Note: multiple first blocks could be dummy blocks, so `round`
+            // does not need to be a `0` for the block to commit to zero: .seq &
+            // prev_block_hash
             self.seq == BlockSeq::ZERO && self.prev_block_hash == BlockHash::ZERO
         }
     }

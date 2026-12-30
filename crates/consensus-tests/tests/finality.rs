@@ -688,10 +688,10 @@ async fn durable_timeout_exclusion_and_queued_timeout() -> BoxedErrorResult<()> 
 async fn exact_round_quorum_and_invalid_members() -> BoxedErrorResult<()> {
     let fixture = Fixture::new(4);
     let node = fixture.node(None).await?;
-    for idx in 0..3 {
+    for (idx, &key) in fixture.keys[..3].iter().enumerate() {
         node.process_finality_vote_update_response(
-            fixture.keys[idx].pubkey(),
-            vote(&node, u64::try_from(idx).unwrap(), fixture.keys[idx]),
+            key.pubkey(),
+            vote(&node, u64::try_from(idx).unwrap(), key),
         )
         .await?;
     }
@@ -716,12 +716,9 @@ async fn exact_round_quorum_and_invalid_members() -> BoxedErrorResult<()> {
             .certificates
             .is_empty()
     );
-    for idx in 1..3 {
-        node.process_finality_vote_update_response(
-            fixture.keys[idx].pubkey(),
-            vote(&node, 0, fixture.keys[idx]),
-        )
-        .await?;
+    for &key in &fixture.keys[1..3] {
+        node.process_finality_vote_update_response(key.pubkey(), vote(&node, 0, key))
+            .await?;
     }
     assert_eq!(
         node.finality_evidence(request(None, None, 32))

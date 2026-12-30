@@ -47,12 +47,10 @@ if [[ ${1:-} != --fixtures-only ]] && ! reject_counting_rule_suppressions crates
   exit 1
 fi
 
-# ast-grep 0.42.1 accepts rule-specific directive variants at line one followed
-# by whitespace-only line two as whole-file suppression. Prove that behavior,
-# then reject every accepted spelling under the imported per-invocation policy.
+# Ast-grep 0.51 requires the directive to start the comment.
+expect_scan_fail "$fixtures/whole-file-prose.rs" "debug-assert-expression-must-not-mutate"
 whole_file_fixtures=(
   "$fixtures/whole-file.rs"
-  "$fixtures/whole-file-prose.rs"
   "$fixtures/whole-file-rule-list.rs"
 )
 for fixture in "${whole_file_fixtures[@]}"; do

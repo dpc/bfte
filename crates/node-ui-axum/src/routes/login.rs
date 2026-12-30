@@ -1,7 +1,7 @@
 use axum::Form;
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
-use maud::{Markup, html};
+use maud::{Html, html};
 use serde::Deserialize;
 use snafu::{OptionExt as _, ResultExt as _};
 use tower_sessions::Session;
@@ -63,7 +63,7 @@ impl UiState {
     pub(crate) async fn render_login_page(
         &self,
         redirect: Option<LoginDestination>,
-    ) -> RequestResult<Markup> {
+    ) -> RequestResult<Html> {
         let pass_is_temporary = self.is_ui_password_temporary();
 
         let content = html! {

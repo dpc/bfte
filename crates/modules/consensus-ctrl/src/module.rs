@@ -402,8 +402,8 @@ impl ConsensusCtrlModule {
                     tbl.get(&self.peer_pubkey)?.map(|v| v.value())
                 };
 
-                // Check if we need to propose: either no current vote, or current vote has
-                // different module_kind or major version
+                // Check if we need to propose: either no current vote, or
+                // current vote has different module_kind or major version
                 let should_propose = match current_vote {
                     None => true,
                     Some((current_module_kind, current_version)) => {
@@ -477,7 +477,8 @@ impl ConsensusCtrlModule {
             let module_id = module_id.value();
             let current_config = current_config.value();
 
-            // Find the minimum version across all peers in the peer set for this module
+            // Find the minimum version across all peers in the peer set for
+            // this module
             let mut min_minor_version: Option<ConsensusVersionMinor> = None;
             for peer in peer_set.iter() {
                 let peer_vote = versions_votes_tbl
@@ -540,11 +541,12 @@ impl ConsensusCtrlModule {
             .whatever_context("Cannot add peer: invalid committee voting key")
             .context(TxSnafu)?;
         {
-            // Changes being voted on, are to be made on the latest (possibly not yet
-            // effective) peer set
+            // Changes being voted on, are to be made on the latest (possibly
+            // not yet effective) peer set
             let latest_peer_set = self.get_peer_set_tx(dbtx)?;
 
-            // Check admission against the latest application membership on every vote.
+            // Check admission against the latest application membership on
+            // every vote.
             if latest_peer_set.contains(&peer_to_add) {
                 None.whatever_context("Peer already part of the peer set")
                     .context(TxSnafu)?;
@@ -560,8 +562,8 @@ impl ConsensusCtrlModule {
         // Record the vote directly in the database
         add_peer_votes_tbl.insert(&voter_pubkey, &peer_to_add)?;
 
-        // If this vote is from ourselves, clear the pending vote to stop proposing the
-        // same citem
+        // If this vote is from ourselves, clear the pending vote to stop
+        // proposing the same citem
         if voter_pubkey == self.peer_pubkey {
             dbtx.open_table(&tables::pending_add_peer_vote::TABLE)?
                 .remove(&())?;
@@ -671,8 +673,8 @@ impl ConsensusCtrlModule {
         // Record the vote directly in the database
         add_module_votes_tbl.insert(&voter_pubkey, &(module_kind, consensus_version))?;
 
-        // If this vote is from ourselves, clear the pending vote to stop proposing the
-        // same citem
+        // If this vote is from ourselves, clear the pending vote to stop
+        // proposing the same citem
         if voter_pubkey == self.peer_pubkey {
             dbtx.open_table(&tables::pending_add_module_vote::TABLE)?
                 .remove(&())?;
@@ -691,7 +693,8 @@ impl ConsensusCtrlModule {
             }
         }
 
-        // Require ALL peers to vote for the same module_kind with same major version
+        // Require ALL peers to vote for the same module_kind with same major
+        // version
         let mut effects = vec![];
         if matching_votes.len() == peer_set.len() {
             // All peers have voted - find the minimum minor version
@@ -756,8 +759,8 @@ impl ConsensusCtrlModule {
         peer_to_remove: PeerPubkey,
     ) -> DbTxResult<Vec<CItemEffect>, Whatever> {
         {
-            // Changes being voted on, are to be made on the latest (possibly not yet
-            // effective) peer set
+            // Changes being voted on, are to be made on the latest (possibly
+            // not yet effective) peer set
             let latest_peer_set = self.get_peer_set_tx(dbtx)?;
 
             // Check if the peer to remove is actually in the peer set
@@ -766,7 +769,8 @@ impl ConsensusCtrlModule {
                     .context(TxSnafu)?;
             }
 
-            // Check if this would be the last peer - don't allow removing the last peer
+            // Check if this would be the last peer - don't allow removing the
+            // last peer
             if latest_peer_set.len() == 1 {
                 None.whatever_context("Cannot remove the last peer from the consensus")
                     .context(TxSnafu)?;
@@ -787,8 +791,8 @@ impl ConsensusCtrlModule {
         // Record the vote directly in the database
         remove_peer_votes_tbl.insert(&voter_pubkey, &peer_to_remove)?;
 
-        // If this vote is from ourselves, clear the pending vote to stop proposing the
-        // same citem
+        // If this vote is from ourselves, clear the pending vote to stop
+        // proposing the same citem
         if voter_pubkey == self.peer_pubkey {
             dbtx.open_table(&tables::pending_remove_peer_vote::TABLE)?
                 .remove(&())?;

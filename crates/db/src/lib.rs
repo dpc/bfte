@@ -41,7 +41,7 @@ impl Database {
 
         let inner = tokio::task::spawn_blocking(move || {
             let mut db = redb::Database::create(path)?;
-            match db.compact() {
+            match db.compact(redb::CompactionMode::Balanced) {
                 Ok(_) => {}
                 Err(redb::CompactionError::Storage(err)) => {
                     return Err(redb::DatabaseError::Storage(err));

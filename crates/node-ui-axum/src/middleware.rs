@@ -59,7 +59,8 @@ pub(crate) async fn require_auth(
             // No user session, return login required error
             Err((LoginRequiredSnafu {
                 path: if req.method() == Method::GET {
-                    // Only redirect after login if the call was GET, otherwise things get weird
+                    // Only redirect after login if the call was GET, otherwise
+                    // things get weird
                     Some(
                         req.uri()
                             .path_and_query()
@@ -152,7 +153,8 @@ pub(crate) async fn require_secret(
             .is_some();
 
         if has_pending_secret {
-            // We have a pending secret, let consensus_init middleware handle initialization
+            // We have a pending secret, let consensus_init middleware handle
+            // initialization
             Ok(next.run(req).await)
         } else {
             // No pending secret, redirect to unlock page to get one

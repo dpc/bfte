@@ -57,7 +57,8 @@ impl WriteTransactionCtx {
         // We're guaranteed there's only one write tx at the time,
         // but after the `commit` below, there is no longer any guarantees,
         // so theoretically hooks from different txes could run in a different
-        // order than txes itself, which could be a source of very ellusive issues.
+        // order than txes itself, which could be a source of very ellusive
+        // issues.
         let _guard = commit_order_lock.lock().expect("Can't fail");
 
         dbtx.commit()?;

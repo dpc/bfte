@@ -19,6 +19,7 @@ import threading
 import time
 
 from selenium import webdriver
+from selenium.common.exceptions import StaleElementReferenceException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 
@@ -114,8 +115,12 @@ def run(directory):
     first, second = ["10", "9", "8", "7"], ["20", "19", "18", "17"]
 
     def values():
-        return [e.text for e in browser.find_elements(
-            By.CSS_SELECTOR, "#consensus-status-values span")]
+        try:
+            return [e.text for e in browser.find_elements(
+                By.CSS_SELECTOR, "#consensus-status-values span")]
+        except StaleElementReferenceException:
+            # A live update replaced the fragment mid-read. Poll the new one.
+            return None
 
     def message():
         return browser.find_element(By.CSS_SELECTOR, "[role=status]").text

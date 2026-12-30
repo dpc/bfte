@@ -59,7 +59,12 @@ fn fixed_numeric_serde() {
 
 #[test]
 fn random_bytes() {
-    let mut rng = bfte_util_array_type::rand::rngs::mock::StepRng::new(0, 0);
-    let bytes: Bytes = bfte_util_array_type::rand::Rng::r#gen(&mut rng);
-    assert_eq!(bytes.to_bytes(), [0; 3]);
+    use bfte_util_array_type::rand::rngs::StdRng;
+    use bfte_util_array_type::rand::{RngExt as _, SeedableRng as _};
+    let mut rng = StdRng::seed_from_u64(0);
+    let bytes: Bytes = rng.random();
+    assert_eq!(
+        bytes.to_bytes(),
+        StdRng::seed_from_u64(0).random::<[u8; 3]>()
+    );
 }

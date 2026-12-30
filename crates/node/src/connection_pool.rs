@@ -22,7 +22,6 @@ use iroh::EndpointId;
 use iroh::endpoint::Connection;
 use iroh_dpc_rpc::RpcExt as _;
 use n0_future::task::AbortOnDropHandle;
-use rand::Rng as _;
 use snafu::{ResultExt as _, Snafu};
 use tokio::sync::Notify;
 use tracing::{debug, info, instrument, trace, warn};
@@ -109,8 +108,8 @@ impl ConnectionPool {
             builder = builder.secret_key(iroh_secret);
         }
 
-        // By default, use relay-only mode for privacy (no direct IP connections).
-        // In public mode, allow direct IP connections.
+        // By default, use relay-only mode for privacy (no direct IP
+        // connections). In public mode, allow direct IP connections.
         if !public_mode {
             builder = builder.clear_ip_transports();
         }
@@ -208,7 +207,8 @@ impl ConnectionPool {
         pool_weak: Weak<ConnectionPool>,
     ) -> WhateverResult<Infallible> {
         loop {
-            // Some minimal timeout, to prevent this loop from accidentally going crazy
+            // Some minimal timeout, to prevent this loop from accidentally
+            // going crazy
             tokio::time::sleep(Duration::from_secs(60)).await;
 
             let Some((peer_pubkey_to_refresh, peer_pubkey_to_query)) =
@@ -304,12 +304,9 @@ impl ConnectionPool {
                 return Ok(None);
             };
 
-            let Some(address_update) = get_random(
-                &tbl_updates,
-                rand::thread_rng().r#gen(),
-                rand::thread_rng().r#gen(),
-            )?
-            .map(|(_, v)| v) else {
+            let Some(address_update) =
+                get_random(&tbl_updates, rand::random(), rand::random())?.map(|(_, v)| v)
+            else {
                 return Ok(None);
             };
 
@@ -323,12 +320,7 @@ impl ConnectionPool {
         local_endpoint: EndpointId,
     ) -> DbResult<Option<PeerPubkey>> {
         let local_addr = PeerAddress::Iroh(local_endpoint.into());
-        let Some((peer, update)) = get_random(
-            contacts,
-            rand::thread_rng().r#gen(),
-            rand::thread_rng().r#gen(),
-        )?
-        else {
+        let Some((peer, update)) = get_random(contacts, rand::random(), rand::random())? else {
             return Ok(None);
         };
         if update.addr != local_addr {
@@ -380,7 +372,8 @@ impl ConnectionPool {
         peer_addr_needed: &Notify,
         #[cfg(test)] after_empty: Option<&(dyn Fn() + Sync)>,
     ) -> Option<(PeerPubkey, PeerPubkey)> {
-        // Construction snapshots notify_waiters' generation, even before first poll.
+        // Construction snapshots notify_waiters' generation, even before first
+        // poll.
         let notified = peer_addr_needed.notified();
         match Self::pick_pull_need_gossip_pair(db, local_endpoint).await {
             PullGossipSelection::NoDemand => {
@@ -403,12 +396,9 @@ impl ConnectionPool {
         db.write_with_expect(|ctx| {
             let mut tbl_needed = ctx.open_table(&peer_addresses_we_need::TABLE)?;
 
-            let Some(peer_pubkey_to_refresh) = get_random(
-                &tbl_needed,
-                rand::thread_rng().r#gen(),
-                rand::thread_rng().r#gen(),
-            )?
-            .map(|(k, _v)| k) else {
+            let Some(peer_pubkey_to_refresh) =
+                get_random(&tbl_needed, rand::random(), rand::random())?.map(|(k, _v)| k)
+            else {
                 return Ok(PullGossipSelection::NoDemand);
             };
 

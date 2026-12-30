@@ -14,7 +14,7 @@ bon = { workspace = true }
 convi = { workspace = true }
 data-encoding = { workspace = true }
 derive_more = { workspace = true, features = ["display"] }
-ed25519-dalek = { workspace = true, features = ["rand_core", "digest"] }
+ed25519-dalek = { workspace = true, features = ["rand_core"] }
 num-bigint = { workspace = true }
 rand = { workspace = true }
 serde = { workspace = true, features = ["derive"] }

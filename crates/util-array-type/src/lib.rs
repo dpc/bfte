@@ -174,11 +174,9 @@ macro_rules! array_type_impl_rand {
     (
         $name:tt
     ) => {
-        impl $crate::rand::distributions::Distribution<$name>
-            for $crate::rand::distributions::Standard
-        {
+        impl $crate::rand::distr::Distribution<$name> for $crate::rand::distr::StandardUniform {
             fn sample<R: $crate::rand::Rng + ?Sized>(&self, rng: &mut R) -> $name {
-                $name(rng.r#gen())
+                $name($crate::rand::RngExt::random(rng))
             }
         }
     };

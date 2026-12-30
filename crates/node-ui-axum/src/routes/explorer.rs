@@ -1,7 +1,7 @@
 use axum::extract::State;
 use axum::response::IntoResponse;
 use bfte_node_ui::ConsensusHistoryEntry;
-use maud::{Markup, html};
+use maud::{Html, html};
 use snafu::ResultExt as _;
 use time::format_description::well_known::Rfc3339;
 
@@ -33,7 +33,7 @@ pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
     ))
 }
 
-fn render_explorer_page(history: &[ConsensusHistoryEntry]) -> Markup {
+fn render_explorer_page(history: &[ConsensusHistoryEntry]) -> Html {
     html! {
         div {
             h2 { "Consensus Explorer" }
@@ -71,7 +71,7 @@ fn render_explorer_page(history: &[ConsensusHistoryEntry]) -> Markup {
     }
 }
 
-fn render_history_row(entry: &ConsensusHistoryEntry) -> Markup {
+fn render_history_row(entry: &ConsensusHistoryEntry) -> Html {
     let header = entry.block_header.as_ref();
     let datetime = header.and_then(|header| header.timestamp.to_datetime());
     let peers = &entry.signatory_peers;

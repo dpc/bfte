@@ -5,7 +5,7 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Redirect};
 use bfte_derive_secret::DeriveableSecret;
 use bfte_util_error::whatever2;
-use maud::{PreEscaped, html};
+use maud::{Html, html};
 use serde::Deserialize;
 use snafu::ResultExt as _;
 
@@ -113,7 +113,7 @@ pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
 
             @if can_generate {
                 script {
-                    (PreEscaped(r#"
+                    (Html::from_already_escaped_const(r#"
                     (() => {
                         const section = document.currentScript.closest('section');
                         const form = section.querySelector('form');

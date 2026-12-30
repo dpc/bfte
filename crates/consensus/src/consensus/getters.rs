@@ -361,7 +361,8 @@ impl Consensus {
     ) -> Option<WaitVoteResponse> {
         self.db
             .read_with_expect(|ctx| {
-                // Note: dummy votes are more important, as they are more "final"
+                // Note: dummy votes are more important, as they are more
+                // "final"
                 if let Some(sig) = ctx.get_vote_dummy(round, peer_idx)? {
                     return Ok(Some(WaitVoteResponse::Vote {
                         block: Signed::new(

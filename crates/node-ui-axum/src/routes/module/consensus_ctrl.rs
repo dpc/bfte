@@ -10,7 +10,7 @@ use bfte_module::module::config::ModuleConfig;
 use bfte_module_consensus_ctrl::ConsensusCtrlModule;
 use bfte_node_ui::INodeUiApiExt as _;
 use bfte_util_error::fmt::FmtCompact as _;
-use maud::{Markup, html};
+use maud::{Html, html};
 use snafu::ResultExt as _;
 use tracing::warn;
 
@@ -32,7 +32,7 @@ impl UiState {
         &self,
         module_id: bfte_consensus_core::module::ModuleId,
         consensus_module_ref: &bfte_module_consensus_ctrl::ConsensusCtrlModule,
-    ) -> maud::PreEscaped<String> {
+    ) -> maud::Html {
         let module_configs = consensus_module_ref.get_modules_configs().await;
         let peer_set = consensus_module_ref.get_peer_set().await;
         let add_peer_votes = consensus_module_ref.get_add_peer_votes().await;
@@ -143,7 +143,7 @@ impl UiState {
         &self,
         module_id: ModuleId,
         existing_modules: &BTreeMap<ModuleId, ModuleConfig>,
-    ) -> Markup {
+    ) -> Html {
         // Get existing module kinds
         let existing_kinds: std::collections::HashSet<ModuleKind> = existing_modules
             .values()
@@ -163,11 +163,12 @@ impl UiState {
                 let display_name = self.get_module_kind_display_name(kind);
                 let supported_versions = init.supported_versions();
 
-                // Get the latest supported version (highest major, then highest minor)
+                // Get the latest supported version (highest major, then highest
+                // minor)
                 if let Some((&major, &minor)) = supported_versions.iter().max() {
-                    // Since these are tuple structs, we need to access the inner value
-                    // For now, let's use the Display trait since they derive From which includes
-                    // Display
+                    // Since these are tuple structs, we need to access the
+                    // inner value For now, let's use the Display trait since
+                    // they derive From which includes Display
                     let major_str = format!("{}", major);
                     let minor_str = format!("{}", minor);
                     let major_val: u16 = major_str.parse().unwrap_or(0);
@@ -220,7 +221,7 @@ impl UiState {
             .unwrap_or("Unknown")
     }
 
-    pub fn render_add_peer_form(&self, module_id: ModuleId, stage: AddPeerFormStage) -> Markup {
+    pub fn render_add_peer_form(&self, module_id: ModuleId, stage: AddPeerFormStage) -> Html {
         let (peer_pubkey, error_message) = if let AddPeerFormStage::Confirm {
             peer_pubkey,
             error_message,

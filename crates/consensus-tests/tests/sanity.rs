@@ -33,8 +33,8 @@ impl Setup {
             .map(|_| PeerSeckey::generate())
             .collect();
 
-        // PeerIdx's are assigned based on the pubkey, so sort the seckeys identifying
-        // the peers for our convenience.
+        // PeerIdx's are assigned based on the pubkey, so sort the seckeys
+        // identifying the peers for our convenience.
         seckeys.sort_unstable_by_key(|seckey1| seckey1.pubkey());
 
         let cons_params = ConsensusParams {

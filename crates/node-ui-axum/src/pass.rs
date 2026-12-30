@@ -2,8 +2,8 @@ use std::sync::atomic::Ordering;
 
 use bfte_db::Database;
 use bincode::{Decode, Encode};
-use rand::Rng as _;
-use rand::distributions::Alphanumeric;
+use rand::RngExt as _;
+use rand::distr::Alphanumeric;
 use tracing::info;
 
 use crate::error::{RequestResult, WrongPasswordSnafu};
@@ -88,7 +88,7 @@ impl UiState {
 }
 
 fn gen_random_pass() -> String {
-    rand::thread_rng()
+    rand::rng()
         .sample_iter(&Alphanumeric)
         .take(10)
         .map(char::from)

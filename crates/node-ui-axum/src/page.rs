@@ -3,7 +3,7 @@
 mod tests;
 
 use bfte_consensus_core::module::ModuleId;
-use maud::{DOCTYPE, Markup, html};
+use maud::{DOCTYPE, Html, html};
 #[cfg(test)]
 pub(crate) use tests::export_head_assets;
 
@@ -18,8 +18,8 @@ impl UiState {
         &self,
         active_navbar: Option<NavbarSelector>,
         title: &str,
-        main_content: Markup,
-    ) -> Markup {
+        main_content: Html,
+    ) -> Html {
         let navbar = match active_navbar {
             Some(active_navbar) => self.render_page_navbar(active_navbar).await,
             None => html! {},
@@ -27,7 +27,7 @@ impl UiState {
         render_page_shell(render_html_head(title), navbar, main_content)
     }
 
-    async fn render_page_navbar(&self, active_nabvar: NavbarSelector) -> Markup {
+    async fn render_page_navbar(&self, active_nabvar: NavbarSelector) -> Html {
         let mut modules = Vec::new();
         for (module_id, kind) in self
             .node_expect()
@@ -46,7 +46,7 @@ impl UiState {
 }
 
 /// Render the document head and bundled asset references.
-pub(crate) fn render_html_head(page_title: &str) -> Markup {
+pub(crate) fn render_html_head(page_title: &str) -> Html {
     html! {
         head {
             meta charset="utf-8";
@@ -64,7 +64,7 @@ pub(crate) fn render_html_head(page_title: &str) -> Markup {
 }
 
 /// Render the shared production shell independently of node/module discovery.
-pub(crate) fn render_page_shell(head: Markup, navbar: Markup, main_content: Markup) -> Markup {
+pub(crate) fn render_page_shell(head: Html, navbar: Html, main_content: Html) -> Html {
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -84,7 +84,7 @@ pub(crate) fn render_page_shell(head: Markup, navbar: Markup, main_content: Mark
 pub(crate) fn render_page_navbar<'a>(
     active_nabvar: NavbarSelector,
     modules: impl IntoIterator<Item = (ModuleId, &'a str)>,
-) -> Markup {
+) -> Html {
     html! {
         aside {
             nav {

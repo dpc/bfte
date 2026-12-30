@@ -3,7 +3,7 @@ use std::io::Write as _;
 use std::{ops, result};
 
 use bincode::{Decode, Encode};
-use ed25519_dalek::ed25519::signature::SignerMut as _;
+use ed25519_dalek::Signer as _;
 use snafu::{OptionExt as _, Snafu};
 
 use crate::Signature;

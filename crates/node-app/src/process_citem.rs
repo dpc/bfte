@@ -74,14 +74,14 @@ impl NodeApp {
             .await
         {
             debug!(target: LOG_TARGET, err = %err.fmt_compact(), %request_round, %cur_citem_idx, "Invalid consensus item" );
-            // If processing failed, we need to reset peer_set and module_configs, as they
-            // might have been altered, while the changes to consensus were
-            // rolled back
+            // If processing failed, we need to reset peer_set and
+            // module_configs, as they might have been altered, while the
+            // changes to consensus were rolled back
             *peer_set = None;
             *modules_configs = None;
 
-            // If processing failed, we need to advance the position in another, individual
-            // dbtx, as the existing one was rolled back.
+            // If processing failed, we need to advance the position in another,
+            // individual dbtx, as the existing one was rolled back.
             self.db
                 .write_with_expect(|dbtx| {
                     Self::save_cur_round_and_idx_dbtx(dbtx, request_round, cur_citem_idx.next())
@@ -103,7 +103,8 @@ impl NodeApp {
     ) -> ProcessCItemResult<()> {
         let modules = self.modules.read().await;
 
-        // Dispatch, effects and next-unprocessed position share one transaction.
+        // Dispatch, effects and next-unprocessed position share one
+        // transaction.
         self.db
             .write_with_expect_falliable(|dbtx| {
                 let mut effects = Vec::with_capacity(8);
@@ -246,12 +247,12 @@ impl NodeApp {
                     .context(InvalidMembershipSnafu)
                     .context(TxSnafu)?;
 
-                // Modify the copy of peer_set in memory (will get reverted if processing fails
-                // later)
+                // Modify the copy of peer_set in memory (will get reverted if
+                // processing fails later)
                 *peer_set = change.peer_set.clone();
 
-                // Process the change in the core consensus (dbtx will get rolled back if
-                // processing fails later)
+                // Process the change in the core consensus (dbtx will get
+                // rolled back if processing fails later)
                 self.consensus.consensus_params_change_tx(
                     dbtx,
                     round,
@@ -277,7 +278,8 @@ impl NodeApp {
             if AddModuleEffect::matches(effect.inner())
                 || ModuleVersionUpgradeEffect::matches(effect.inner())
             {
-                // Just invalidate, so it gets re-read and reconfigured on next iteration
+                // Just invalidate, so it gets re-read and reconfigured on next
+                // iteration
                 *modules_configs = None;
             }
         }

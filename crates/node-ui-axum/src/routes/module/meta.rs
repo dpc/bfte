@@ -24,7 +24,7 @@ use crate::{ArcUiState, LOG_TARGET, UiState};
 #[cfg(test)]
 mod tests;
 
-fn render_approval_value(value: &[u8]) -> maud::Markup {
+fn render_approval_value(value: &[u8]) -> maud::Html {
     html! {
         input type="hidden" name="value" value=(format!("0x{}", hex::encode(value)));
     }
@@ -47,7 +47,7 @@ fn display_meta_value(value: &[u8]) -> Cow<'_, str> {
     }
 }
 
-fn render_pending_values(module_id: ModuleId, pending: &BTreeMap<u8, Arc<[u8]>>) -> maud::Markup {
+fn render_pending_values(module_id: ModuleId, pending: &BTreeMap<u8, Arc<[u8]>>) -> maud::Html {
     html! {
         section {
             h2 { "Local Pending Values" }
@@ -82,7 +82,7 @@ enum VoteRetry<'a> {
     },
 }
 
-fn render_vote_form(module_id: ModuleId, key: u8, retry: Option<VoteRetry<'_>>) -> maud::Markup {
+fn render_vote_form(module_id: ModuleId, key: u8, retry: Option<VoteRetry<'_>>) -> maud::Html {
     let input = match &retry {
         Some(VoteRetry::InvalidHex(input)) => Cow::Borrowed(*input),
         Some(VoteRetry::Oversized { value, .. }) => Cow::Owned(format!("0x{}", hex::encode(value))),
@@ -126,7 +126,7 @@ impl UiState {
         &self,
         module_id: bfte_consensus_core::module::ModuleId,
         meta_module_ref: &MetaModule,
-    ) -> maud::PreEscaped<String> {
+    ) -> maud::Html {
         let consensus_values = meta_module_ref.get_consensus_values().await;
         let pending = meta_module_ref.get_pending_proposals().await;
 
@@ -189,7 +189,7 @@ impl UiState {
         meta_module_ref: &MetaModule,
         key: u8,
         retry: Option<VoteRetry<'_>>,
-    ) -> maud::PreEscaped<String> {
+    ) -> maud::Html {
         let votes = meta_module_ref.get_votes_for_key(key).await;
         let consensus_values = meta_module_ref.get_consensus_values().await;
         let current_value = consensus_values.get(&key);

@@ -153,8 +153,8 @@ impl Consensus {
     }
 
     pub async fn set_peer_pubkey(&self, peer_pubkey: PeerPubkey) -> WhateverResult<()> {
-        // This will mostly calculate a correct timeout again, based on the state
-        // of the database.
+        // This will mostly calculate a correct timeout again, based on the
+        // state of the database.
         self.db
             .write_with_expect_falliable(|_ctx| {
                 if self.our_peer_pubkey.set(peer_pubkey).is_err() {
