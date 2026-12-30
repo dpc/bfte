@@ -129,6 +129,7 @@ fn navbar_preferences() {
     assert!(navbar.contains("id=\"bfte-nav-modules\" x-data"));
     assert!(navbar.contains("href=\"/ui/module/7\""));
     assert_eq!(navbar.matches("x-init=").count(), 2);
+    assert_eq!(navbar.matches("x-on:pageshow.window=").count(), 2);
     assert_eq!(navbar.matches("x-on:toggle=").count(), 2);
     assert!(!navbar.contains("data-signals"));
     assert!(!navbar.contains("data-on-click"));

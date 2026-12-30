@@ -101,6 +101,7 @@ pub(crate) fn render_page_navbar<'a>(
                         open
                         x-data="{}"
                         x-init=(RESTORE_NAV_GROUP)
+                        "x-on:pageshow.window"=(format!("$event.persisted && {RESTORE_NAV_GROUP}"))
                         x-on:toggle=(SAVE_NAV_GROUP)
                     {
                         summary
@@ -136,6 +137,7 @@ pub(crate) fn render_page_navbar<'a>(
                         id="bfte-nav-modules"
                         x-data="{}"
                         x-init=(RESTORE_NAV_GROUP)
+                        "x-on:pageshow.window"=(format!("$event.persisted && {RESTORE_NAV_GROUP}"))
                         x-on:toggle=(SAVE_NAV_GROUP)
                     {
                         summary

@@ -82,6 +82,12 @@ def run(directory):
             "id => localStorage.getItem('bfte-nav-' + id))"
         ) == [str(value).lower() for value in expected])
 
+    def pageshow(persisted):
+        browser.execute_script(
+            "window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: arguments[0]}))",
+            persisted,
+        )
+
     try:
         browser.get(base + "/ui")
         ready()
@@ -113,6 +119,16 @@ def run(directory):
         ready()
         assert states() == [True, False], states()
 
+        # Exercise the back/forward-cache hook without relying on browser cache heuristics.
+        browser.execute_script(
+            "localStorage.setItem('bfte-nav-general', 'false');"
+            "localStorage.setItem('bfte-nav-modules', 'true');"
+        )
+        pageshow(False)
+        assert states() == [True, False], states()
+        pageshow(True)
+        assert states() == [False, True], states()
+
         # Malformed preferences must not override defaults.
         browser.execute_script(
             "localStorage.setItem('bfte-nav-general', 'garbage');"
@@ -136,7 +152,7 @@ def run(directory):
         errors = [entry for entry in browser.get_log("browser")
                   if entry["level"] == "SEVERE" and "favicon.ico" not in entry["message"]]
         assert not errors, errors
-        print("PASS: independent groups, navigation, reload, dynamic modules, "
+        print("PASS: independent groups, navigation, reload, back/forward-cache restore, dynamic modules, "
               "keyboard, malformed preferences, denied storage")
     except Exception:
         print("Browser errors:", browser.get_log("browser"))
