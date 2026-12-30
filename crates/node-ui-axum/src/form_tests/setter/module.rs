@@ -1,14 +1,24 @@
+use std::sync::Mutex;
+
 use async_trait::async_trait;
 use bfte_module::module::IModule;
 use bfte_util_error::WhateverResult;
 use snafu::ResultExt as _;
 
 /// Reject synthetic inputs with deliberately unsafe error text and a source.
-pub(super) struct SetterModule;
+#[derive(Default)]
+pub(super) struct SetterModule {
+    /// Setter calls received since the fixture last checked them.
+    pub(super) calls: Mutex<Vec<(String, String)>>,
+}
 
 #[async_trait]
 impl IModule for SetterModule {
     async fn set_ui_value(&self, name: &str, value: &str) -> WhateverResult<()> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((name.to_owned(), value.to_owned()));
         if name == "success" {
             return Ok(());
         }

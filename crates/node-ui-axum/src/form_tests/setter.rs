@@ -42,6 +42,7 @@ pub(super) async fn fixtures() -> BTreeMap<String, String> {
         round: tokio::sync::watch::channel((0.into(), false)).0,
         ack: tokio::sync::watch::channel(0.into()).0,
     });
+    let module = Arc::new(module::SetterModule::default());
     api.modules.write().await.insert(
         ModuleId::new(7),
         DynModuleWithConfig {
@@ -49,7 +50,7 @@ pub(super) async fn fixtures() -> BTreeMap<String, String> {
                 kind: bfte_module_meta::KIND,
                 version: bfte_consensus_core::ver::ConsensusVersion::new(0, 0),
             },
-            inner: Arc::new(module::SetterModule),
+            inner: module.clone(),
         },
     );
     let state = Arc::new(
@@ -100,6 +101,12 @@ pub(super) async fn fixtures() -> BTreeMap<String, String> {
             .with_subscriber(dispatch.clone())
             .await
             .unwrap();
+        let calls = std::mem::take(&mut *module.calls.lock().unwrap());
+        if id == 7 {
+            assert_eq!(calls, [(name.to_owned(), value.to_owned())]);
+        } else {
+            assert!(calls.is_empty());
+        }
         if filename.is_empty() {
             assert_eq!(response.status(), StatusCode::SEE_OTHER);
             assert_eq!(
