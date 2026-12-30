@@ -18,6 +18,7 @@ use ed25519_dalek::Signer as _;
 use super::handle_finality_vote::ProcessFinalityError;
 use super::{Consensus, InitError, OpenError, ProcessNotarizedBlockError, ProcessVoteError};
 use crate::tables;
+use crate::vote_set::VoteSet;
 
 fn committee() -> (ConsensusParams, [PeerSeckey; 4]) {
     let mut keys = [1, 2, 3, 4].map(|n| PeerSeckey::from([n; 32]));
@@ -151,7 +152,11 @@ async fn only_local_proposals_votes_and_certified_history_are_accepted() {
     let (params, keys) = committee();
     let block = header(&params);
     let leader = params.leader_idx(block.round);
-    let key = keys[leader.as_usize()];
+    let non_leader = params
+        .num_peers()
+        .peer_idx_iter()
+        .find(|&peer| peer != leader)
+        .unwrap();
     let clone_id = init(&params).await.federation_id();
     let mut other = params.clone();
     other.timestamp = Timestamp::from(1);
@@ -164,6 +169,8 @@ async fn only_local_proposals_votes_and_certified_history_are_accepted() {
         (BlockHeader::new_dummy(block.round, &params), false),
     ] {
         let node = init(&params).await;
+        let voter = if proposal { leader } else { non_leader };
+        let key = keys[voter.as_usize()];
         let response = |id| {
             let block = Signed::new_sign(id, value, key);
             wire(if proposal {
@@ -176,17 +183,46 @@ async fn only_local_proposals_votes_and_certified_history_are_accepted() {
             })
         };
         assert!(matches!(
-            node.process_vote_response(leader, response(foreign)).await,
+            node.process_vote_response(voter, response(foreign)).await,
             Err(ProcessVoteError::InvalidSignature)
         ));
         assert!(node.get_proposal(block.round).await.is_none());
-        node.process_vote_response(leader, response(clone_id))
+        assert!(node.get_vote(block.round, &params, voter).await.is_none());
+        assert_eq!(
+            node.get_peers_with_proposal_votes(block.round).await,
+            VoteSet::ZERO
+        );
+        assert_eq!(
+            node.get_peers_with_dummy_votes(block.round).await,
+            VoteSet::ZERO
+        );
+
+        let assert_local_vote = || async {
+            assert_eq!(
+                node.get_proposal(block.round).await,
+                proposal.then_some(value)
+            );
+            let saved = node.get_vote(block.round, &params, voter).await.unwrap();
+            match &saved {
+                WaitVoteResponse::Proposal { payload, .. } if proposal => {
+                    assert_eq!(*payload, BlockPayloadRaw::empty());
+                }
+                WaitVoteResponse::Vote { .. } if !proposal => {}
+                other => panic!("unexpected stored vote: {other:?}"),
+            }
+            let signed = saved.block();
+            assert_eq!(signed.inner, value);
+            assert_eq!(signed.sig, value.sign_with(clone_id, key));
+        };
+        node.process_vote_response(voter, response(clone_id))
             .await
             .unwrap();
+        assert_local_vote().await;
         assert!(matches!(
-            node.process_vote_response(leader, response(foreign)).await,
+            node.process_vote_response(voter, response(foreign)).await,
             Err(ProcessVoteError::InvalidSignature)
         ));
+        assert_local_vote().await;
     }
 
     let node = init(&params).await;
