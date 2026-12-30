@@ -173,8 +173,12 @@ async fn join_preserves_vote_domain_and_excludes_legacy_transport() {
     let invite = generate_invite(&fixture.consensus, PeerAddress::Iroh(id.into())).await;
     let lookup = MemoryLookup::new();
     lookup.add_endpoint_info(server.addr());
+    fixture.notarize(true).await;
     let block = fixture.notarize(false).await;
     fixture.finalize(block).await;
+    let pinned = generate_invite(&fixture.consensus, invite.address).await;
+    assert_eq!(invite.pin, None);
+    assert_eq!(pinned.pin, Some((BlockRound::new(1), block.hash())));
     let (_, params) = fixture.consensus.get_current_round_and_params().await;
     let key = fixture.key;
     let source_id = fixture.consensus.federation_id();
@@ -210,7 +214,8 @@ async fn join_preserves_vote_domain_and_excludes_legacy_transport() {
         ))
         .await
         .unwrap();
-        assert_join_contacts(&client, &invite, key, &params, block).await;
+        assert_join_contacts(&client, &pinned, key, &params, block).await;
+        assert_join_pin(&client, &pinned, key, &params, block).await;
         let pool = ConnectionPool::new(db.clone(), client.clone(), invite.federation_id()).await;
         let joined = Node::consensus_join_static(db.clone(), &invite, client.clone())
             .await
@@ -237,6 +242,70 @@ async fn join_preserves_vote_domain_and_excludes_legacy_transport() {
     .unwrap();
     client.close().await;
     drop(source);
+}
+
+/// Check both bootstrap verification and enforcement after reopening consensus.
+async fn assert_join_pin(
+    client: &iroh::Endpoint,
+    invite: &bfte_invite::Invite,
+    key: PeerSeckey,
+    params: &ConsensusParams,
+    block: BlockHeader,
+) {
+    use bfte_consensus::consensus::{InitError, OpenError, ProcessNotarizedBlockError};
+
+    use crate::Node;
+    use crate::join::NodeJoinError;
+
+    let mut alternative = block;
+    alternative.timestamp = Timestamp::from(1);
+    let round = block.round;
+    let expected_hash = block.hash();
+    let other_hash = alternative.hash();
+
+    let db = Arc::new(Database::new_in_memory().await.unwrap());
+    let mut wrong_invite = invite.clone();
+    wrong_invite.pin = Some((round, other_hash));
+    assert!(matches!(
+        Node::consensus_join_static(db.clone(), &wrong_invite, client.clone()).await,
+        Err(NodeJoinError::PeerRequest { source })
+            if source.to_string().contains("Mismatched hash block from peer")
+    ));
+    assert!(matches!(
+        Consensus::open(db).await,
+        Err(OpenError::NotInitialized)
+    ));
+
+    let db = Arc::new(Database::new_in_memory().await.unwrap());
+    let joined = Node::consensus_join_static(db.clone(), invite, client.clone())
+        .await
+        .unwrap();
+    drop(joined);
+    let reopened = Consensus::open(db.clone()).await.unwrap();
+    assert!(matches!(
+        Consensus::init(params, db, Some((round, other_hash))).await,
+        Err(InitError::ConflictingPin { round: conflict_round, existing, requested })
+            if (conflict_round, existing, requested) == (round, expected_hash, other_hash)
+    ));
+
+    let response = |header: BlockHeader| WaitNotarizedBlockResponse {
+        block: Notarized::new(
+            header,
+            [(PeerIdx::MIN, header.sign_with(invite.federation_id(), key))],
+        ),
+        payload: BlockPayloadRaw::empty(),
+    };
+    assert!(matches!(
+        reopened
+            .process_notarized_block_response(PeerIdx::MIN, response(alternative))
+            .await,
+        Err(ProcessNotarizedBlockError::RoundInvariant { .. })
+    ));
+    reopened
+        .process_notarized_block_response(PeerIdx::MIN, response(block))
+        .await
+        .unwrap();
+    assert_eq!(reopened.get_current_round().await, round.next_expect());
 }
 
 /// A bootstrap peer can supply valid contacts even when the local database
@@ -276,10 +345,8 @@ async fn assert_join_contacts(
     Consensus::init(params, db.clone(), Some((block.round, wrong)))
         .await
         .unwrap();
-    let mut pinned = invite.clone();
-    pinned.pin = Some((block.round, block.hash()));
     assert!(matches!(
-        Node::consensus_join_static(db.clone(), &pinned, client.clone()).await,
+        Node::consensus_join_static(db.clone(), invite, client.clone()).await,
         Err(NodeJoinError::Init {
             source: InitError::ConflictingPin { .. }
         })
@@ -306,7 +373,7 @@ async fn assert_join_contacts(
     )
     .await
     .unwrap();
-    Node::consensus_join_static(db.clone(), &pinned, client.clone())
+    Node::consensus_join_static(db.clone(), invite, client.clone())
         .await
         .unwrap();
     assert_eq!(
