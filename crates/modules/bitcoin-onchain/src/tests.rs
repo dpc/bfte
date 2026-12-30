@@ -15,6 +15,7 @@ use bfte_db::Database;
 use bfte_module::effect::{EffectKindExt as _, ModuleCItemEffect};
 use bfte_module::module::db::ModuleDatabase;
 use bfte_module::module::{IModule, IModuleInit, ModuleInitArgs};
+use bfte_module_bitcoin_bitcoind::{IBitcoinBackend, StubBitcoinBackend};
 use bfte_module_consensus_ctrl::effects::ConsensusParamsChange;
 use bitcoin::hashes::Hash as _;
 use tokio::sync::oneshot;
@@ -52,44 +53,35 @@ async fn assert_config(setup: &TestSetup, expected: &UserConfig) {
         .await;
     assert_eq!(stored.as_ref(), Some(expected));
 
-    let backend = module.bitcoind.read().unwrap().clone();
+    let stub: Arc<dyn IBitcoinBackend + Send + Sync> = Arc::new(StubBitcoinBackend);
     let reloaded = BitcoinOnchainModule::new(
         module.version,
         ModuleDatabase::new(ModuleId::new(1), setup.db.clone()),
         module.peer_pubkey,
-        Arc::new(RwLock::new(backend)),
+        Arc::new(RwLock::new(stub.clone())),
         module.chain_id,
     )
     .await;
     reloaded.blockchain_task.lock().unwrap().take();
     assert_eq!(&*reloaded.user_config.read().unwrap(), expected);
+    assert!(!Arc::ptr_eq(&stub, &reloaded.bitcoind.read().unwrap()));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn local_config_updates_serialize_before_mutation() {
     let setup = TestSetup::new().await;
     let module = &setup.module;
+    let backend = module.bitcoind.read().unwrap().clone();
     let (resume, pause) = oneshot::channel();
     *module.config_before_persist.lock().unwrap() = Some(pause);
     let mut first = std::pin::pin!(module.set_ui_value("backend_user", "local-test"));
     assert_pending(first.as_mut());
-    assert_eq!(
-        module
-            .user_config
-            .read()
-            .unwrap()
-            .backend_config
-            .user
-            .as_deref(),
-        Some("local-test")
-    );
+    assert!(module.config_before_persist.lock().unwrap().is_none());
 
     let mut second = std::pin::pin!(module.set_ui_value("backend_password", "test-only"));
     assert_pending(second.as_mut());
-    assert_eq!(
-        module.user_config.read().unwrap().backend_config.password,
-        None
-    );
+    assert_eq!(*module.user_config.read().unwrap(), UserConfig::default());
+    assert!(Arc::ptr_eq(&backend, &module.bitcoind.read().unwrap()));
 
     resume.send(()).unwrap();
     first.await.unwrap();
@@ -98,6 +90,7 @@ async fn local_config_updates_serialize_before_mutation() {
     expected.backend_config.user = Some("local-test".to_string());
     expected.backend_config.password = Some("test-only".to_string());
     assert_config(&setup, &expected).await;
+    assert!(!Arc::ptr_eq(&backend, &module.bitcoind.read().unwrap()));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -112,9 +105,10 @@ async fn local_config_load_waits_for_pending_update() {
     *module.config_before_persist.lock().unwrap() = Some(pause);
     let mut update = std::pin::pin!(module.set_ui_value("refresh_rate_millis", "3000"));
     assert_pending(update.as_mut());
+    assert!(module.config_before_persist.lock().unwrap().is_none());
     let mut load = std::pin::pin!(module.load_config());
     assert_pending(load.as_mut());
-    assert_eq!(module.user_config.read().unwrap().refresh_rate_millis, 3000);
+    assert_eq!(module.user_config.read().unwrap().refresh_rate_millis, 2000);
 
     resume.send(()).unwrap();
     update.await.unwrap();
@@ -153,18 +147,23 @@ async fn local_config_validation_and_refresh_preserve_backend() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn local_config_reload_failure_still_persists_update() {
+async fn local_config_rejects_unconstructable_backend() {
     let setup = TestSetup::new().await;
     let module = &setup.module;
-    let backend = module.bitcoind.read().unwrap().clone();
     module
-        .set_ui_value("backend_hostname", "localhost:invalid-port")
+        .set_ui_value("backend_hostname", "127.0.0.1:18443")
         .await
         .unwrap();
-    assert!(module.reload_bitcoind().await.is_err());
+    let backend = module.bitcoind.read().unwrap().clone();
+    assert!(
+        module
+            .set_ui_value("backend_hostname", "localhost:invalid-port")
+            .await
+            .is_err()
+    );
     assert!(Arc::ptr_eq(&backend, &module.bitcoind.read().unwrap()));
     let mut expected = UserConfig::default();
-    expected.backend_config.hostname = "localhost:invalid-port".to_string();
+    expected.backend_config.hostname = "127.0.0.1:18443".to_string();
     assert_config(&setup, &expected).await;
 }
 

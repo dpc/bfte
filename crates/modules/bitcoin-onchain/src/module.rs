@@ -571,58 +571,51 @@ impl IModule for BitcoinOnchainModule {
 
     async fn set_ui_value(&self, name: &str, val: &str) -> WhateverResult<()> {
         let _update = self.config_update.lock().await;
-        let (config_clone, should_reload_bitcoind) = {
-            let mut config = self.user_config.write().unwrap();
-            let mut should_reload = false;
-
-            match name {
-                "backend_type" => {
-                    match val.to_lowercase().as_str() {
-                        "bitcoind" => config.backend_type = BackendType::Bitcoind,
-                        _ => whatever!("Invalid backend type. Supported: Bitcoind"),
-                    }
-                    should_reload = true;
+        let mut config = self.user_config.read().unwrap().clone();
+        let mut should_reload = true;
+        match name {
+            "backend_type" => match val.to_lowercase().as_str() {
+                "bitcoind" => config.backend_type = BackendType::Bitcoind,
+                _ => whatever!("Invalid backend type. Supported: Bitcoind"),
+            },
+            "backend_hostname" => {
+                if val.trim().is_empty() {
+                    whatever!("Hostname cannot be empty")
                 }
-                "backend_hostname" => {
-                    if val.trim().is_empty() {
-                        whatever!("Hostname cannot be empty")
-                    }
-                    config.backend_config.hostname = val.to_string();
-                    should_reload = true;
-                }
-                "backend_user" => {
-                    config.backend_config.user = if val.trim().is_empty() {
-                        None
-                    } else {
-                        Some(val.to_string())
-                    };
-                    should_reload = true;
-                }
-                "backend_password" => {
-                    config.backend_config.password = if val.trim().is_empty() {
-                        None
-                    } else {
-                        Some(val.to_string())
-                    };
-                    should_reload = true;
-                }
-                "refresh_rate_millis" => {
-                    let rate = val.parse::<u64>().or_else(|_| {
-                        whatever!("Invalid refresh rate. Must be a positive number in milliseconds")
-                    })?;
-                    if rate < 1000 {
-                        whatever!("Refresh rate must be at least 1000ms (1 second)")
-                    }
-                    config.refresh_rate_millis = rate;
-                    // No need to reload bitcoind for refresh rate changes
-                }
-                _ => {
-                    whatever!("Unknown configuration value: {}", name)
-                }
+                config.backend_config.hostname = val.to_string();
             }
+            "backend_user" => {
+                config.backend_config.user = if val.trim().is_empty() {
+                    None
+                } else {
+                    Some(val.to_string())
+                };
+            }
+            "backend_password" => {
+                config.backend_config.password = if val.trim().is_empty() {
+                    None
+                } else {
+                    Some(val.to_string())
+                };
+            }
+            "refresh_rate_millis" => {
+                let rate = val.parse::<u64>().or_else(|_| {
+                    whatever!("Invalid refresh rate. Must be a positive number in milliseconds")
+                })?;
+                if rate < 1000 {
+                    whatever!("Refresh rate must be at least 1000ms (1 second)")
+                }
+                config.refresh_rate_millis = rate;
+                should_reload = false;
+            }
+            _ => {
+                whatever!("Unknown configuration value: {}", name)
+            }
+        }
 
-            (config.clone(), should_reload)
-        }; // Lock is automatically dropped here
+        let replacement = should_reload
+            .then(|| Self::create_bitcoind_from_config(&config))
+            .transpose()?;
 
         #[cfg(test)]
         {
@@ -632,25 +625,19 @@ impl IModule for BitcoinOnchainModule {
             }
         }
 
-        // Save to database
         self.db
             .write_with_expect(|dbtx| {
                 let mut user_config_tbl = dbtx.open_table(&tables::user_config::TABLE)?;
-                user_config_tbl.insert(&(), &config_clone)?;
+                user_config_tbl.insert(&(), &config)?;
                 Ok(())
             })
             .await;
 
-        // Reload bitcoind if backend configuration changed
-        if should_reload_bitcoind {
-            if let Err(e) = self.reload_bitcoind_locked() {
-                // Don't fail the operation, just warn
-                tracing::warn!(
-                    target: LOG_TARGET,
-                    err = %e,
-                    "Failed to reload bitcoind after configuration change"
-                );
-            }
+        // Keep config readers out until the matching client is installed.
+        let mut live_config = self.user_config.write().unwrap();
+        *live_config = config;
+        if let Some(bitcoind) = replacement {
+            self.install_bitcoind(&live_config, bitcoind);
         }
 
         Ok(())
@@ -658,13 +645,10 @@ impl IModule for BitcoinOnchainModule {
 }
 
 impl BitcoinOnchainModule {
-    /// Create a bitcoind instance from the current user configuration
+    /// Construct a bitcoind client without changing live configuration.
     fn create_bitcoind_from_config(
-        &self,
+        config: &UserConfig,
     ) -> WhateverResult<Arc<dyn IBitcoinBackend + Send + Sync>> {
-        let config = self.user_config.read().unwrap();
-
-        // For now, create a URL from hostname and auth
         let url = format!("http://{}", config.backend_config.hostname);
 
         let auth = match (&config.backend_config.user, &config.backend_config.password) {
@@ -684,28 +668,25 @@ impl BitcoinOnchainModule {
     /// Reload the bitcoind connection with the current configuration
     pub async fn reload_bitcoind(&self) -> WhateverResult<()> {
         let _update = self.config_update.lock().await;
-        self.reload_bitcoind_locked()
+        let config = self.user_config.read().unwrap();
+        let bitcoind = Self::create_bitcoind_from_config(&config)?;
+        self.install_bitcoind(&config, bitcoind);
+        Ok(())
     }
 
-    /// Caller holds config_update through backend replacement.
-    fn reload_bitcoind_locked(&self) -> WhateverResult<()> {
-        let new_bitcoind = self.create_bitcoind_from_config()?;
-
-        // Update the bitcoind instance
-        {
-            let mut bitcoind_guard = self.bitcoind.write().unwrap();
-            *bitcoind_guard = new_bitcoind;
-        }
-
-        let config = self.user_config.read().unwrap();
+    /// Replace the backend while the caller holds config_update.
+    fn install_bitcoind(
+        &self,
+        config: &UserConfig,
+        bitcoind: Arc<dyn IBitcoinBackend + Send + Sync>,
+    ) {
+        *self.bitcoind.write().unwrap() = bitcoind;
         info!(
             target: LOG_TARGET,
             hostname = %config.backend_config.hostname,
             username = ?config.backend_config.user,
             "Bitcoind connection reloaded with new configuration"
         );
-
-        Ok(())
     }
 
     /// Recalculate the current tip from one latest vote per current member.
