@@ -373,24 +373,43 @@ impl Harness {
                 .node(peer)
                 .get_finality_consensus()
                 .await
-                .unwrap_or_default()
-                .to_number();
-            let start = self.outputs[peer]
+                .unwrap_or_default();
+            let mut cursor = self.outputs[peer]
                 .last()
-                .map_or(0, |block| block.round.to_number() + 1);
-            for round in start..end {
-                if let Some(block) = self.node(peer).get_next_finalized_block(round.into()).await
-                    && block.block.round == round.into()
-                {
-                    self.outputs[peer].push(block.block.inner);
-                }
+                .map_or(BlockRound::ZERO, |block| block.round.next_expect());
+            while cursor < end {
+                let Some(block) = self.node(peer).get_next_finalized_block(cursor).await else {
+                    panic!(
+                        "missing finalized block from {cursor:?} to {end:?} at step {}, peer {peer}",
+                        self.step
+                    );
+                };
+                let header = block.block.inner;
+                assert!(
+                    cursor <= header.round && header.round < end,
+                    "finalized round {:?} outside {cursor:?}..{end:?} at step {}, peer {peer}",
+                    header.round,
+                    self.step
+                );
+                assert!(
+                    !header.is_dummy()
+                        && header.does_directly_extend(self.outputs[peer].last().copied()),
+                    "invalid finalized successor at {:?} at step {}, peer {peer}",
+                    header.round,
+                    self.step
+                );
+                cursor = header.round.next_expect();
+                self.outputs[peer].push(header);
             }
-            if end != 0 && !self.manual_ack {
+            assert_eq!(
+                cursor, end,
+                "finalized output does not reach the frontier at step {}, peer {peer}",
+                self.step
+            );
+            if cursor != BlockRound::ZERO && !self.manual_ack {
                 self.node(peer)
                     .db()
-                    .write_with_expect(|ctx| {
-                        self.node(peer).application_processed_tx(ctx, end.into())
-                    })
+                    .write_with_expect(|ctx| self.node(peer).application_processed_tx(ctx, cursor))
                     .await;
             }
         }
