@@ -242,6 +242,19 @@ async fn malformed_finalized_history_rejects_without_effects_and_survives_restar
     .unwrap();
 }
 
+async fn round_zero_certificates(app: &NodeApp) -> Vec<u8> {
+    let (evidence, _) = app
+        .consensus
+        .finality_evidence(WaitFinalityVoteRequest {
+            after: None,
+            certificates_after: None,
+            before: BlockRound::ZERO.next_expect(),
+        })
+        .await;
+    assert!(!evidence.certificates.is_empty());
+    bincode::encode_to_vec(&evidence.certificates, CONSENSUS_BINCODE_CONFIG).unwrap()
+}
+
 async fn check_history(name: &str, payload: BlockPayloadRaw, rejected: bool) {
     let directory = std::env::temp_dir().join(format!(
         "bfte-malformed-{name}-{}",
@@ -277,6 +290,8 @@ async fn check_history(name: &str, payload: BlockPayloadRaw, rejected: bool) {
         .await
         .0;
     assert!(!evidence.certificates.is_empty());
+    let original_certificates =
+        bincode::encode_to_vec(&evidence.certificates, CONSENSUS_BINCODE_CONFIG).unwrap();
     let catchup_path = directory.join("catchup.redb");
     let catchup = Consensus::init(
         &params,
@@ -330,6 +345,10 @@ async fn check_history(name: &str, payload: BlockPayloadRaw, rejected: bool) {
         bincode::encode_to_vec(&retained, CONSENSUS_BINCODE_CONFIG).unwrap(),
         bincode::encode_to_vec(&history, CONSENSUS_BINCODE_CONFIG).unwrap(),
     );
+    assert_eq!(
+        round_zero_certificates(&catchup).await,
+        original_certificates
+    );
     assert!(votes(&catchup).await.is_empty());
     drop(catchup);
 
@@ -339,8 +358,10 @@ async fn check_history(name: &str, payload: BlockPayloadRaw, rejected: bool) {
             .get_next_finalized_block(BlockRound::ZERO)
             .await
             .unwrap();
+        let original_certificates = round_zero_certificates(app).await;
         assert_eq!(consume(app).await, poison);
         assert_eq!(app.block_rejection(BlockRound::ZERO).await, expected);
+        assert_eq!(round_zero_certificates(app).await, original_certificates);
         assert!(votes(app).await.is_empty());
         let retained = app
             .consensus
@@ -381,7 +402,7 @@ async fn check_history(name: &str, payload: BlockPayloadRaw, rejected: bool) {
         .consensus
         .finality_evidence(WaitFinalityVoteRequest {
             after: None,
-            certificates_after: None,
+            certificates_after: Some(poison.round),
             before: apps[source].consensus.authenticated_round_limit().await,
         })
         .await
@@ -408,6 +429,10 @@ async fn check_history(name: &str, payload: BlockPayloadRaw, rejected: bool) {
     );
     assert_eq!(catchup.block_rejection(BlockRound::ZERO).await, expected);
     assert_eq!(votes(&catchup).await, expected_votes);
+    assert_eq!(
+        round_zero_certificates(&catchup).await,
+        original_certificates
+    );
     drop(catchup);
     for app in &mut apps {
         assert_eq!(consume(app).await, valid);

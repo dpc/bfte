@@ -76,16 +76,16 @@ impl IModule for CountingModule {
             .encode(),
         ];
         if citem.get(2) == Some(&1) {
+            let mut keys: Vec<_> = (0..=MAX_PEERS)
+                .map(|idx| PeerSeckey::from([idx as u8; 32]).pubkey())
+                .collect();
+            keys.sort_unstable();
+            assert!(keys.is_sorted_by(|a, b| a < b));
             effects.push(CItemEffect {
                 effect_id: ConsensusParamsChange::EFFECT_ID,
-                raw: bincode::encode_to_vec(
-                    (0..=MAX_PEERS)
-                        .map(|idx| PeerSeckey::from([idx as u8; 32]).pubkey())
-                        .collect::<Vec<_>>(),
-                    bincode::config::standard(),
-                )
-                .unwrap()
-                .into(),
+                raw: bincode::encode_to_vec(keys, bincode::config::standard())
+                    .unwrap()
+                    .into(),
             });
         }
         Ok(effects)
@@ -312,6 +312,10 @@ async fn durable_restart_at_every_item_boundary() {
                 drop(first);
 
                 let restarted = app(&path, None).await;
+                assert_eq!(
+                    restarted.load_cur_round_and_idx().await,
+                    (BlockRound::ZERO, BlockCItemIdx::new(boundary as u32))
+                );
                 let actual_round = process_prefix(&restarted, usize::MAX).await;
                 assert_counts(&restarted, round, reject, 4).await;
                 let scheduled = restarted

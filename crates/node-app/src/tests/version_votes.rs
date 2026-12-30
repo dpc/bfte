@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -12,6 +12,7 @@ use bfte_consensus_core::peer::{PeerPubkey, PeerSeckey};
 use bfte_consensus_core::peer_set::PeerSet;
 use bfte_consensus_core::ver::{ConsensusVersion, ConsensusVersionMajor, ConsensusVersionMinor};
 use bfte_db::Database;
+use bfte_module::module::config::ModuleConfig;
 use bfte_module::module::{IModule, IModuleInit, ModuleInitArgs, ModuleInitResult};
 use bfte_module_consensus_ctrl::ConsensusCtrlModuleInit;
 use bfte_module_consensus_ctrl::citem::ConsensusCtrlCitem;
@@ -33,6 +34,8 @@ impl IModule for VersionedModule {}
 struct VersionedInit {
     /// Number of supported-version queries.
     queries: AtomicUsize,
+    /// One-shot observer for the runtime add notification.
+    add_notification: Mutex<Option<watch::Receiver<()>>>,
 }
 
 #[async_trait]
@@ -50,6 +53,9 @@ impl IModuleInit for VersionedInit {
     }
 
     fn supported_versions(&self) -> BTreeMap<ConsensusVersionMajor, ConsensusVersionMinor> {
+        if let Some(rx) = self.add_notification.lock().unwrap().take() {
+            assert!(!rx.has_changed().unwrap());
+        }
         self.queries.fetch_add(1, Ordering::SeqCst);
         BTreeMap::from([(ConsensusVersionMajor::new(1), ConsensusVersionMinor::new(1))])
     }
@@ -71,6 +77,7 @@ async fn setup() -> (NodeApp, Arc<VersionedInit>, PeerPubkey) {
     let consensus = Arc::new(Consensus::init(&params, db.clone(), None).await.unwrap());
     let init = Arc::new(VersionedInit {
         queries: AtomicUsize::new(0),
+        add_notification: Mutex::new(None),
     });
     let mut app = NodeApp::new(
         db,
@@ -102,21 +109,25 @@ async fn proposals(app: &NodeApp) -> Vec<CItemRaw> {
         .clone()
 }
 
-async fn apply(app: &NodeApp, peer: PeerPubkey, item: ConsensusCtrlCitem) {
+async fn apply(
+    app: &NodeApp,
+    configs: &mut Option<BTreeMap<ModuleId, ModuleConfig>>,
+    peer: PeerPubkey,
+    item: ConsensusCtrlCitem,
+) {
     let mut peers = {
         let modules = app.modules.read().await;
         NodeApp::consensus_ctrl_module_expect_static(&modules)
             .get_peer_set()
             .await
     };
-    let mut configs = None;
     app.process_citem_try(
         (BlockRound::ZERO, crate::tables::BlockCItemIdx::new(0)),
         BlockRound::ZERO,
         bfte_consensus_core::timestamp::Timestamp::ZERO,
         peer,
         &mut peers,
-        &mut configs,
+        configs,
         &CItem::PeerCItem(ModuleDyn::new(
             CONSENSUS_CTRL_MODULE_ID,
             item.encode_to_raw(),
@@ -126,8 +137,8 @@ async fn apply(app: &NodeApp, peer: PeerPubkey, item: ConsensusCtrlCitem) {
     .unwrap();
 }
 
-async fn reload(app: &NodeApp) {
-    app.reload_modules_and_configs(&mut None, &mut None)
+async fn reload(app: &NodeApp, configs: &mut Option<BTreeMap<ModuleId, ModuleConfig>>) {
+    app.reload_modules_and_configs(configs, &mut None)
         .await
         .unwrap();
 }
@@ -140,20 +151,22 @@ fn vote(id: ModuleId, minor: u16) -> ConsensusCtrlCitem {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn runtime_add_advertises_before_waking_collector_and_unblocks_later_upgrade() {
+async fn runtime_add_queries_versions_before_notifying_collector_and_unblocks_upgrade() {
     tokio::time::timeout(Duration::from_secs(10), async {
         let (app, init, other) = setup().await;
+        let mut configs = None;
+        reload(&app, &mut configs).await;
         let startup = proposals(&app).await;
         assert_eq!(startup.len(), 1);
-        apply(&app, app.peer_pubkey, ConsensusCtrlCitem::decode_from_raw(&startup[0]).unwrap()).await;
+        apply(&app, &mut configs, app.peer_pubkey, ConsensusCtrlCitem::decode_from_raw(&startup[0]).unwrap()).await;
         assert!(proposals(&app).await.is_empty());
 
         let queries = init.queries.load(Ordering::SeqCst);
-        reload(&app).await;
+        reload(&app, &mut None).await;
         assert_eq!(init.queries.load(Ordering::SeqCst), queries);
 
         for (peer, minor) in [(app.peer_pubkey, 1), (other, 0)] {
-            apply(&app, peer, ConsensusCtrlCitem::VoteAddModule {
+            apply(&app, &mut configs, peer, ConsensusCtrlCitem::VoteAddModule {
                 module_kind: KIND,
                 consensus_version: ConsensusVersion::new(1, minor),
             }).await;
@@ -165,26 +178,31 @@ async fn runtime_add_advertises_before_waking_collector_and_unblocks_later_upgra
         let waiting = weak.wait_fresh_consensus_proposal(finality_rx, ack_rx);
         tokio::pin!(waiting);
         assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(waiting.as_mut().poll(cx))).await.is_pending());
-        reload(&app).await;
+        let mut add_notification = weak.get_update_rx();
+        add_notification.mark_unchanged();
+        *init.add_notification.lock().unwrap() = Some(add_notification.clone());
+        reload(&app, &mut configs).await;
+        assert!(init.add_notification.lock().unwrap().is_none());
+        assert!(add_notification.has_changed().unwrap());
         let items = waiting.await;
         let expected = vote(ID, 1).encode_to_raw();
         assert!(items.iter().any(|item| matches!(item, CItem::PeerCItem(item) if item.module_id() == CONSENSUS_CTRL_MODULE_ID && item.inner().0 == expected.0)));
         assert_eq!(app.modules.read().await.get(&ID).unwrap().config.version, ConsensusVersion::new(1, 0));
 
-        apply(&app, app.peer_pubkey, vote(ID, 1)).await;
-        apply(&app, other, vote(ID, 0)).await;
-        reload(&app).await;
+        apply(&app, &mut configs, app.peer_pubkey, vote(ID, 1)).await;
+        apply(&app, &mut configs, other, vote(ID, 0)).await;
+        reload(&app, &mut configs).await;
         assert_eq!(app.modules.read().await.get(&ID).unwrap().config.version, ConsensusVersion::new(1, 0));
         assert!(proposals(&app).await.is_empty());
 
         // The other peer's upgraded binary advertises 1.1; this app never restarts.
-        apply(&app, other, vote(ID, 1)).await;
-        reload(&app).await;
+        apply(&app, &mut configs, other, vote(ID, 1)).await;
+        reload(&app, &mut configs).await;
         assert_eq!(app.modules.read().await.get(&ID).unwrap().config.version, ConsensusVersion::new(1, 1));
         assert!(proposals(&app).await.is_empty());
         let queries = init.queries.load(Ordering::SeqCst);
         for _ in 0..3 {
-            reload(&app).await;
+            reload(&app, &mut None).await;
             assert!(proposals(&app).await.is_empty());
         }
         assert_eq!(init.queries.load(Ordering::SeqCst), queries);
