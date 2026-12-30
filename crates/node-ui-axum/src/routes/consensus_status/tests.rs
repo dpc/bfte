@@ -35,7 +35,7 @@ async fn stream_wakes_for_each_source_and_releases_subscriptions() {
             ROUTE_STATUS,
             get(move || {
                 let api = handler_api.clone();
-                async move { status_response(api.as_ref()) }
+                async move { status_response(api.as_ref(), Duration::from_secs(60)) }
             }),
         )
         .layer(axum::middleware::from_fn(crate::middleware::cache_control))
@@ -102,7 +102,9 @@ async fn stream_wakes_for_each_source_and_releases_subscriptions() {
 #[tokio::test]
 async fn source_shutdown_ends_stream() {
     let api = api::StatusApi::new();
-    let mut body = status_response(&api).unwrap().into_body();
+    let mut body = status_response(&api, Duration::from_secs(60))
+        .unwrap()
+        .into_body();
     next_frame(&mut body).await;
     drop(api);
     assert!(
@@ -110,6 +112,23 @@ async fn source_shutdown_ends_stream() {
             .await
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn expired_lease_emits_renew_before_closing() {
+    let api = api::StatusApi::new();
+    let mut body = status_response(&api, Duration::ZERO).unwrap().into_body();
+    assert!(next_frame(&mut body).await.starts_with("data: "));
+    assert_eq!(
+        next_frame(&mut body).await,
+        "event: renew\ndata: lease expired\n\n"
+    );
+    assert!(
+        poll_fn(|cx| Pin::new(&mut body).poll_frame(cx))
+            .await
+            .is_none()
+    );
+    assert_eq!(api.round.receiver_count(), 0);
 }
 
 #[test]
@@ -145,9 +164,14 @@ async fn export_status_fixtures() {
         render_status(read_values(&api).unwrap()),
     );
     std::fs::write(output.join("overview.html"), page.into_string()).unwrap();
-    let mut body = status_response(&api).unwrap().into_body();
+    let mut body = status_response(&api, Duration::from_secs(60))
+        .unwrap()
+        .into_body();
     std::fs::write(output.join("first.sse"), next_frame(&mut body).await).unwrap();
     api.advance();
     std::fs::write(output.join("second.sse"), next_frame(&mut body).await).unwrap();
+    let mut leased = status_response(&api, Duration::ZERO).unwrap().into_body();
+    next_frame(&mut leased).await;
+    std::fs::write(output.join("renew.sse"), next_frame(&mut leased).await).unwrap();
     export_head_assets(&output).await;
 }

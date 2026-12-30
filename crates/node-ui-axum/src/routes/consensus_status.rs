@@ -27,19 +27,25 @@ mod tests;
 
 /// Stream watch updates behind the same middleware as Overview.
 pub(crate) async fn get_status(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
-    status_response(state.node_expect().node_api.as_ref())
+    status_response(
+        state.node_expect().node_api.as_ref(),
+        Duration::from_secs(60),
+    )
 }
 
-fn status_response(node_api: &dyn INodeUiApi) -> RequestResult<Response> {
+fn status_response(node_api: &dyn INodeUiApi, lease_duration: Duration) -> RequestResult<Response> {
     let mut updates = StatusUpdates::new(node_api)?;
     let stream = async_stream::stream! {
         // Bound stream lifetime so reconnects recheck the session and node gates.
-        let lease = tokio::time::sleep(Duration::from_secs(60));
+        let lease = tokio::time::sleep(lease_duration);
         tokio::pin!(lease);
         loop {
             yield Ok::<_, Infallible>(Event::default().data(updates.render().into_string()));
             tokio::select! {
-                _ = &mut lease => break,
+                _ = &mut lease => {
+                    yield Ok(Event::default().event("renew").data("lease expired"));
+                    break;
+                },
                 changed = updates.changed() => if !changed { break; },
             }
         }

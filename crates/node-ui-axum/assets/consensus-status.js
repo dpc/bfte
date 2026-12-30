@@ -24,7 +24,7 @@ document.addEventListener('alpine:init', () => {
             this.pending = true;
             this.controller = new AbortController();
             const controller = this.controller;
-            let timeout;
+            let timeout, renew = false;
             const heartbeat = () => {
                 clearTimeout(timeout);
                 timeout = setTimeout(() => controller.abort(), 45000);
@@ -49,7 +49,7 @@ document.addEventListener('alpine:init', () => {
                 }
                 const reader = response.body.getReader();
                 const decoder = new TextDecoder();
-                let buffer = '', data = '';
+                let buffer = '', data = '', event = '';
                 while (this.active && !controller.signal.aborted) {
                     const { value, done } = await reader.read();
                     if (done) throw new Error('Status stream ended');
@@ -63,9 +63,18 @@ document.addEventListener('alpine:init', () => {
                         buffer = buffer.slice(end + 1);
                         if (line.startsWith('data:')) {
                             data += line.slice(5).replace(/^ /, '') + '\n';
-                        } else if (line === '' && data !== '') {
-                            this.update(data);
+                        } else if (line.startsWith('event:')) {
+                            event = line.slice(6).replace(/^ /, '');
+                        } else if (line === '') {
+                            if (data !== '') {
+                                if (event === 'renew') {
+                                    renew = true;
+                                    return;
+                                }
+                                if (event === '' || event === 'message') this.update(data);
+                            }
                             data = '';
+                            event = '';
                         }
                     }
                 }
@@ -76,7 +85,7 @@ document.addEventListener('alpine:init', () => {
                 clearTimeout(timeout);
                 this.controller = null;
                 this.pending = false;
-                if (this.active) this.timer = setTimeout(() => this.connect(), 5000);
+                if (this.active) this.timer = setTimeout(() => this.connect(), renew ? 0 : 5000);
             }
         },
         update(data) {

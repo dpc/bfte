@@ -34,7 +34,7 @@ class Fixtures(http.server.SimpleHTTPRequestHandler):
             with self.condition:
                 type(self).requests += 1
                 mode = self.mode
-            if mode == "redirect":
+            if mode == "renew_redirect":
                 self.send_response(303)
                 self.send_header("Location", "/ui/login")
                 self.end_headers()
@@ -50,6 +50,7 @@ class Fixtures(http.server.SimpleHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             generation = -1
+            first_frame = True
             try:
                 while True:
                     with self.condition:
@@ -59,14 +60,20 @@ class Fixtures(http.server.SimpleHTTPRequestHandler):
                         mode = self.mode
                         changed = generation != self.generation
                         generation = self.generation
-                    if mode in ("redirect", "error", "html", "disconnect"):
+                    if mode in ("error", "html", "disconnect"):
                         return
                     if mode == "silent":
                         continue
                     if changed:
-                        body = (Path(self.directory, mode + ".sse").read_bytes()
-                                if mode in ("first", "second")
-                                else b"data: <p>Not a status fragment</p>\n\n")
+                        if not first_frame and mode in ("renew", "renew_redirect"):
+                            # Leave the old response open: the client must not wait for EOF.
+                            body = Path(self.directory, "renew.sse").read_bytes()
+                        elif mode in ("first", "second", "renew"):
+                            name = "second" if mode == "renew" else mode
+                            body = Path(self.directory, name + ".sse").read_bytes()
+                        else:
+                            body = b"data: <p>Not a status fragment</p>\n\n"
+                        first_frame = False
                     else:
                         body = b": heartbeat\r\n\r\n"
                     # Exercise framing across network reads, not only whole events.
@@ -158,14 +165,33 @@ def run(directory):
         assert browser.execute_script("return document.getElementById('bfte-nav-modules').open")
         assert browser.execute_script("return window.streamProbe.maximum") == 1
 
+        # A scheduled renewal reconnects immediately without losing live status.
+        mode("first")
+        wait.until(lambda _: values() == first)
+        browser.execute_script('''
+            const status = document.querySelector('[role=status] span');
+            window.statusMessages = [];
+            new MutationObserver(() => statusMessages.push(status.textContent))
+                .observe(status, { childList: true });
+        ''')
+        previous = count()
+        mode("renew")
+        WebDriverWait(browser, 3).until(lambda _: values() == second)
+        assert count() == previous + 1
+        assert "Live status" in message()
+        assert browser.execute_script(
+            "return statusMessages.every(text => !text.includes('Reconnecting'))"
+        )
+        assert browser.execute_script("return window.streamProbe.maximum") == 1
+
         # Errors and unexpected success bodies cannot overwrite the last values.
-        for failure in ("error", "invalid", "html"):
+        for failure in ("disconnect", "error", "invalid", "html"):
             mode(failure)
             wait.until(lambda _: "Reconnecting" in message())
             assert values() == second
             # Ensure the retry observes HTTP errors/wrong content type, too.
             failed = count()
-            if failure != "invalid":
+            if failure in ("error", "html"):
                 wait.until(lambda _: count() > failed)
             mode("first")
             wait.until(lambda _: values() == first and "Live status" in message())
@@ -203,8 +229,8 @@ def run(directory):
         wait.until(lambda _: "Live status" in message())
 
         # Expired sessions never inject the login page or keep reconnecting.
-        mode("redirect")
-        wait.until(lambda _: "Reload to continue" in message())
+        mode("renew_redirect")
+        WebDriverWait(browser, 3).until(lambda _: "Reload to continue" in message())
         stopped = count()
         time.sleep(6)
         assert count() == stopped
@@ -227,7 +253,8 @@ def run(directory):
                   and "503" not in e["message"]]
         assert not errors, errors
         print("PASS: watch-backed live values on one SSE stream, fallback, sidebar preservation, "
-              "HTTP errors, malformed events, idle timeout/reconnect, visibility, page lifecycle, "
+              "lease renewal, unmarked EOF, HTTP errors, malformed events, idle timeout/reconnect, "
+              "visibility, page lifecycle, "
               "session redirect/reload, component removal")
     except Exception:
         print("Browser errors:", browser.get_log("browser"))
