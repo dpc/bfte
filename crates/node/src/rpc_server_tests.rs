@@ -18,7 +18,7 @@ use bfte_consensus_core::timestamp::Timestamp;
 use bfte_consensus_core::ver::ConsensusVersion;
 use bfte_db::Database;
 use tokio::sync::{Mutex, Notify, oneshot};
-use tokio::task::JoinSet;
+use tokio::task::{JoinSet, LocalSet};
 
 use crate::rpc_server::RpcServer;
 use crate::run_consensus::RoundEvent;
@@ -413,20 +413,26 @@ async fn driver_observes_external_advance_with_empty_or_pending_tasks() {
             let block = fixture.proposal().await;
             let key = fixture.key;
             let id = fixture.consensus.federation_id();
-            let reply = tasks.spawn(async move {
-                RoundEvent::Vote {
-                    peer_idx: PeerIdx::MIN,
-                    peer_pubkey: key.pubkey(),
-                    only_dummy: true,
-                    resp: WaitVoteResponse::Proposal {
-                        block: Signed::new_sign(id, block, key),
-                        payload: BlockPayloadRaw::empty(),
-                    },
-                }
-            });
-            while !reply.is_finished() {
-                tokio::task::yield_now().await;
-            }
+            // Stay on one thread so the reply notifies the JoinSet before
+            // the test observes completion and polls the driver.
+            LocalSet::new()
+                .run_until(async {
+                    let reply = tasks.spawn_local(async move {
+                        RoundEvent::Vote {
+                            peer_idx: PeerIdx::MIN,
+                            peer_pubkey: key.pubkey(),
+                            only_dummy: true,
+                            resp: WaitVoteResponse::Proposal {
+                                block: Signed::new_sign(id, block, key),
+                                payload: BlockPayloadRaw::empty(),
+                            },
+                        }
+                    });
+                    while !reply.is_finished() {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await;
         }
         let mut driver = pin!(crate::Node::run_consensus_round_loop(
             &fixture.consensus,
@@ -458,8 +464,6 @@ async fn driver_observes_external_advance_with_empty_or_pending_tasks() {
 /// one-shot self-proposal before the driver processes it.
 #[tokio::test(flavor = "multi_thread")]
 async fn ready_self_proposal_precedes_ready_late_pull() {
-    use tokio::task::{JoinSet, LocalSet};
-
     use crate::run_consensus::{PulledBlocks, RoundEvent};
 
     let fixture = Fixture::new().await;
