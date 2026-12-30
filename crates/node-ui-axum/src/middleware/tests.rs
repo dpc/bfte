@@ -19,7 +19,10 @@ use tower::ServiceExt as _;
 use tower_sessions::{MemoryStore, SessionManagerLayer};
 
 use super::{cache_control, require_auth};
-use crate::assets::{ROUTE_STYLE_CSS, WithStaticRoutesExt as _};
+use crate::assets::{
+    ROUTE_ALPINEAJAX_JS, ROUTE_ALPINEJS_JS, ROUTE_LOGO_SVG, ROUTE_PICO_CSS, ROUTE_STATUS_JS,
+    ROUTE_STYLE_CSS,
+};
 use crate::error::{RequestError, UserRequestError};
 use crate::routes::{login, module};
 use crate::{ROUTE_LOGIN, ROUTE_MODULE_META_KEY_REDIRECT, UiState};
@@ -62,7 +65,7 @@ async fn ui_server_errors_return_uncacheable_html_fragments() {
 }
 
 #[tokio::test]
-async fn dynamic_cache_policy_blocks_errors_without_overriding_assets() {
+async fn dynamic_cache_policy_prevents_storing_errors() {
     let app = Router::new()
         .route(
             "/json-error",
@@ -75,16 +78,34 @@ async fn dynamic_cache_policy_blocks_errors_without_overriding_assets() {
             }),
         )
         .route("/not-found", get(|| async { StatusCode::NOT_FOUND }))
-        .layer(axum::middleware::from_fn(cache_control))
-        .with_static_routes();
+        .layer(axum::middleware::from_fn(cache_control));
     for (path, status, cache) in [
         ("/json-error", StatusCode::INTERNAL_SERVER_ERROR, "no-store"),
         ("/not-found", StatusCode::NOT_FOUND, "no-store"),
-        (ROUTE_STYLE_CSS, StatusCode::OK, "public, max-age=3600"),
     ] {
         let result = unauthenticated_request(&app, Method::GET, path, None).await;
         assert_eq!(result.status(), status);
         assert_eq!(result.headers()[CACHE_CONTROL], cache);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn first_party_assets_require_revalidation_but_other_assets_stay_fresh() {
+    let db = Arc::new(Database::new_in_memory().await.unwrap());
+    let app = crate::router(state(db, Some("test-password")).await);
+
+    for (path, cache) in [
+        (ROUTE_STATUS_JS, "no-cache"),
+        (ROUTE_STYLE_CSS, "no-cache"),
+        (ROUTE_PICO_CSS, "public, max-age=3600"),
+        (ROUTE_ALPINEAJAX_JS, "public, max-age=3600"),
+        (ROUTE_ALPINEJS_JS, "public, max-age=3600"),
+        (ROUTE_LOGO_SVG, "public, max-age=3600"),
+    ] {
+        let result = unauthenticated_request(&app, Method::GET, path, None).await;
+        assert_eq!(result.status(), StatusCode::OK, "{path}");
+        let values = result.headers().get_all(CACHE_CONTROL);
+        assert_eq!(values.iter().collect::<Vec<_>>(), [cache], "{path}");
     }
 }
 

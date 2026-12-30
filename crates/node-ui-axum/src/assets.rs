@@ -14,32 +14,40 @@ pub const ROUTE_PICO_CSS: &str = "/assets/pico@2.indigo.min.css";
 pub const ROUTE_STYLE_CSS: &str = "/assets/style.css";
 pub const ROUTE_LOGO_SVG: &str = "/assets/logo.svg";
 
-pub(crate) fn get_static_asset(content_type: &'static str, body: &'static [u8]) -> Response {
+const CACHE_FOR_ONE_HOUR: &str = "public, max-age=3600";
+// Keep the first-party assets in sync with the HTML across binary upgrades.
+const REVALIDATE: &str = "no-cache";
+
+fn get_static_asset(
+    content_type: &'static str,
+    body: &'static [u8],
+    cache_control: &'static str,
+) -> Response {
     (
         [(CONTENT_TYPE, content_type)],
-        [(CACHE_CONTROL, format!("public, max-age={}", 60 * 60))],
+        [(CACHE_CONTROL, cache_control)],
         body,
     )
         .into_response()
 }
 
-pub(crate) fn get_static_css(body: &'static str) -> Response {
-    get_static_asset("text/css", body.as_bytes())
+fn get_static_css(body: &'static str, cache_control: &'static str) -> Response {
+    get_static_asset("text/css", body.as_bytes(), cache_control)
 }
 
 pub(crate) fn get_static_png(body: &'static [u8]) -> Response {
-    get_static_asset("image/png", body)
+    get_static_asset("image/png", body, CACHE_FOR_ONE_HOUR)
 }
 
-pub(crate) fn get_static_js(body: &'static str) -> Response {
-    get_static_asset("application/javascript", body.as_bytes())
+fn get_static_js(body: &'static str, cache_control: &'static str) -> Response {
+    get_static_asset("application/javascript", body.as_bytes(), cache_control)
 }
 
 pub(crate) fn get_static_json(body: &'static str) -> Response {
-    get_static_asset("application/json", body.as_bytes())
+    get_static_asset("application/json", body.as_bytes(), CACHE_FOR_ONE_HOUR)
 }
 pub(crate) fn get_static_svg(body: &'static [u8]) -> Response {
-    get_static_asset("image/svg+xml", body)
+    get_static_asset("image/svg+xml", body, CACHE_FOR_ONE_HOUR)
 }
 
 pub(crate) trait WithStaticRoutesExt {
@@ -53,29 +61,40 @@ where
     fn with_static_routes(self) -> Self {
         self.route(
             ROUTE_STATUS_JS,
-            get(|| async move { get_static_js(include_str!("../assets/consensus-status.js")) }),
+            get(|| async move {
+                get_static_js(include_str!("../assets/consensus-status.js"), REVALIDATE)
+            }),
         )
         .route(
             ROUTE_ALPINEJS_JS,
             get(|| async move {
-                get_static_js(include_str!(concat!("../assets/alpine/alpinejs-3.18.8.js")))
+                get_static_js(
+                    include_str!("../assets/alpine/alpinejs-3.18.8.js"),
+                    CACHE_FOR_ONE_HOUR,
+                )
             }),
         )
         .route(
             ROUTE_ALPINEAJAX_JS,
             get(|| async move {
-                get_static_js(include_str!(concat!(
-                    "../assets/alpine/alpine-ajax-0.12.2.js"
-                )))
+                get_static_js(
+                    include_str!("../assets/alpine/alpine-ajax-0.12.2.js"),
+                    CACHE_FOR_ONE_HOUR,
+                )
             }),
         )
         .route(
             ROUTE_STYLE_CSS,
-            get(|| async move { get_static_css(include_str!("../assets/style.css")) }),
+            get(|| async move { get_static_css(include_str!("../assets/style.css"), REVALIDATE) }),
         )
         .route(
             ROUTE_PICO_CSS,
-            get(|| async move { get_static_css(include_str!("../assets/pico@2.indigo.min.css")) }),
+            get(|| async move {
+                get_static_css(
+                    include_str!("../assets/pico@2.indigo.min.css"),
+                    CACHE_FOR_ONE_HOUR,
+                )
+            }),
         )
         .route(
             ROUTE_LOGO_SVG,
