@@ -3,8 +3,14 @@ use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
 
 use bfte_node_core::address::IrohAddress;
+use iroh::address_lookup::memory::MemoryLookup;
+use iroh_dpc_rpc::{DpcRpc, HelloOutcome};
 
 use super::*;
+use crate::rpc::{
+    GetPeerAddressRequest, HelloRequest, HelloResponse, RPC_ID_GET_PEER_ADDR_UPDATE, RPC_ID_HELLO,
+};
+use crate::rpc_bincode::ReadMessageBounded as _;
 
 fn poll_once<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
     future.poll(&mut Context::from_waker(Waker::noop()))
@@ -100,13 +106,17 @@ async fn pull_broadcast_after_waiter_is_polled_is_observed() {
 
 /// Isolate demand and queue consumption from periodic gossip scheduling.
 async fn pool() -> ConnectionPool {
-    let db = Arc::new(Database::new_in_memory().await.unwrap());
-    ConnectionPool::init_static(&db).await;
     let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
         .relay_mode(iroh::RelayMode::Disabled)
         .bind()
         .await
         .unwrap();
+    pool_with_endpoint(endpoint).await
+}
+
+async fn pool_with_endpoint(endpoint: iroh::Endpoint) -> ConnectionPool {
+    let db = Arc::new(Database::new_in_memory().await.unwrap());
+    ConnectionPool::init_static(&db).await;
     ConnectionPool {
         db,
         endpoint,
@@ -116,6 +126,78 @@ async fn pool() -> ConnectionPool {
         pull_task: AbortOnDropHandle::new(tokio::spawn(std::future::pending())),
         push_task: AbortOnDropHandle::new(tokio::spawn(std::future::pending())),
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pull_gossip_times_out_waiting_for_an_address_reply() {
+    let server = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .relay_mode(iroh::RelayMode::Disabled)
+        .bind()
+        .await
+        .unwrap();
+    let lookup = MemoryLookup::new();
+    lookup.add_endpoint_info(server.addr());
+    let client = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .relay_mode(iroh::RelayMode::Disabled)
+        .address_lookup(lookup)
+        .bind()
+        .await
+        .unwrap();
+    let pool = Arc::new(pool_with_endpoint(client).await);
+    let known = PeerSeckey::from([8; 32]);
+    pool.handle_address_update(Signed::new_sign(
+        (),
+        AddressUpdate {
+            timestamp: Timestamp::ZERO,
+            peer_pubkey: known.pubkey(),
+            addr: PeerAddress::Iroh(server.id().into()),
+        },
+        known,
+    ))
+    .await
+    .unwrap();
+
+    let request_received = Arc::new(Notify::new());
+    let handler = DpcRpc::builder(request_received.clone())
+        .handler_hello(RPC_ID_HELLO, |_, mut send, mut recv| async move {
+            let _request: HelloRequest = recv.read_message_bounded().await?;
+            send.write_message_bounded(&HelloResponse {
+                status: HelloResponse::STATUS_MATCH,
+            })
+            .await?;
+            Ok(HelloOutcome::Promote)
+        })
+        .handler(
+            RPC_ID_GET_PEER_ADDR_UPDATE,
+            |received, send, mut recv| async move {
+                let _request: GetPeerAddressRequest = recv.read_message_bounded().await?;
+                received.notify_one();
+                std::future::pending::<()>().await;
+                drop(send);
+                Ok(())
+            },
+        )
+        .build();
+    let router = iroh::protocol::Router::builder(server)
+        .accept(ALPN_BFTE_V2, handler)
+        .spawn();
+
+    let pool_weak = Arc::downgrade(&pool);
+    let target = PeerSeckey::from([7; 32]).pubkey();
+    let query = ConnectionPool::query_peer_address(
+        &pool_weak,
+        target,
+        known.pubkey(),
+        Duration::from_secs(2),
+    );
+    let err = tokio::time::timeout(Duration::from_secs(5), query)
+        .await
+        .expect("query did not honor its deadline")
+        .unwrap_err();
+    assert_eq!(err.to_string(), "Address gossip query timed out");
+    assert!(poll_once(std::pin::pin!(request_received.notified())).is_ready());
+    router.shutdown().await.unwrap();
+    pool.endpoint.close().await;
 }
 
 async fn needed(pool: &ConnectionPool, peer: PeerPubkey) -> bool {

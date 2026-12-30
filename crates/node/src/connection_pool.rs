@@ -36,6 +36,9 @@ pub const ALPN_BFTE_V2: &[u8] = b"bfte-p2p-v2";
 
 const LOG_TARGET: &str = "bfte::node::conn-pool";
 
+// One budget for connecting, handshaking, and exchanging the address RPC.
+const GOSSIP_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(30);
+
 #[derive(Debug, Snafu)]
 pub enum ConnectError {
     #[snafu(display("Failed to connect to {peer_pubkey}"))]
@@ -213,10 +216,10 @@ impl ConnectionPool {
             );
 
             if let Err(err) = Self::query_peer_address(
-                &db,
                 &pool_weak,
                 peer_pubkey_to_refresh,
                 peer_pubkey_to_query,
+                GOSSIP_ATTEMPT_TIMEOUT,
             )
             .await
             {
@@ -259,8 +262,7 @@ impl ConnectionPool {
                 src_peer = %address_update.peer_pubkey,
                 "Sending peer address gossip…"
             );
-            if let Err(err) =
-                Self::send_push_gossip(&db, &pool_weak, peer_pubkey, address_update).await
+            if let Err(err) = Self::send_push_gossip(&pool_weak, peer_pubkey, address_update).await
             {
                 trace!(
                     target: LOG_TARGET,
@@ -299,7 +301,6 @@ impl ConnectionPool {
     }
 
     async fn send_push_gossip(
-        _db: &Database,
         pool_weak: &Weak<ConnectionPool>,
         dst_peer: PeerPubkey,
         update: Signed<AddressUpdate>,
@@ -309,17 +310,21 @@ impl ConnectionPool {
             return Ok(());
         };
 
-        let mut conn = pool
-            .connect(dst_peer)
-            .await
-            .whatever_context("Failed to send node address gossip")?;
+        tokio::time::timeout(GOSSIP_ATTEMPT_TIMEOUT, async {
+            let mut conn = pool
+                .connect(dst_peer)
+                .await
+                .whatever_context("Failed to send node address gossip")?;
 
-        conn.make_rpc_raw(RPC_ID_PUSH_PEER_ADDR_UPDATE, |mut w, _| async move {
-            w.write_message_bounded(&update).await?;
-            Ok(())
+            conn.make_rpc_raw(RPC_ID_PUSH_PEER_ADDR_UPDATE, |mut w, _| async move {
+                w.write_message_bounded(&update).await?;
+                Ok(())
+            })
+            .await
+            .whatever_context("RPC failed")
         })
         .await
-        .whatever_context("RPC failed")
+        .whatever_context("Address gossip push timed out")?
     }
 
     /// Select demand or wait for a broadcast before the next rate-limited
@@ -373,22 +378,28 @@ impl ConnectionPool {
     }
 
     async fn query_peer_address(
-        _db: &Database,
         pool_weak: &Weak<ConnectionPool>,
         peer_pubkey_to_check: PeerPubkey,
         peer_pubkey_to_ask: PeerPubkey,
+        attempt_timeout: Duration,
     ) -> WhateverResult<()> {
         let Some(pool) = pool_weak.upgrade() else {
             warn!(target: LOG_TARGET, "ConnectionPool dropped, exiting gossip task");
             return Ok(());
         };
 
-        let mut conn = pool
-            .connect(peer_pubkey_to_ask)
-            .await
-            .whatever_context("Failed to query peer address")?;
+        let update = tokio::time::timeout(attempt_timeout, async {
+            let mut conn = pool
+                .connect(peer_pubkey_to_ask)
+                .await
+                .whatever_context("Failed to query peer address")?;
 
-        match conn.rpc_get_peer_address(peer_pubkey_to_check).await? {
+            conn.rpc_get_peer_address(peer_pubkey_to_check).await
+        })
+        .await
+        .whatever_context("Address gossip query timed out")??;
+
+        match update {
             Some(update) => {
                 pool.handle_address_update(update).await?;
             }
