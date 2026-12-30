@@ -26,7 +26,12 @@ use crate::{BlockRejection, CONSENSUS_CTRL_MODULE_ID, NodeApp};
 
 /// Reopen both layers from their original disk state, without rewriting
 /// history.
-async fn open_app(path: &Path, params: &ConsensusParams, key: PeerSeckey, fresh: bool) -> NodeApp {
+pub(super) async fn open_app(
+    path: &Path,
+    params: &ConsensusParams,
+    key: PeerSeckey,
+    fresh: bool,
+) -> NodeApp {
     let db = Arc::new(Database::open(path).await.unwrap());
     let consensus = Arc::new(if fresh {
         Consensus::init(params, db.clone(), None).await.unwrap()

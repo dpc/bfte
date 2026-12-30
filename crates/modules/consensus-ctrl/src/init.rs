@@ -103,6 +103,18 @@ impl IModuleInit for ConsensusCtrlModuleInit {
         &self,
         args: ModuleInitArgs,
     ) -> ModuleInitResult<Arc<dyn IModule + Send + Sync + 'static>> {
+        self.init_with_timeout_callback(args, None).await
+    }
+}
+
+impl ConsensusCtrlModuleInit {
+    /// Publish the initial local timeout and subsequent edits in commit order.
+    /// The callback runs under the commit lock and must not block.
+    pub async fn init_with_timeout_callback(
+        &self,
+        args: ModuleInitArgs,
+        publish_timeout: Option<Arc<dyn Fn(u64) + Send + Sync>>,
+    ) -> ModuleInitResult<Arc<dyn IModule + Send + Sync + 'static>> {
         ensure!(
             args.module_consensus_version.major() == super::CURRENT_VERSION_MAJOR
                 && args.module_consensus_version.minor() <= super::CURRENT_VERSION_MINOR,
@@ -123,6 +135,10 @@ impl IModuleInit for ConsensusCtrlModuleInit {
                     .map_err(|_| ModuleInitError::InvalidConfig)
                     .context(TxSnafu)?;
                 ConsensusCtrlModule::init_db_tx(dbtx, args.module_consensus_version)?;
+                if let Some(publish) = publish_timeout.clone() {
+                    let millis = ConsensusCtrlModule::base_timeout_millis_dbtx(dbtx)?;
+                    dbtx.on_commit(move || publish(millis));
+                }
                 Ok(())
             })
             .await?;
@@ -134,6 +150,7 @@ impl IModuleInit for ConsensusCtrlModuleInit {
             propose_citems_rx,
             propose_citems_tx,
             modules_inits: args.modules_inits,
+            publish_timeout,
         };
 
         module.refresh_consensus_proposals().await;

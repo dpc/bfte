@@ -56,7 +56,8 @@ pub struct NodeApp {
 
     /// Direct reference to the consensus
     ///
-    /// Should only be used to schedule consensus param changes.
+    /// Schedules consensus parameter changes and applies local timeout
+    /// settings.
     consensus: Arc<Consensus>,
 
     /// Api to call [`bfte-node`]
@@ -266,11 +267,6 @@ impl NodeApp {
         let modules_read = self.modules.read().await;
         let consensus_ctrl = Self::consensus_ctrl_module_expect_static(&modules_read);
 
-        // Sync base timeout from ConsensusCtrl to Consensus (local setting, always
-        // sync)
-        let base_timeout = consensus_ctrl.get_base_timeout_millis().await;
-        self.consensus.set_base_timeout_millis(base_timeout);
-
         if peer_set.is_none() {
             *peer_set = Some(consensus_ctrl.get_peer_set().await);
         }
@@ -379,6 +375,7 @@ impl NodeApp {
         let modules = self.modules.write().await;
         let changed = Self::setup_modules_to_static(
             &self.db,
+            &self.consensus,
             modules,
             new_modules_configs,
             &self.modules_inits,
@@ -396,6 +393,7 @@ impl NodeApp {
     #[must_use = "Don't forget to send update"]
     async fn setup_modules_to_static(
         db: &Arc<Database>,
+        consensus: &Arc<Consensus>,
         mut modules_write: RwLockWriteGuard<'_, BTreeMap<ModuleId, DynModuleWithConfig>>,
         new_modules_configs: &BTreeMap<ModuleId, ModuleConfig>,
         modules_inits: &BTreeMap<ModuleKind, DynModuleInit>,
@@ -430,20 +428,34 @@ impl NodeApp {
                 existing_modules.remove(module_id);
 
                 debug!(target: LOG_TARGET, %module_id, config = ?new_module_config, "Initializing module");
+                let args = ModuleInitArgs::new(
+                    *module_id,
+                    db.clone(),
+                    new_module_config.version,
+                    modules_inits.clone(),
+                    peer_pubkey,
+                );
+                let inner = if *module_id == CONSENSUS_CTRL_MODULE_ID {
+                    let consensus = consensus.clone();
+                    (module_init.as_ref() as &dyn Any)
+                        .downcast_ref::<ConsensusCtrlModuleInit>()
+                        .whatever_context("Expected consensus control module at the core ID")?
+                        .init_with_timeout_callback(
+                            args,
+                            Some(Arc::new(move |millis| {
+                                consensus.set_base_timeout_millis(millis)
+                            })),
+                        )
+                        .await
+                } else {
+                    module_init.init(args).await
+                }
+                .whatever_context("Failed to setup module")?;
                 modules_write.insert(
                     *module_id,
                     DynModuleWithConfig {
                         config: new_module_config.clone(),
-                        inner: module_init
-                            .init(ModuleInitArgs::new(
-                                *module_id,
-                                db.clone(),
-                                new_module_config.version,
-                                modules_inits.clone(),
-                                peer_pubkey,
-                            ))
-                            .await
-                            .whatever_context("Failed to setup module")?,
+                        inner,
                     },
                 );
             }

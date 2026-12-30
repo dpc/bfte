@@ -41,6 +41,40 @@ mod version_votes;
 
 const MODULE_ID: ModuleId = ModuleId::new(1);
 
+#[tokio::test(flavor = "multi_thread")]
+async fn local_timeout_applies_without_items_and_survives_restart() {
+    let directory =
+        std::env::temp_dir().join(format!("bfte-timeout-{}", PeerSeckey::generate().pubkey()));
+    let path = directory.join("db");
+    let mut params = params();
+    params.init_core_module_cons_version = ConsensusVersion::new(0, 1);
+    let key = PeerSeckey::from([1; 32]);
+    let app = malformed_blocks::open_app(&path, &params, key, true).await;
+    assert_eq!(app.consensus.get_base_timeout_millis(), 200);
+    {
+        let modules = app.modules.read().await;
+        let ctrl = NodeApp::consensus_ctrl_module_expect_static(&modules);
+        ctrl.set_ui_value("base_timeout_millis", "321")
+            .await
+            .unwrap();
+        assert_eq!(
+            app.consensus.get_current_round_timeout().await.as_millis(),
+            321
+        );
+        assert!(
+            ctrl.set_ui_value("base_timeout_millis", "49")
+                .await
+                .is_err()
+        );
+        assert_eq!(app.consensus.get_base_timeout_millis(), 321);
+    }
+    drop(app);
+    let app = malformed_blocks::open_app(&path, &params, key, false).await;
+    assert_eq!(app.consensus.get_base_timeout_millis(), 321);
+    drop(app);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
 def_table! {
     /// Non-idempotent item and effect counts, plus the observed block round.
     restart_counts: u8 => (u32, u32, BlockRound)

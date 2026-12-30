@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use bfte_consensus_core::block::BlockRound;
@@ -38,6 +39,8 @@ pub struct ConsensusCtrlModule {
     pub(crate) propose_citems_rx: watch::Receiver<Vec<CItemRaw>>,
     pub(crate) propose_citems_tx: watch::Sender<Vec<CItemRaw>>,
     pub(crate) modules_inits: BTreeMap<ModuleKind, DynModuleInit>,
+    /// Apply committed timeout settings to the local round driver.
+    pub(crate) publish_timeout: Option<Arc<dyn Fn(u64) + Send + Sync>>,
 }
 
 impl ConsensusCtrlModule {
@@ -272,15 +275,19 @@ impl ConsensusCtrlModule {
             .await
     }
 
+    pub(crate) fn base_timeout_millis_dbtx<'s>(
+        dbtx: &impl ModuleReadableTransaction<'s>,
+    ) -> DbResult<u64> {
+        let tbl = dbtx.open_table(&tables::local_base_timeout_millis::TABLE)?;
+        Ok(tbl
+            .get(&())?
+            .map(|v| v.value())
+            .unwrap_or(DEFAULT_BASE_TIMEOUT_MILLIS))
+    }
+
     pub async fn get_base_timeout_millis(&self) -> u64 {
         self.db
-            .read_with_expect(|dbtx| {
-                let tbl = dbtx.open_table(&tables::local_base_timeout_millis::TABLE)?;
-                Ok(tbl
-                    .get(&())?
-                    .map(|v| v.value())
-                    .unwrap_or(DEFAULT_BASE_TIMEOUT_MILLIS))
-            })
+            .read_with_expect(|dbtx| Self::base_timeout_millis_dbtx(dbtx))
             .await
     }
 
@@ -295,6 +302,9 @@ impl ConsensusCtrlModule {
             .write_with_expect(|dbtx| {
                 let mut tbl = dbtx.open_table(&tables::local_base_timeout_millis::TABLE)?;
                 tbl.insert(&(), &millis)?;
+                if let Some(publish) = self.publish_timeout.clone() {
+                    dbtx.on_commit(move || publish(millis));
+                }
                 Ok(())
             })
             .await;
