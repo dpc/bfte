@@ -114,7 +114,7 @@ pub async fn run(
 
     match bind_ui {
         BindAddr::Tcp(addr) => {
-            let listener = get_tcp_listener(addr, true).await?;
+            let listener = get_tcp_listener(addr).await?;
             let listen_addr = listener
                 .local_addr()
                 .whatever_context("Failed to get local addr")?;
@@ -152,7 +152,8 @@ pub async fn run(
     Ok(())
 }
 
-pub async fn get_tcp_listener(bind_ui: SocketAddr, reuseport: bool) -> WhateverResult<TcpListener> {
+/// Take the inherited TCP listener, or bind a new one at the requested address.
+pub async fn get_tcp_listener(bind_ui: SocketAddr) -> WhateverResult<TcpListener> {
     if let Some(listener) = ListenFd::from_env()
         .take_tcp_listener(0)
         .whatever_context("Failed to take listenfd tcp listener")?
@@ -171,12 +172,10 @@ pub async fn get_tcp_listener(bind_ui: SocketAddr, reuseport: bool) -> WhateverR
         } else {
             TcpSocket::new_v6().whatever_context("Failed to get tcpv6 socket")?
         };
-        if reuseport {
-            #[cfg(unix)]
-            socket
-                .set_reuseport(true)
-                .whatever_context("Failed to set reuseport")?;
-        }
+        #[cfg(unix)]
+        socket
+            .set_reuseaddr(true)
+            .whatever_context("Failed to set reuseaddr")?;
         socket
             .set_nodelay(true)
             .whatever_context("Failed to set nodelay")?;
@@ -191,7 +190,19 @@ pub async fn get_tcp_listener(bind_ui: SocketAddr, reuseport: bool) -> WhateverR
         .whatever_context("Failed to listen on socket")
 }
 
+/// Take the inherited Unix listener, or bind without replacing the socket path.
 pub async fn get_unix_listener(path: &std::path::Path) -> WhateverResult<UnixListener> {
+    if let Some(listener) = ListenFd::from_env()
+        .take_unix_listener(0)
+        .whatever_context("Failed to take listenfd Unix listener")?
+    {
+        listener
+            .set_nonblocking(true)
+            .whatever_context("Failed to set socket to non-blocking")?;
+        return UnixListener::from_std(listener)
+            .whatever_context("Failed to convert listenfd listener");
+    }
+
     UnixListener::bind(path).whatever_context("Failed to bind Unix socket")
 }
 

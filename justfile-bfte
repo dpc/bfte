@@ -31,8 +31,9 @@ dev IDX="1" ARGS="run":
 	fi
 
 	if [ -n "${BFTE_DEV_UNIX_SOCKET:-}" ]; then
-		export systemfd_sock="tmp/$idx/ui.sock"
-		export BFTE_BIND_UI="tmp/$idx/ui.sock" # only the type must force unix socket
+		mkdir -p "tmp/$idx"
+		export systemfd_sock="unix::tmp/$idx/ui.sock"
+		export BFTE_BIND_UI="tmp/$idx/ui.sock"
 	else
 		export systemfd_sock="http::[::1]:$port"
 	fi
