@@ -23,23 +23,35 @@ fn peer_declared_allocations_are_rejected_before_payload_read() {
 
 #[test]
 fn message_limits_preserve_wire_format_and_reject_oversized_frames() {
-    let message = BlockPayloadRaw::from(vec![7; RPC_MESSAGE_BYTES_LIMIT - 32]);
+    let message = BlockPayloadRaw::from(vec![7; RPC_MESSAGE_BYTES_LIMIT - 5]);
     check_message_size(&message).unwrap();
     let bytes = bincode::encode_to_vec(&message, RPC_BINCODE_CONFIG).unwrap();
-    let legacy =
+    assert_eq!(bytes.len(), RPC_MESSAGE_BYTES_LIMIT);
+    let transport =
         bincode::encode_to_vec(&message, iroh_dpc_rpc::bincode::STD_BINCODE_CONFIG).unwrap();
-    assert_eq!(bytes, legacy);
+    assert_eq!(bytes, transport);
     assert_eq!(decode_message::<BlockPayloadRaw>(&bytes).unwrap(), message);
-    let mut trailing = bytes;
-    trailing.push(0);
-    assert!(decode_message::<BlockPayloadRaw>(&trailing).is_err());
-    let oversized = vec![0_u8; RPC_MESSAGE_BYTES_LIMIT + 1];
+
+    let oversized = BlockPayloadRaw::from(vec![7; RPC_MESSAGE_BYTES_LIMIT - 4]);
+    let bytes = bincode::encode_to_vec(&oversized, RPC_BINCODE_CONFIG).unwrap();
+    assert_eq!(bytes.len(), RPC_MESSAGE_BYTES_LIMIT + 1);
     assert!(matches!(
         check_message_size(&oversized),
         Err(RpcWriteError::WriteLen { .. })
     ));
     assert!(matches!(
-        decode_message::<BlockPayloadRaw>(&oversized),
+        decode_message::<BlockPayloadRaw>(&bytes),
         Err(RpcReadError::ReadLen { .. })
+    ));
+}
+
+#[test]
+fn trailing_bytes_are_rejected_below_the_frame_limit() {
+    let message = BlockPayloadRaw::from(vec![7]);
+    let mut bytes = bincode::encode_to_vec(&message, RPC_BINCODE_CONFIG).unwrap();
+    bytes.push(0);
+    assert!(matches!(
+        decode_message::<BlockPayloadRaw>(&bytes),
+        Err(RpcReadError::Decoding { .. })
     ));
 }
