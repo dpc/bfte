@@ -1,9 +1,10 @@
-//! One real block per round. Validate each occurrence against the original
-//! header before projecting it to X<round>. The harness consumes activated
-//! outputs immediately; an event includes these application acknowledgements.
+//! One real block per round. Validate each header before projecting it to
+//! X<round> or D<round>. The harness consumes activated outputs immediately;
+//! an event includes these application acknowledgements.
 use std::path::PathBuf;
 
 use bfte_consensus_core::block::{BlockHeader, BlockRound};
+use bfte_consensus_core::consensus_params::ConsensusParams;
 use bfte_consensus_core::msg::WaitNotarizedBlockResponse;
 use serde_json::{Value, json};
 
@@ -23,6 +24,8 @@ pub enum Action<'a> {
 pub struct Trace {
     /// Schedule name, unique within this invocation.
     case: String,
+    /// Fixed consensus parameters defining the canonical dummy headers.
+    params: ConsensusParams,
     /// Only real blocks have payloads and parents.
     blocks: Vec<BlockHeader>,
     /// Ordered core transaction groups.
@@ -33,6 +36,7 @@ impl Trace {
     fn id(&self, block: BlockHeader) -> String {
         let r = block.round.to_number();
         if block.is_dummy() {
+            assert_eq!(block, BlockHeader::new_dummy(block.round, &self.params));
             format!("D{r}")
         } else {
             assert!(self.blocks.contains(&block));
@@ -65,6 +69,7 @@ impl Harness {
         if std::env::var_os("BFTE_ADVERSARIAL_DIR").is_some() {
             self.trace = Some(Trace {
                 case,
+                params: self.params.clone(),
                 blocks: vec![],
                 rows: vec![],
             });
