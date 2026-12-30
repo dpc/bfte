@@ -34,13 +34,15 @@ snapshots until application processing or explicit local replacement changes the
 An item that does not fit the remaining block space is deferred; an individually
 unfit legacy item is skipped without deleting it.
 
-The driver retains its existing source priority: pending transactions can trigger
-a proposal first; otherwise it takes the first module with eligible work (module
-ID order for ready snapshots, then watch updates). Within a snapshot, it scans in
-order and skips items that do not fit. There is no strict FIFO or bounded-latency
-fairness guarantee. A snapshot containing only unfit items waits for changes and
-does not prevent another module from proposing. Existing empty-block triggers
-for finality and scheduled parameter changes still apply.
+When the leader polls, it takes the first eligible module snapshot that is
+ready (modules in ID order, then watch updates) before appending queued
+transactions.
+Transactions need not wait for modules or for the application to acknowledge
+finality, but sustained module work can defer them. Within a snapshot, the
+leader scans items in order and skips any that do not fit. The leader guarantees
+neither strict FIFO order nor bounded latency. A snapshot with no items that fit
+waits for changes without blocking proposals from other modules. The existing
+empty-block triggers for finality and scheduled parameter changes still apply.
 
 The proposal payload budget reserves the largest supported 255-peer certificate,
 including all signatures and the complete history response wrapper, inside the

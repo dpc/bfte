@@ -1,4 +1,5 @@
 use std::pin::pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bfte_consensus::consensus::Consensus;
@@ -6,15 +7,18 @@ use bfte_consensus_core::block::{BlockHeader, BlockPayloadRaw, BlockRound};
 use bfte_consensus_core::citem::transaction::{
     Transaction, TransactionSignature, TransactionUnsigned,
 };
-use bfte_consensus_core::citem::{InputRaw, ModuleDyn};
+use bfte_consensus_core::citem::{CItem, CItemRaw, InputRaw, ModuleDyn};
 use bfte_consensus_core::consensus_params::ConsensusParams;
-use bfte_consensus_core::module::ModuleId;
+use bfte_consensus_core::module::{ModuleId, ModuleKind};
 use bfte_consensus_core::msg::WaitNotarizedBlockResponse;
 use bfte_consensus_core::peer::{PeerIdx, PeerSeckey};
-use bfte_consensus_core::proposal::PROPOSAL_PAYLOAD_BYTES_LIMIT;
+use bfte_consensus_core::proposal::{PROPOSAL_PAYLOAD_BYTES_LIMIT, select_citems};
 use bfte_consensus_core::signed::{Notarized, Signable as _};
 use bfte_consensus_core::timestamp::Timestamp;
+use bfte_consensus_core::ver::ConsensusVersion;
 use bfte_db::Database;
+use bfte_module::module::config::ModuleConfig;
+use bfte_module::module::{DynModuleWithConfig, IModule};
 use bfte_node_shared_modules::SharedModules;
 use tokio::sync::watch;
 use tokio::time::timeout;
@@ -24,8 +28,8 @@ use super::RoundDemand;
 struct Fixture {
     /// Production timeout and proposal waits.
     demand: RoundDemand,
-    /// Keep the empty module registry alive.
-    _modules: SharedModules,
+    /// Local proposal sources.
+    modules: SharedModules,
     /// Simulated application acknowledgments.
     ack: watch::Sender<BlockRound>,
     /// Local transaction snapshots.
@@ -51,7 +55,7 @@ impl Fixture {
                 ack: ack_rx,
                 transactions: tx_rx,
             },
-            _modules: modules,
+            modules,
             ack,
             transactions,
         }
@@ -191,4 +195,52 @@ async fn round_pacing_stops_at_exclusive_committee_limit() {
     f.ack.send_replace(BlockRound::ZERO.next_expect());
     timeout(Duration::from_secs(1), blocked).await.unwrap();
     assert!(next.as_mut().poll(&mut cx).is_pending());
+}
+
+struct ReadyModule;
+
+#[async_trait::async_trait]
+impl IModule for ReadyModule {
+    async fn propose_citems_rx(&self) -> Option<watch::Receiver<Vec<CItemRaw>>> {
+        Some(watch::channel(vec![CItemRaw(vec![42; 600_000].into())]).1)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn queued_transactions_use_space_after_ready_module_items() {
+    let f = Fixture::new().await;
+    let round = BlockRound::ZERO;
+    f.transactions.send_replace(vec![transaction(1)]);
+    let proposal = || async {
+        let items = timeout(
+            Duration::from_secs(1),
+            f.demand.wait_for_proposal_items(round),
+        )
+        .await
+        .unwrap();
+        select_citems(items)
+    };
+    assert!(matches!(
+        proposal().await.as_slice(),
+        [CItem::Transaction(_)]
+    ));
+
+    f.modules.write().await.insert(
+        ModuleId::new(1),
+        DynModuleWithConfig {
+            config: ModuleConfig {
+                kind: ModuleKind::new(1),
+                version: ConsensusVersion::new(0, 0),
+            },
+            inner: Arc::new(ReadyModule),
+        },
+    );
+    assert!(matches!(
+        proposal().await.as_slice(),
+        [CItem::PeerCItem(_), CItem::Transaction(_)]
+    ));
+
+    f.transactions.send_replace(vec![transaction(600_000)]);
+    assert!(matches!(proposal().await.as_slice(), [CItem::PeerCItem(_)]));
+    assert_eq!(f.transactions.borrow().len(), 1);
 }

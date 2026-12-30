@@ -743,6 +743,7 @@ dependencies = [
  "bfte-db",
  "bfte-derive-secret",
  "bfte-invite",
+ "bfte-module",
  "bfte-node-app-core",
  "bfte-node-core",
  "bfte-node-shared-modules",

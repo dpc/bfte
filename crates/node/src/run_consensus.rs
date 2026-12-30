@@ -514,15 +514,9 @@ impl Node {
         cur_round: BlockRound,
         our_peer_idx: PeerIdx,
     ) -> RoundEvent {
-        let mut pending_citems = RoundDemand::new(&self)
-            .wait_for_round_demand(cur_round)
+        let pending_citems = RoundDemand::new(&self)
+            .wait_for_proposal_items(cur_round)
             .await;
-        pending_citems.extend(
-            self.pending_transactions_rx
-                .borrow()
-                .iter()
-                .map(|tx| CItem::Transaction(tx.to_owned())),
-        );
 
         debug!(target: LOG_TARGET, %cur_round, items = %pending_citems.len(), "Building new block proposal");
         let (block, payload) = self.generate_proposal(cur_round, &pending_citems).await;

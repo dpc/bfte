@@ -55,6 +55,19 @@ impl RoundDemand {
         }
     }
 
+    /// Pack ready module work ahead of pending transactions on the leader.
+    pub(super) async fn wait_for_proposal_items(&self, round: BlockRound) -> Vec<CItem> {
+        let mut items = self.wait_for_round_demand(round).await;
+        items.extend(
+            self.transactions
+                .borrow()
+                .iter()
+                .cloned()
+                .map(CItem::Transaction),
+        );
+        items
+    }
+
     /// Return fresh module items if they triggered demand. Only the leader
     /// needs to append the pending transaction snapshot and pack the block.
     pub(super) async fn wait_for_round_demand(&self, round: BlockRound) -> Vec<CItem> {
@@ -66,19 +79,13 @@ impl RoundDemand {
                 .any(|tx| check_citem(&CItem::Transaction(tx.clone())).is_ok())
         };
         loop {
-            if eligible(&transactions.borrow_and_update()) {
-                return vec![];
-            }
             finality.mark_unchanged();
             let module_finality = finality.clone();
             tokio::select! {
                 biased;
                 Ok(()) = finality.changed() => continue,
                 items = self.modules.wait_fresh_consensus_proposal(module_finality, self.ack.clone()) => return items,
-                Ok(_) = async {
-                    transactions.changed().await?;
-                    transactions.wait_for(|txs| eligible(txs)).await
-                } => return vec![],
+                Ok(_) = transactions.wait_for(|txs| eligible(txs)) => return vec![],
                 _ = async {
                     sleep(Duration::from_millis(1)).await;
                     if round <= *self_vote.borrow() {
