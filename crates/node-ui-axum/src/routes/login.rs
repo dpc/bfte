@@ -36,22 +36,14 @@ pub async fn post(
     session: Session,
     Form(form): Form<Input>,
 ) -> RequestResult<Response> {
-    let cur_pass_is_temporary = state.is_ui_password_temporary();
-
-    if cur_pass_is_temporary {
+    if state.is_ui_password_temporary() {
         let temp_pass = form
             .temporary
             .whatever_context("temporary password missing")
             .context(OtherSnafu)?;
-        if UiState::pass_hash(&temp_pass) != state.ui_pass_hash() {
-            return WrongPasswordSnafu.fail()?;
-        }
-
-        state.change_ui_pass(&form.password).await;
-    } else {
-        if UiState::pass_hash(&form.password) != *state.ui_pass_hash.read().unwrap() {
-            return WrongPasswordSnafu.fail()?;
-        }
+        state.enroll_ui_pass(&temp_pass, &form.password).await?;
+    } else if UiState::pass_hash(&form.password) != state.ui_pass_hash() {
+        return WrongPasswordSnafu.fail()?;
     }
 
     session

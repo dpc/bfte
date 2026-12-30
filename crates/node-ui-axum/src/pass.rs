@@ -6,6 +6,7 @@ use rand::Rng as _;
 use rand::distributions::Alphanumeric;
 use tracing::info;
 
+use crate::error::{RequestResult, WrongPasswordSnafu};
 use crate::{LOG_TARGET, UiState, tables};
 
 #[cfg(test)]
@@ -32,33 +33,37 @@ impl UiState {
         .map(|r| r.hash)
     }
 
-    pub(crate) async fn change_ui_pass_db_static(db: &Database, pass: &str) -> PassHash {
+    /// Enroll a permanent password once, using the current temporary
+    /// credential.
+    pub(crate) async fn enroll_ui_pass(&self, temporary: &str, pass: &str) -> RequestResult<()> {
+        let _enrollment = self.ui_pass_enrollment.lock().await;
+        if !self.is_ui_password_temporary() || Self::pass_hash(temporary) != self.ui_pass_hash() {
+            return WrongPasswordSnafu.fail()?;
+        }
+
         let hash = Self::pass_hash(pass);
-        db.write_with_expect(|ctx| {
-            let mut tbl = ctx.open_table(&tables::ui_pass_hash::TABLE)?;
-            tbl.insert(
-                &(),
-                &tables::UiPassRecord {
-                    hash,
-                    salt: PassSalt(Default::default()),
-                },
-            )?;
-            Ok(())
-        })
-        .await;
-        hash
-    }
+        self.db
+            .write_with_expect(|ctx| {
+                let mut tbl = ctx.open_table(&tables::ui_pass_hash::TABLE)?;
+                tbl.insert(
+                    &(),
+                    &tables::UiPassRecord {
+                        hash,
+                        salt: PassSalt(Default::default()),
+                    },
+                )?;
+                Ok(())
+            })
+            .await;
 
-    pub(crate) async fn change_ui_pass(&self, pass: &str) {
-        let pass_hash = Self::change_ui_pass_db_static(&self.db, pass).await;
-
-        *self.ui_pass_hash.write().expect("Locking failed") = pass_hash;
+        *self.ui_pass_hash.write().expect("Locking failed") = hash;
         self.ui_pass_is_temporary.store(false, Ordering::SeqCst);
 
         info!(
             target: LOG_TARGET,
             "UI password changed"
         );
+        Ok(())
     }
 
     /// Get UI password hash, generating a temporary password if none exists

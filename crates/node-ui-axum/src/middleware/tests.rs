@@ -329,7 +329,14 @@ async fn forced_passwords_ignore_edge_whitespace_without_persisting() {
 async fn password_change_uses_normalized_hash() {
     let db = Arc::new(Database::new_in_memory().await.unwrap());
     let state = state(Arc::clone(&db), None).await;
-    state.change_ui_pass("\u{2003} two words \t").await;
+    *state.ui_pass_hash.write().unwrap() = UiState::pass_hash("Temporary1");
+    let response = fresh_login(
+        &router_with_state(Arc::clone(&state)),
+        "\u{2003} two words \t",
+        Some("Temporary1"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
     assert!(state.ui_pass_hash() == UiState::pass_hash("two words"));
     assert!(state.ui_pass_hash() != UiState::pass_hash("twowords"));
     assert!(UiState::pass_hash("two words") != UiState::pass_hash("two  words"));

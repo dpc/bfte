@@ -12,7 +12,7 @@ impl UiState {
     }
 
     pub(crate) fn is_ui_password_temporary(&self) -> bool {
-        self.ui_pass_is_temporary.load(atomic::Ordering::Relaxed)
+        self.ui_pass_is_temporary.load(atomic::Ordering::Acquire)
     }
 
     pub(crate) fn ui_pass_hash(&self) -> PassHash {

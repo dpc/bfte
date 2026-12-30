@@ -33,6 +33,8 @@ pub(crate) struct UiState {
     pub(crate) db_path: Option<PathBuf>,
     pub(crate) ui_pass_hash: Arc<std::sync::RwLock<PassHash>>,
     pub(crate) ui_pass_is_temporary: Arc<AtomicBool>,
+    /// Serializes initial enrollment through persistence and publication.
+    pub(crate) ui_pass_enrollment: Arc<tokio::sync::Mutex<()>>,
 }
 
 pub(crate) type ArcUiState = Arc<UiState>;
@@ -60,6 +62,7 @@ impl UiState {
             pending_root_secret: Arc::new(std::sync::Mutex::new(root_secret)),
             ui_pass_hash: Arc::new(std::sync::RwLock::new(ui_pass_hash)),
             ui_pass_is_temporary: Arc::new(AtomicBool::new(ui_pass_is_temporary)),
+            ui_pass_enrollment: Arc::new(tokio::sync::Mutex::new(())),
             db,
             db_path,
             modules_inits,

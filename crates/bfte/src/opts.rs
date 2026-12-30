@@ -15,7 +15,7 @@ pub(crate) struct Opts {
     #[arg(long, env = "BFTE_EPHEMERAL", global = true)]
     pub ephemeral: bool,
 
-    /// Force UI password (will be persisted as the new UI password)
+    /// Override the UI password for this run only. The override is not saved.
     #[arg(long, env = "BFTE_FORCE_UI_PASSWORD", global = true)]
     pub force_ui_password: Option<String>,
 
