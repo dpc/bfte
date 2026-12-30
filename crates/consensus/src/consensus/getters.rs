@@ -396,16 +396,15 @@ impl Consensus {
             .read_with_expect(|ctx| ctx.get_consensus_params(round))
             .await
     }
+    /// Return the finalized real block at this exact round, if one exists.
     pub async fn get_finalized_block(&self, round: BlockRound) -> Option<Notarized<BlockHeader>> {
-        let round_next = round.next()?;
-
         let block = self
             .db
             .read_with_expect(|ctx| {
                 if ctx.get_finality_consensus()?.unwrap_or_default() <= round {
                     return Ok(None);
                 }
-                let Some(block) = ctx.get_prev_notarized_block(round_next)? else {
+                let Some(block) = ctx.get_notarized_block(round)? else {
                     return Ok(None);
                 };
 

@@ -152,6 +152,38 @@ async fn notarize(node: &Consensus, keys: &[PeerSeckey]) -> BoxedErrorResult<Blo
     Ok(block)
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn finalized_block_lookup_does_not_cross_dummy_rounds() -> BoxedErrorResult<()> {
+    let fixture = Fixture::new(1);
+    let node = fixture.node(None).await?;
+    let first = notarize(&node, &fixture.keys).await?;
+    let skipped = first.round.next_expect();
+    let dummy = BlockHeader::new_dummy(skipped, &fixture.params);
+    node.process_notarized_block_response(PeerIdx::MIN, fixture.certified_block(dummy))
+        .await?;
+    let last = notarize(&node, &fixture.keys).await?;
+    assert_eq!(first.round, BlockRound::ZERO);
+    assert_eq!(last.round, skipped.next_expect());
+    node.process_finality_vote_update_response(
+        fixture.keys[0].pubkey(),
+        proof(fixture.certificate(last.round)),
+    )
+    .await?;
+    assert_eq!(
+        node.get_finality_consensus().await,
+        Some(last.round.next_expect())
+    );
+
+    for block in [first, last] {
+        assert_eq!(
+            node.get_finalized_block(block.round).await.unwrap().inner,
+            block
+        );
+    }
+    assert!(node.get_finalized_block(skipped).await.is_none());
+    Ok(())
+}
+
 /// A proposal must leave room for certification and the history response tag.
 /// This is a pre-vote rule, not a reason to discard existing certificates.
 #[tokio::test(flavor = "multi_thread")]
