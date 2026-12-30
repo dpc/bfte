@@ -5,11 +5,12 @@
 //! payload size on proposal admission, not when importing certified history.
 
 use std::borrow::Borrow;
+use std::mem::size_of;
 
 use snafu::Snafu;
 
-use crate::bincode::{RPC_MESSAGE_BYTES_LIMIT, rpc_encoded_len};
-use crate::citem::{CItem, CItemRaw, ModuleDyn};
+use crate::bincode::{RPC_MESSAGE_BYTES_LIMIT, STANDARD_LIMIT_16M, rpc_encoded_len};
+use crate::citem::{CItem, CItemRaw, InputRaw, ModuleDyn, OutputRaw};
 use crate::module::ModuleId;
 use crate::num_peers::MAX_PEERS;
 
@@ -30,6 +31,30 @@ pub const PROPOSAL_PAYLOAD_BYTES_LIMIT: usize =
         Some(limit) if 0 < limit => limit,
         _ => panic!("Block RPC overhead leaves no payload capacity"),
     };
+
+/// Cap local packing before bincode's outer item slots can exhaust its
+/// decoder budget. This is not a validity rule for received payloads.
+const MAX_PROPOSAL_ITEMS: usize = 65_536;
+
+// Bincode claims container slots up front, then releases each slot before
+// decoding its value. Budget one outer slot per item (covering its fixed
+// fields), at least three wire bytes per item, and a multiplier on the
+// remaining bytes for nested slots (at least two wire bytes each) and decoded
+// fields. The length prefixes and module IDs can each claim up to eight bytes
+// from a single wire byte. Revisit this bound when the payload shape changes.
+const _: () = {
+    let input = size_of::<ModuleDyn<InputRaw>>();
+    let output = size_of::<ModuleDyn<OutputRaw>>();
+    let nested = if input > output { input } else { output };
+    let ratio = if nested > 24 { nested.div_ceil(2) } else { 12 };
+    let slot = size_of::<CItem>();
+    assert!(slot >= 3 * ratio);
+    assert!(
+        8 + MAX_PROPOSAL_ITEMS * slot
+            + ratio * (PROPOSAL_PAYLOAD_BYTES_LIMIT - 3 * MAX_PROPOSAL_ITEMS)
+            <= STANDARD_LIMIT_16M
+    );
+};
 
 /// A local item cannot fit even in an otherwise empty proposal.
 #[derive(Debug, Snafu)]
@@ -61,6 +86,7 @@ pub fn check_module_citem(citem: &CItemRaw) -> Result<(), ProposalItemTooLarge> 
 
 /// Select an order-preserving subset without consuming or acknowledging pending
 /// work. Skip items that do not fit; never split a transaction or raw item.
+/// Defer remaining items once the local packing count limit is reached.
 pub fn select_citems<T: Borrow<CItem>>(items: impl IntoIterator<Item = T>) -> Vec<T> {
     let mut selected = Vec::new();
     let mut item_bytes = 0usize;
@@ -75,6 +101,9 @@ pub fn select_citems<T: Borrow<CItem>>(items: impl IntoIterator<Item = T>) -> Ve
         {
             item_bytes = next_bytes;
             selected.push(item);
+            if selected.len() == MAX_PROPOSAL_ITEMS {
+                break;
+            }
         }
     }
     selected

@@ -79,23 +79,117 @@ fn packing_preserves_order_and_defers_without_mutation() {
 }
 
 #[test]
-fn vector_prefix_and_single_item_admission_boundaries() {
+fn single_item_admission_boundary() {
     let empty_item_bytes = rpc_encoded_len(&item(0));
     let overhead = empty_item_bytes + 4 + 1;
     let max_raw = PROPOSAL_PAYLOAD_BYTES_LIMIT - overhead;
     assert!(check_citem(&item(max_raw)).is_ok());
     assert!(check_citem(&item(max_raw + 1)).is_err());
-    for count in [250, 251, 65535, 65536] {
-        let items: Vec<_> = (0..count).map(|_| item(0)).collect();
-        let selected = select_citems(&items);
+}
+
+#[test]
+fn vector_prefix_growth_counts_against_payload_budget() {
+    let len = |items: &[&CItem]| {
+        bincode::encode_to_vec(items, CONSENSUS_BINCODE_CONFIG)
+            .unwrap()
+            .len()
+    };
+    for count in [251, 65_536] {
+        let empty = item(0);
+        let mut items = vec![&empty; count];
+        let baseline = item(65_536);
+        items[count - 1] = &baseline;
+        let full_size = 65_536 + PROPOSAL_PAYLOAD_BYTES_LIMIT - len(&items);
+
+        let full = item(full_size);
+        items[count - 1] = &full;
+        let selected = select_citems(items.iter().copied());
         assert_eq!(selected.len(), count);
-        assert!(
-            bincode::encode_to_vec(&selected, CONSENSUS_BINCODE_CONFIG)
-                .unwrap()
-                .len()
-                <= PROPOSAL_PAYLOAD_BYTES_LIMIT
-        );
+        assert_eq!(len(&selected), PROPOSAL_PAYLOAD_BYTES_LIMIT);
+
+        let too_large = item(full_size + 1);
+        items[count - 1] = &too_large;
+        assert_eq!(len(&items), PROPOSAL_PAYLOAD_BYTES_LIMIT + 1);
+        let selected = select_citems(items.iter().copied());
+        assert_eq!(selected.len(), count - 1);
+        assert!(selected.iter().all(|item| std::ptr::eq(*item, &empty)));
     }
+}
+
+fn compact_peer() -> CItem {
+    CItem::PeerCItem(ModuleDyn::new(
+        ModuleId::new(1),
+        CItemRaw(Default::default()),
+    ))
+}
+
+fn compact_transaction(inputs: usize, last_input_bytes: usize) -> CItem {
+    let mut inputs = vec![ModuleDyn::new(ModuleId::new(1), InputRaw(Default::default())); inputs];
+    *inputs.last_mut().unwrap() = ModuleDyn::new(
+        ModuleId::new(1),
+        InputRaw(vec![42; last_input_bytes].into()),
+    );
+    CItem::Transaction(Transaction {
+        inner: TransactionUnsigned {
+            nonce: Default::default(),
+            inputs,
+            outputs: vec![],
+        },
+        signature: TransactionSignature::ZERO,
+    })
+}
+
+#[test]
+fn compact_batches_defer_by_count_not_wire_size() {
+    let pending: Vec<_> = (0..230_000).map(|_| compact_peer()).collect();
+    assert!(rpc_encoded_len(&pending) < PROPOSAL_PAYLOAD_BYTES_LIMIT);
+    let selected = select_citems(pending);
+    assert_eq!(selected.len(), 65_536);
+    let decoded = BlockPayloadRaw::encode_citems(&selected)
+        .decode_citems()
+        .unwrap();
+    assert_eq!(decoded.len(), selected.len());
+}
+
+#[test]
+fn mixed_batches_decode_with_nested_transactions_in_either_order() {
+    for tx_idx in [0, 65_535] {
+        let mut pending: Vec<_> = (0..100_000).map(|_| compact_peer()).collect();
+        pending.insert(tx_idx, compact_transaction(340_000, 0));
+        assert!(rpc_encoded_len(&pending) < PROPOSAL_PAYLOAD_BYTES_LIMIT);
+        let selected = select_citems(pending);
+        assert_eq!(selected.len(), 65_536);
+        let decoded = BlockPayloadRaw::encode_citems(&selected)
+            .decode_citems()
+            .unwrap();
+        assert_eq!(decoded.len(), selected.len());
+        for (idx, item) in decoded.iter().enumerate() {
+            match item {
+                CItem::Transaction(tx) => {
+                    assert_eq!(idx, tx_idx);
+                    assert_eq!(tx.inputs.len(), 340_000);
+                }
+                CItem::PeerCItem(_) => assert_ne!(idx, tx_idx),
+            }
+        }
+    }
+}
+
+#[test]
+fn compact_transaction_at_wire_limit_still_fits() {
+    let overhead = rpc_encoded_len(&compact_transaction(65_536, 0)) + 1 - 2 * 65_536;
+    let budget = PROPOSAL_PAYLOAD_BYTES_LIMIT - overhead;
+    let tx = compact_transaction(budget / 2, budget % 2);
+    assert!(check_citem(&tx).is_ok());
+    let selected = select_citems([tx, compact_peer()]);
+    assert_eq!(selected.len(), 1);
+    let payload = BlockPayloadRaw::encode_citems(&selected);
+    assert_eq!(payload.as_inner_slice().len(), PROPOSAL_PAYLOAD_BYTES_LIMIT);
+    let decoded = payload.decode_citems().unwrap();
+    let [CItem::Transaction(tx)] = &*decoded else {
+        panic!("expected an intact transaction");
+    };
+    assert_eq!(tx.inputs.len(), budget / 2);
 }
 
 #[test]
