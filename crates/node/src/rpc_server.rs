@@ -160,13 +160,13 @@ impl RpcServer {
                 whatever2!("Not available").boxed()?;
             }
 
-            trace!(target: LOG_TARGET, "Waiting for more votes");
-            new_votes_rx
-                .changed()
-                .await
-                .whatever_context::<_, Whatever>("Shutting down")
-                .boxed()?;
-            trace!(target: LOG_TARGET, "Got more votes");
+            trace!(target: LOG_TARGET, "Waiting for more rounds or votes");
+            tokio::select! {
+                result = cur_round_rx.changed() => result,
+                result = new_votes_rx.changed() => result,
+            }
+            .whatever_boxed_context("Shutting down")?;
+            trace!(target: LOG_TARGET, "Got more rounds or votes");
         };
 
         send.write_message_bounded::<WaitVoteResponse>(&resp)

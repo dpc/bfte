@@ -181,7 +181,7 @@ impl ClientRpcExt for iroh::endpoint::Connection {
         let resp: WaitFinalityVoteResponse = self
             .make_request_response_bincode(RPC_ID_WAIT_FINALITY_VOTE, request)
             .await
-            .whatever_context("Failed request get_peer_address")?;
+            .whatever_context("Failed wait finality vote request")?;
 
         for vote in &resp.updates {
             vote.verify_sig_peer_pubkey(federation_id, peer_pubkey)
