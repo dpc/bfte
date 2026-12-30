@@ -1,10 +1,24 @@
-use super::PeerSet;
+use super::{InvalidPeerSet, PeerSet};
 use crate::bincode::CONSENSUS_BINCODE_CONFIG;
 use crate::block::BlockHeader;
 use crate::consensus_params::ConsensusParams;
 use crate::num_peers::MAX_PEERS;
-use crate::peer::{PeerIdx, PeerSeckey};
+use crate::peer::{PeerIdx, PeerPubkey, PeerSeckey};
 use crate::signed::{InvalidNotarizationError, Notarized, Signable as _};
+
+#[test]
+fn unusable_committee_keys_are_rejected_at_construction_and_decode() {
+    for key in [PeerPubkey::from_bytes([2; 32]), PeerPubkey::ZERO] {
+        assert!(matches!(
+            PeerSet::new([key]),
+            Err(InvalidPeerSet::InvalidKey { key: rejected, .. }) if rejected == key
+        ));
+        let bytes = bincode::encode_to_vec([key].as_slice(), CONSENSUS_BINCODE_CONFIG).unwrap();
+        assert!(
+            bincode::decode_from_slice::<PeerSet, _>(&bytes, CONSENSUS_BINCODE_CONFIG).is_err()
+        );
+    }
+}
 
 #[test]
 fn canonical_committee_for_every_supported_size() {

@@ -19,6 +19,42 @@ use crate::module::ConsensusCtrlModule;
 use crate::tables;
 
 #[tokio::test(flavor = "multi_thread")]
+async fn unusable_add_peer_votes_leave_membership_and_votes_unchanged() -> BoxedErrorResult<()> {
+    let setup = TestSetup::bootstrap_single_peer().await?;
+    let core = setup.core_module();
+    let initial = core.get_peer_set().await;
+    let valid = PeerSeckey::generate().pubkey();
+    core.set_pending_add_peer_vote(valid).await?;
+    let before_votes = core.get_add_peer_votes().await;
+
+    for key in [PeerPubkey::from_bytes([2; 32]), PeerPubkey::ZERO] {
+        assert!(core.set_pending_add_peer_vote(key).await.is_err());
+        core.db
+            .write_with_expect(|dbtx| {
+                let result = setup.module.process_citem(
+                    dbtx,
+                    BlockRound::ZERO,
+                    setup.peer_pubkey,
+                    &initial,
+                    &ConsensusCtrlCitem::VoteAddPeer(key).encode_to_raw(),
+                );
+                assert!(result.is_err());
+                assert_eq!(
+                    dbtx.open_table(&tables::pending_add_peer_vote::TABLE)?
+                        .get(&())?
+                        .map(|v| v.value()),
+                    Some(valid)
+                );
+                Ok(())
+            })
+            .await;
+        assert_eq!(core.get_peer_set().await, initial);
+        assert_eq!(core.get_add_peer_votes().await, before_votes);
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn decisive_add_vote_checks_capacity_without_changing_state() -> BoxedErrorResult<()> {
     for count in [MAX_PEERS - 1, MAX_PEERS] {
         let peers: Vec<_> = (0..count)

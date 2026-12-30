@@ -3,7 +3,8 @@ use std::sync::Arc;
 use bfte_consensus::consensus::{Consensus, OpenError};
 use bfte_consensus_core::block::BlockRound;
 use bfte_consensus_core::num_peers::MAX_PEERS;
-use bfte_consensus_core::peer::PeerSeckey;
+use bfte_consensus_core::peer::{PeerPubkey, PeerSeckey};
+use bfte_consensus_core::peer_set::InvalidPeerSet;
 use bfte_consensus_core::ver::ConsensusVersion;
 use bfte_db::Database;
 use bfte_derive_secret::DeriveableSecret;
@@ -11,6 +12,32 @@ use bfte_derive_secret::DeriveableSecret;
 use crate::Node;
 use crate::derive_secret_ext::DeriveSecretExt as _;
 use crate::node::NodeInitError;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unusable_extra_peer_leaves_genesis_uninitialized() {
+    let secret = DeriveableSecret::generate();
+    let db = Arc::new(Database::new_in_memory().await.unwrap());
+    let version = ConsensusVersion::new(1, 0);
+    for key in [PeerPubkey::from_bytes([2; 32]), PeerPubkey::ZERO] {
+        assert!(matches!(
+            Node::consensus_init_static(db.clone(), secret, vec![key], version).await,
+            Err(NodeInitError::InvalidCommittee {
+                source: InvalidPeerSet::InvalidKey { key: rejected, .. }
+            }) if rejected == key
+        ));
+        assert!(matches!(
+            Consensus::open(db.clone()).await,
+            Err(OpenError::NotInitialized)
+        ));
+    }
+    let valid = PeerSeckey::generate().pubkey();
+    let consensus = Node::consensus_init_static(db, secret, vec![valid], version)
+        .await
+        .unwrap();
+    let peers = consensus.get_consensus_params(BlockRound::ZERO).await.peers;
+    assert_eq!(peers.len(), 2);
+    assert!(peers.contains(&valid));
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn initial_capacity_includes_local_peer_and_extras() {

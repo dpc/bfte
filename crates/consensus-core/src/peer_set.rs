@@ -5,9 +5,9 @@ use bincode::{Decode, Encode};
 use serde::{Deserialize, Serialize};
 
 use crate::num_peers::{NumPeers, ToNumPeers, TooManyPeers};
-use crate::peer::PeerPubkey;
+use crate::peer::{InvalidPubkeyError, PeerPubkey};
 
-/// A nonempty committee in strictly increasing public-key order.
+/// A nonempty committee of usable voting keys in strictly increasing order.
 #[derive(Debug, Clone, Encode, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Vec<PeerPubkey>")]
 pub struct PeerSet(Vec<PeerPubkey>);
@@ -21,6 +21,11 @@ pub enum InvalidPeerSet {
     Noncanonical,
     #[snafu(transparent)]
     Capacity { source: TooManyPeers },
+    #[snafu(display("Cannot use peer {key} as a committee voting key"))]
+    InvalidKey {
+        key: PeerPubkey,
+        source: InvalidPubkeyError,
+    },
 }
 
 /// Validate the original order without changing signed or persisted data.
@@ -34,6 +39,10 @@ impl TryFrom<Vec<PeerPubkey>> for PeerSet {
         NumPeers::check_capacity(keys.len())?;
         if !keys.is_sorted_by(|a, b| a < b) {
             return Err(InvalidPeerSet::Noncanonical);
+        }
+        for &key in &keys {
+            key.check_committee_key()
+                .map_err(|source| InvalidPeerSet::InvalidKey { key, source })?;
         }
         Ok(Self(keys))
     }

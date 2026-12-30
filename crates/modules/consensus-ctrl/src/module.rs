@@ -93,10 +93,13 @@ impl ConsensusCtrlModule {
 
     fn get_peer_set_dbtx<'s>(dbtx: &impl ModuleReadableTransaction<'s>) -> DbResult<PeerSet> {
         Ok(PeerSet::new(Self::peer_keys(dbtx)?)
-            .expect("Initialized membership must be nonempty and within capacity"))
+            .expect("Initialized membership must be a valid committee"))
     }
 
     pub async fn set_pending_add_peer_vote(&self, peer_to_add: PeerPubkey) -> WhateverResult<()> {
+        peer_to_add
+            .check_committee_key()
+            .whatever_context("Cannot add peer: invalid committee voting key")?;
         let peer_already_exists = self
             .db
             .read_with_expect(|dbtx| {
@@ -522,6 +525,10 @@ impl ConsensusCtrlModule {
         peer_set: &PeerSet,
         peer_to_add: PeerPubkey,
     ) -> DbTxResult<Vec<CItemEffect>, Whatever> {
+        peer_to_add
+            .check_committee_key()
+            .whatever_context("Cannot add peer: invalid committee voting key")
+            .context(TxSnafu)?;
         {
             // Changes being voted on, are to be made on the latest (possibly not yet
             // effective) peer set

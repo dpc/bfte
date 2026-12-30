@@ -47,6 +47,16 @@ array_type_define! {
 }
 
 impl PeerPubkey {
+    /// Reject encodings and weak keys that cannot be used for strict vote
+    /// verification.
+    pub fn check_committee_key(self) -> Result<(), InvalidPubkeyError> {
+        let key = ed25519_dalek::VerifyingKey::try_from(self)?;
+        if key.is_weak() {
+            return Err(InvalidPubkeyError);
+        }
+        Ok(())
+    }
+
     pub fn to_short(self) -> PeerPubkeyShort {
         PeerPubkeyShort(self)
     }
@@ -70,6 +80,7 @@ array_type_impl_serde!(PeerPubkey);
 array_type_impl_debug_as_display!(PeerPubkey);
 array_type_impl_rand!(PeerPubkey);
 
+/// A key cannot be used for the requested verification policy.
 #[derive(Debug, Snafu)]
 pub struct InvalidPubkeyError;
 
