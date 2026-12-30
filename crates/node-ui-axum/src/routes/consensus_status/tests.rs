@@ -10,8 +10,7 @@ use axum::routing::get;
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::assets::{ROUTE_ALPINEAJAX_JS, ROUTE_ALPINEJS_JS, ROUTE_STATUS_JS};
-use crate::page::render_page_navbar;
+use crate::page::{export_head_assets, render_html_head, render_page_navbar, render_page_shell};
 
 mod api;
 
@@ -140,41 +139,15 @@ fn reads_latest_watch_values() {
 async fn export_status_fixtures() {
     let output = std::path::PathBuf::from(std::env::var_os("BFTE_STATUS_FIXTURES").unwrap());
     let api = api::StatusApi::new();
-    let page = html! {
-        (maud::DOCTYPE)
-        html lang="en" {
-            head {
-                script defer src=(ROUTE_ALPINEAJAX_JS) {}
-                script defer src=(ROUTE_STATUS_JS) {}
-                script defer src=(ROUTE_ALPINEJS_JS) {}
-            }
-            body {
-                (render_page_navbar(NavbarSelector::General, []))
-                main { (render_status(read_values(&api).unwrap())) }
-            }
-        }
-    };
+    let page = render_page_shell(
+        render_html_head("Overview"),
+        render_page_navbar(NavbarSelector::General, []),
+        render_status(read_values(&api).unwrap()),
+    );
     std::fs::write(output.join("overview.html"), page.into_string()).unwrap();
     let mut body = status_response(&api).unwrap().into_body();
     std::fs::write(output.join("first.sse"), next_frame(&mut body).await).unwrap();
     api.advance();
     std::fs::write(output.join("second.sse"), next_frame(&mut body).await).unwrap();
-    for (route, source) in [
-        (
-            ROUTE_ALPINEAJAX_JS,
-            include_str!("../../../assets/alpine/alpine-ajax-0.12.2.js"),
-        ),
-        (
-            ROUTE_ALPINEJS_JS,
-            include_str!("../../../assets/alpine/alpinejs-3.18.8.js"),
-        ),
-        (
-            ROUTE_STATUS_JS,
-            include_str!("../../../assets/consensus-status.js"),
-        ),
-    ] {
-        let path = output.join(route.trim_start_matches('/'));
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, source).unwrap();
-    }
+    export_head_assets(&output).await;
 }

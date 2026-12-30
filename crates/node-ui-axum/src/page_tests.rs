@@ -1,4 +1,64 @@
+use std::path::Path;
+
+use axum::Router;
+use axum::body::{Body, Bytes, to_bytes};
+use axum::http::header::CONTENT_TYPE;
+use axum::http::{Request, StatusCode};
+use tower::ServiceExt as _;
+
 use super::*;
+use crate::assets::WithStaticRoutesExt;
+
+const HEAD_ASSETS: [(&str, &str, &str); 6] = [
+    ("href", ROUTE_PICO_CSS, "text/css"),
+    ("href", ROUTE_STYLE_CSS, "text/css"),
+    ("href", ROUTE_LOGO_SVG, "image/svg+xml"),
+    ("src", ROUTE_ALPINEAJAX_JS, "application/javascript"),
+    ("src", ROUTE_STATUS_JS, "application/javascript"),
+    ("src", ROUTE_ALPINEJS_JS, "application/javascript"),
+];
+
+#[tokio::test]
+async fn production_head_assets() {
+    let head = render_html_head("Fixtures").into_string();
+    let router = Router::new().with_static_routes();
+    for (attr, route, content_type) in HEAD_ASSETS {
+        assert!(head.contains(&format!(r#"{attr}="{route}""#)), "{route}");
+        get_head_asset(&router, route, content_type).await;
+    }
+
+    let script_position = |route| {
+        head.find(&format!(r#"<script defer src="{route}""#))
+            .unwrap()
+    };
+    let alpine = script_position(ROUTE_ALPINEJS_JS);
+    assert!(script_position(ROUTE_ALPINEAJAX_JS) < alpine);
+    assert!(script_position(ROUTE_STATUS_JS) < alpine);
+}
+
+async fn get_head_asset(router: &Router, route: &str, content_type: &str) -> Bytes {
+    let response = router
+        .clone()
+        .oneshot(Request::builder().uri(route).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "{route}");
+    assert_eq!(response.headers()[CONTENT_TYPE], content_type, "{route}");
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    assert!(!bytes.is_empty(), "{route}");
+    bytes
+}
+
+/// Export the assets served by the production router at their original paths.
+pub(crate) async fn export_head_assets(output: &Path) {
+    let router = Router::new().with_static_routes();
+    for (_, route, content_type) in HEAD_ASSETS {
+        let bytes = get_head_asset(&router, route, content_type).await;
+        let path = output.join(route.trim_start_matches('/'));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+}
 
 #[test]
 fn navbar_current_page_and_group() {
@@ -76,9 +136,9 @@ fn navbar_preferences() {
 }
 
 /// Export production markup and bundled scripts for the offline browser test.
-#[test]
+#[tokio::test]
 #[ignore = "run by tests/sidebar.py with a temporary fixture directory"]
-fn export_sidebar_fixtures() {
+async fn export_sidebar_fixtures() {
     let output = std::path::PathBuf::from(std::env::var_os("BFTE_SIDEBAR_FIXTURES").unwrap());
     for (filename, active, modules) in [
         ("overview.html", NavbarSelector::General, vec![]),
@@ -91,30 +151,12 @@ fn export_sidebar_fixtures() {
             ],
         ),
     ] {
-        let page = html! {
-            (DOCTYPE)
-            html lang="en" {
-                head {
-                    script defer src=(ROUTE_ALPINEAJAX_JS) {}
-                    script defer src=(ROUTE_ALPINEJS_JS) {}
-                }
-                body { (render_page_navbar(active, modules)) }
-            }
-        };
+        let page = render_page_shell(
+            render_html_head("Sidebar"),
+            render_page_navbar(active, modules),
+            html! {},
+        );
         std::fs::write(output.join(filename), page.into_string()).unwrap();
     }
-    for (route, source) in [
-        (
-            ROUTE_ALPINEAJAX_JS,
-            include_str!("../assets/alpine/alpine-ajax-0.12.2.js"),
-        ),
-        (
-            ROUTE_ALPINEJS_JS,
-            include_str!("../assets/alpine/alpinejs-3.18.8.js"),
-        ),
-    ] {
-        let path = output.join(route.trim_start_matches('/'));
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, source).unwrap();
-    }
+    export_head_assets(&output).await;
 }

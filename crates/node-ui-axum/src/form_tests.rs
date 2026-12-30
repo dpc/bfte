@@ -90,7 +90,7 @@ async fn fixtures() -> BTreeMap<String, String> {
         (
             "responsive.html".to_owned(),
             crate::page::render_page_shell(
-                state.render_html_head("Responsive shell"),
+                crate::page::render_html_head("Responsive shell"),
                 crate::page::render_page_navbar(
                     crate::page::NavbarSelector::General,
                     [

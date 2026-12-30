@@ -4,6 +4,8 @@ mod tests;
 
 use bfte_consensus_core::module::ModuleId;
 use maud::{DOCTYPE, Markup, html};
+#[cfg(test)]
+pub(crate) use tests::export_head_assets;
 
 use crate::assets::{
     ROUTE_ALPINEAJAX_JS, ROUTE_ALPINEJS_JS, ROUTE_LOGO_SVG, ROUTE_PICO_CSS, ROUTE_STATUS_JS,
@@ -12,23 +14,6 @@ use crate::assets::{
 use crate::{ROUTE_EXPLORER, ROUTE_INVITE, ROUTE_UI, UiState};
 
 impl UiState {
-    pub(crate) fn render_html_head(&self, page_title: &str) -> Markup {
-        html! {
-            head {
-                meta charset="utf-8";
-                meta name="viewport" content="width=device-width, initial-scale=1";
-                meta name="color-scheme" content="light dark";
-                title { (format!("BFTE: {page_title}")) }
-                link rel="stylesheet" type="text/css" href=(ROUTE_PICO_CSS);
-                link rel="stylesheet" type="text/css" href=(ROUTE_STYLE_CSS);
-                link rel="icon" type="image/svg+xml" href=(ROUTE_LOGO_SVG);
-                script defer src=(ROUTE_ALPINEAJAX_JS) {}
-                script defer src=(ROUTE_STATUS_JS) {}
-                script defer src=(ROUTE_ALPINEJS_JS) {}
-            }
-        }
-    }
-
     pub async fn render_html_page(
         &self,
         active_navbar: Option<NavbarSelector>,
@@ -39,7 +24,7 @@ impl UiState {
             Some(active_navbar) => self.render_page_navbar(active_navbar).await,
             None => html! {},
         };
-        render_page_shell(self.render_html_head(title), navbar, main_content)
+        render_page_shell(render_html_head(title), navbar, main_content)
     }
 
     async fn render_page_navbar(&self, active_nabvar: NavbarSelector) -> Markup {
@@ -58,6 +43,24 @@ impl UiState {
             modules.push((module_id, name));
         }
         render_page_navbar(active_nabvar, modules)
+    }
+}
+
+/// Render the document head and bundled asset references.
+pub(crate) fn render_html_head(page_title: &str) -> Markup {
+    html! {
+        head {
+            meta charset="utf-8";
+            meta name="viewport" content="width=device-width, initial-scale=1";
+            meta name="color-scheme" content="light dark";
+            title { (format!("BFTE: {page_title}")) }
+            link rel="stylesheet" type="text/css" href=(ROUTE_PICO_CSS);
+            link rel="stylesheet" type="text/css" href=(ROUTE_STYLE_CSS);
+            link rel="icon" type="image/svg+xml" href=(ROUTE_LOGO_SVG);
+            script defer src=(ROUTE_ALPINEAJAX_JS) {}
+            script defer src=(ROUTE_STATUS_JS) {}
+            script defer src=(ROUTE_ALPINEJS_JS) {}
+        }
     }
 }
 
