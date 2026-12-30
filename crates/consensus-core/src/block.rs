@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bfte_util_array_type::{
@@ -259,12 +258,6 @@ impl BlockHeader {
     }
 }
 
-#[derive(Encode, Decode)]
-pub struct SignedBlock {
-    block: BlockHeader,
-    signatures: BTreeMap<PeerIdx, BlockSignature>,
-}
-
 array_type_fixed_size_define! {
     /// Length of block payload
     ///
@@ -312,13 +305,6 @@ impl BlockPayloadRaw {
         )
     }
 }
-array_type_define! {
-    #[derive(Encode, Decode)]
-    pub struct BlockSignature[32];
-}
-array_type_impl_zero_default!(BlockSignature);
-array_type_impl_base32_str!(BlockSignature);
-array_type_impl_serde!(BlockSignature);
 
 #[cfg(test)]
 mod tests;
