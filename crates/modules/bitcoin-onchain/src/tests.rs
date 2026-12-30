@@ -328,7 +328,10 @@ async fn competing_proposal_publication(publisher: CompetingPublisher) {
     let transaction = RefreshPause::install(&setup.module.proposals_after_transaction);
     let module = setup.module.clone();
     let collector = tokio::spawn(async move { module.propose_citems_rx().await.unwrap() });
-    snapshot.reached.await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), snapshot.reached)
+        .await
+        .expect("collector did not reach the snapshot checkpoint")
+        .unwrap();
 
     let module = setup.module.clone();
     let (attempting, attempted) = oneshot::channel();
@@ -343,7 +346,10 @@ async fn competing_proposal_publication(publisher: CompetingPublisher) {
     });
     attempted.await.unwrap();
     snapshot.resume.send(()).unwrap();
-    transaction.reached.await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), transaction.reached)
+        .await
+        .expect("collector did not reach the transaction checkpoint")
+        .unwrap();
     let setup = tokio::time::timeout(Duration::from_secs(10), competitor)
         .await
         .unwrap()
