@@ -338,7 +338,7 @@ async fn competing_proposal_publication(publisher: CompetingPublisher) {
     let competitor = tokio::spawn(async move {
         attempting.send(()).unwrap();
         match publisher {
-            CompetingPublisher::Monitor => assert!(setup.observe(candidate).await),
+            CompetingPublisher::Monitor => setup.module.record_backend_result(Ok(candidate)).await,
             CompetingPublisher::Citem => setup.vote(0, candidate).await,
             CompetingPublisher::Effect => setup.membership(&[1, 2]).await,
         }

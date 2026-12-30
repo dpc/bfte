@@ -62,7 +62,7 @@ impl BitcoinOnchainModule {
 
     /// Publish only successfully checked observations; retain prior state on
     /// errors.
-    async fn record_backend_result(&self, result: WhateverResult<BlockHeightHash>) {
+    pub(super) async fn record_backend_result(&self, result: WhateverResult<BlockHeightHash>) {
         match result {
             Ok(block_info) => {
                 let should_refresh = self.record_current_pending_vote(block_info).await;
