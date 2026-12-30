@@ -35,9 +35,6 @@ pub(crate) struct Opts {
     #[arg(long, env = "BFTE_SECRET_PATH", global = true)]
     pub secret_path: Option<PathBuf>,
 
-    #[arg(long, env = "BFTE_SECRET_UI_UNLOCK", global = true)]
-    pub secret_ui_unlock: bool,
-
     /// Enable public mode - allows direct IP connections (exposes your IP
     /// address). By default, bfte uses relay-only mode for privacy.
     #[arg(long, env = "BFTE_PUBLIC", global = true)]
