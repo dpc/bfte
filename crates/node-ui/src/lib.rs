@@ -80,6 +80,9 @@ pub trait INodeUiApi {
     fn get_modules(&self) -> WhateverResult<WeakSharedModules>;
 
     fn has_root_secret(&self) -> WhateverResult<bool>;
+    /// Returns whether the database has a peer identity, even if the node is
+    /// locked.
+    async fn has_recorded_peer_pubkey(&self) -> WhateverResult<bool>;
     async fn submit_secret(
         &self,
         secret: bfte_derive_secret::DeriveableSecret,

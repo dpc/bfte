@@ -4,6 +4,7 @@ use axum::Form;
 use axum::extract::State;
 use axum::response::{IntoResponse, Redirect};
 use bfte_derive_secret::DeriveableSecret;
+use bfte_util_error::whatever2;
 use maud::{PreEscaped, html};
 use serde::Deserialize;
 use snafu::ResultExt as _;
@@ -20,18 +21,31 @@ pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
         return Ok(Redirect::to(ROUTE_UI).into_response());
     }
 
-    let generated_mnemonic = DeriveableSecret::generate().reveal_display().to_string();
+    let can_generate = match state.node.get() {
+        None => true,
+        Some(node) => !node
+            .node_api
+            .has_recorded_peer_pubkey()
+            .await
+            .context(OtherSnafu)?,
+    };
+    let generated_mnemonic =
+        can_generate.then(|| DeriveableSecret::generate().reveal_display().to_string());
 
     let content = html! {
         section."secret-unlock-form" {
             header {
                 h2 { "Unlock Node" }
                 p {
-                    "Provide peer secret mnemonic to start your node. "
-                    "Once used the mnemonic can't change - make sure to back it up."
+                    @if can_generate {
+                        "Provide a peer secret mnemonic to start your node. "
+                        "Once used, the mnemonic can't change. Make sure to back it up."
+                    } @else {
+                        "Enter this node's existing peer secret mnemonic."
+                    }
                 }
                 p {
-                    "You can use " code { "--secret-path" } " command line to unlock your node automatically on start."
+                    "Use " code { "--secret-path" } " to unlock your node automatically on startup."
                 }
             }
 
@@ -67,35 +81,39 @@ pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
                 )
 
                 div class="mnemonic-buttons-container" {
-                    button
-                        type="button"
-                        class="mnemonic-generate-btn"
-                        data-random-mnemonic=(generated_mnemonic)
-                    {
-                        "Generate"
+                    @if let Some(mnemonic) = &generated_mnemonic {
+                        button
+                            type="button"
+                            class="mnemonic-generate-btn"
+                            data-random-mnemonic=(mnemonic)
+                        {
+                            "Generate"
+                        }
                     }
                     button type="submit" {
                         "Unlock"
                     }
                 }
-                p id="mnemonic-copy-status" role="status";
-                div id="mnemonic-backup" hidden {
-                    p {
-                        "Save this mnemonic somewhere safe before continuing. "
-                        "Copying to the clipboard is not a durable backup."
-                    }
-                    button type="button" id="mnemonic-reveal" aria-expanded="false" {
-                        "Reveal for manual backup"
-                    }
-                    button type="button" id="mnemonic-saved" hidden {
-                        "I saved the mnemonic — continue"
+                @if can_generate {
+                    p id="mnemonic-copy-status" role="status";
+                    div id="mnemonic-backup" hidden {
+                        p {
+                            "Save this mnemonic somewhere safe before continuing. "
+                            "Copying to the clipboard is not a durable backup."
+                        }
+                        button type="button" id="mnemonic-reveal" aria-expanded="false" {
+                            "Reveal for manual backup"
+                        }
+                        button type="button" id="mnemonic-saved" hidden {
+                            "I saved the mnemonic — continue"
+                        }
                     }
                 }
             }
 
-            script {
-                (PreEscaped(
-                    r#"
+            @if can_generate {
+                script {
+                    (PreEscaped(r#"
                     (() => {
                         const section = document.currentScript.closest('section');
                         const form = section.querySelector('form');
@@ -184,8 +202,8 @@ pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
                             unlock.focus();
                         });
                     })();
-                    "#
-                ))
+                    "#))
+                }
             }
         }
     };
@@ -215,8 +233,14 @@ pub async fn post(
             .await
             .context(OtherSnafu)?;
     } else {
-        // No node yet, store as pending secret
-        *state.pending_root_secret.lock().expect("Mutex poisoned") = Some(secret);
+        let mut pending_secret = state.pending_root_secret.lock().expect("Mutex poisoned");
+        if pending_secret.is_some() || state.node.get().is_some() {
+            whatever2!(
+                "A secret was already supplied. This submission was not applied. Reload this page to continue."
+            )
+            .context(OtherSnafu)?;
+        }
+        *pending_secret = Some(secret);
     }
 
     Ok(Redirect::to("/"))

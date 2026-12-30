@@ -54,6 +54,9 @@ impl INodeUiApi for StatusApi {
     fn has_root_secret(&self) -> WhateverResult<bool> {
         unreachable!()
     }
+    async fn has_recorded_peer_pubkey(&self) -> WhateverResult<bool> {
+        unreachable!()
+    }
     async fn submit_secret(&self, _secret: DeriveableSecret) -> WhateverResult<()> {
         unreachable!()
     }

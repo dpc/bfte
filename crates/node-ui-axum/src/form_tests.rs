@@ -5,6 +5,7 @@ mod login;
 mod meta_vote;
 mod module_page;
 mod setter;
+mod setup;
 
 use std::any::Any;
 use std::collections::BTreeMap;
@@ -134,6 +135,10 @@ async fn fixtures() -> BTreeMap<String, String> {
                 .into_string(),
         ),
     ]);
+    pages.insert(
+        "unlock-recorded.html".to_owned(),
+        setup::locked_page(true).await,
+    );
     pages.extend(login::fixtures().await);
     pages.extend(setter::fixtures().await);
     for (filename, message) in [

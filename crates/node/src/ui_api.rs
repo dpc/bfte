@@ -10,8 +10,8 @@ use bfte_util_error::WhateverResult;
 use snafu::ResultExt as _;
 use tokio::sync::watch;
 
-use crate::Node;
 use crate::handle::{NodeHandle, NodeRef};
+use crate::{Node, tables};
 
 struct NodeUiApi {
     handle: NodeHandle,
@@ -36,6 +36,20 @@ impl NodeUiApi {
 impl bfte_node_ui::INodeUiApi for NodeUiApi {
     fn has_root_secret(&self) -> WhateverResult<bool> {
         Ok(self.node_ref()?.root_secret().is_some())
+    }
+
+    async fn has_recorded_peer_pubkey(&self) -> WhateverResult<bool> {
+        self.handle
+            .db()
+            .whatever_context("Node shutting down")?
+            .read_with(|tx| {
+                Ok(tx
+                    .open_table(&tables::peer_pubkey::TABLE)?
+                    .get(&())?
+                    .is_some())
+            })
+            .await
+            .whatever_context("Failed to read recorded peer identity")
     }
 
     async fn submit_secret(

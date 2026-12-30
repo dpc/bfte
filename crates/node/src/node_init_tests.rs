@@ -78,6 +78,15 @@ async fn initial_capacity_includes_local_peer_and_extras() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn unlock_records_the_peer_identity_for_the_ui() {
+    let (node, secret) = locked_node(None).await;
+    let ui = node.node_ui_api();
+    assert!(!ui.has_recorded_peer_pubkey().await.unwrap());
+    node.unlock_secret(secret).await.unwrap();
+    assert!(ui.has_recorded_peer_pubkey().await.unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn idle_app_does_not_keep_unlocked_node_alive() {
     use std::time::Duration;
 

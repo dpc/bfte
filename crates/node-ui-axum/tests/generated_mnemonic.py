@@ -95,6 +95,17 @@ def check_generated_mnemonic(browser, wait, server, load):
         assert "Manual backup confirmed" in status()
         assert browser.switch_to.active_element == unlock()
 
+    for width in [390, 1280]:
+        browser.set_window_size(width, 800)
+        load("unlock-recorded")
+        assert "existing peer secret mnemonic" in element("section header").text
+        assert not browser.find_elements(By.CSS_SELECTOR, "[data-random-mnemonic], #mnemonic-backup")
+        assert input_field().get_attribute("type") == "password"
+        input_field().send_keys("fixture-existing-secret", Keys.TAB)
+        assert browser.switch_to.active_element == unlock()
+        submit()
+    print("PASS: recorded identity asks for the existing mnemonic without generation")
+
     for mode in ["missing", "reject"]:
         prepare(mode)
         generate()

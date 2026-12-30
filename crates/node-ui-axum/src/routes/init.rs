@@ -7,7 +7,7 @@ use bfte_invite::InviteString;
 use bfte_util_error::whatever2;
 use maud::{Markup, html};
 use serde::Deserialize;
-use snafu::ResultExt as _;
+use snafu::{OptionExt as _, ResultExt as _};
 use tokio::time::timeout;
 
 use crate::error::{
@@ -28,49 +28,53 @@ pub struct Input {
 }
 
 pub async fn post(state: State<ArcUiState>, Form(form): Form<Input>) -> RequestResult<Response> {
-    if state.node.get().is_some() {
-        whatever2!("Already initialized").context(OtherSnafu)?;
-    }
-
-    // Get the pending root secret for initialization
-    let pending_secret = state
-        .pending_root_secret
-        .lock()
-        .expect("Mutex poisoned")
-        .expect("Can't be here, if secret was not initialized");
-
+    let mut initialized_here = false;
     state
         .node
-        .get_or_try_init(|| async {
-            let node_api = if let Some(invite) = form.invite {
-                timeout(
-                    Duration::from_secs(30),
-                    state.base_api.join(invite.into(), pending_secret),
-                )
-                .await
-                .whatever_context("Timeout")
-                .context(ConsensusJoinSnafu)?
-                .context(ConsensusJoinSnafu)?
-            } else {
-                state
-                    .base_api
-                    .init(pending_secret, vec![/* TODO */])
-                    .await
-                    .context(ConsensusCreateSnafu)?
-            };
+        .get_or_try_init(|| {
+            initialized_here = true;
+            let state = &state;
+            async move {
+                let pending_secret = state
+                    .pending_root_secret
+                    .lock()
+                    .expect("Mutex poisoned")
+                    .whatever_context("No secret was supplied")
+                    .context(OtherSnafu)?;
 
-            let modules = node_api.get_modules().context(OtherSnafu)?;
-            Ok::<UiStateNode, RequestError>(UiStateNode { node_api, modules })
+                let node_api = if let Some(invite) = form.invite {
+                    timeout(
+                        Duration::from_secs(30),
+                        state.base_api.join(invite.into(), pending_secret),
+                    )
+                    .await
+                    .whatever_context("Timeout")
+                    .context(ConsensusJoinSnafu)?
+                    .context(ConsensusJoinSnafu)?
+                } else {
+                    state
+                        .base_api
+                        .init(pending_secret, vec![/* TODO */])
+                        .await
+                        .context(ConsensusCreateSnafu)?
+                };
+
+                let modules = node_api.get_modules().context(OtherSnafu)?;
+                Ok::<UiStateNode, RequestError>(UiStateNode { node_api, modules })
+            }
         })
         .await?;
 
-    // Don't carry around this secret anymore
+    if !initialized_here {
+        whatever2!("Already initialized").context(OtherSnafu)?;
+    }
+
+    // Keep the pending secret visible to middleware until the node is published.
     state
         .pending_root_secret
         .lock()
         .expect("Mutex poisoned")
-        .take()
-        .expect("Can't fail");
+        .take();
 
     Ok(Redirect::to(ROUTE_UI).into_response())
 }
@@ -100,7 +104,10 @@ impl UiState {
                                 @if is_db_ephemeral {
                                     p {
                                         b { "Danger! " }
-                                        "This node is using ephemeral database, so everything will be lost when it stops. Use " code { "--data-dir" } " parameter to ensure the database is persisted."
+                                        "This node's in-memory database is lost on shutdown. For persistent storage, remove "
+                                        code { "--ephemeral" } ", unset " code { "BFTE_EPHEMERAL" }
+                                        " and restart before creating the federation. Optionally use "
+                                        code { "--data-dir" } " to choose the storage location."
                                     }
                                 }
                                 button type="submit" { "Create" }
