@@ -86,13 +86,11 @@ impl Node {
     }
 
     async fn peer_finality_vote_query(&self, peer_pubkey: PeerPubkey) -> WhateverResult<()> {
-        let mut conn = self
-            .connection_pool()
-            .read()
-            .await
-            .connect(peer_pubkey)
-            .await
-            .whatever_context("Failed to query finality vote")?;
+        let mut conn = {
+            let pool = self.connection_pool().read().await.clone();
+            pool.connect(peer_pubkey).await
+        }
+        .whatever_context("Failed to query finality vote")?;
 
         let history_conn = conn.clone();
         Self::query_finality(
