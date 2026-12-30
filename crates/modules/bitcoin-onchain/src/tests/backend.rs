@@ -272,6 +272,18 @@ async fn identity_failures_never_admit_new_observations() {
     reloaded.blockchain_task.lock().unwrap().take();
     *reloaded.bitcoind.write().unwrap() = replacement.clone();
     let proposals = reloaded.propose_citems_rx().await.unwrap();
+    let snapshot = || {
+        proposals
+            .borrow()
+            .iter()
+            .map(|item| item.0.clone())
+            .collect::<Vec<_>>()
+    };
+    let restored = snapshot();
+    assert_eq!(
+        restored,
+        vec![setup.module.propose_citems_rx.borrow()[0].0.clone()]
+    );
     observe(&reloaded).await;
     assert!(
         reloaded
@@ -282,10 +294,7 @@ async fn identity_failures_never_admit_new_observations() {
     );
     assert_eq!(*reloaded.latest_block_state.lock().unwrap(), None);
     assert_eq!(setup.pending().await, Some(tip(10, 1)));
-    assert_eq!(
-        proposals.borrow()[0].0,
-        setup.module.propose_citems_rx.borrow()[0].0
-    );
+    assert_eq!(snapshot(), restored);
 
     *replacement.genesis.lock().unwrap() = Some(genesis(bitcoin::Network::Regtest));
     *replacement.tip.lock().unwrap() = agreed;
