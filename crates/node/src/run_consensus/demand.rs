@@ -33,6 +33,9 @@ pub(super) struct RoundDemand {
     ack: watch::Receiver<BlockRound>,
     /// Pending local transactions.
     transactions: watch::Receiver<Vec<Transaction>>,
+    /// Negative schedule probes completed by the waiters under test.
+    #[cfg(test)]
+    probes: Option<watch::Sender<usize>>,
 }
 
 impl RoundDemand {
@@ -44,6 +47,8 @@ impl RoundDemand {
             start_after: *node.proposal_cursor.lock().unwrap(),
             ack: node.node_app_ack_rx.clone(),
             transactions: node.pending_transactions_rx.clone(),
+            #[cfg(test)]
+            probes: None,
         }
     }
 
@@ -122,6 +127,10 @@ impl RoundDemand {
                 .await
             {
                 return;
+            }
+            #[cfg(test)]
+            if let Some(probes) = &self.probes {
+                probes.send_modify(|n| *n += 1);
             }
             if ack.changed().await.is_err() {
                 future::pending().await

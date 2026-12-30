@@ -55,6 +55,7 @@ impl Fixture {
                 start_after: None,
                 ack: ack_rx,
                 transactions: tx_rx,
+                probes: None,
             },
             modules,
             ack,
@@ -142,15 +143,19 @@ async fn post_dummy_mismatch_arms_without_peer_activity() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn app_ack_wakes_both_waiters_after_initial_schedule_probe() {
-    let f = Fixture::new().await;
+    let mut f = Fixture::new().await;
     let round = f.advance(false).await;
+    let (probes, mut probes_rx) = watch::channel(0);
+    f.demand.probes = Some(probes);
     let consensus = &f.demand.consensus;
     let mut arm = pin!(f.demand.wait_for_timeout_trigger(round));
     let mut propose = pin!(f.demand.wait_for_round_demand(round));
     tokio::select! {
         _ = &mut arm => panic!("idle timeout armed"),
         _ = &mut propose => panic!("idle proposal triggered"),
-        _ = tokio::time::sleep(Duration::from_millis(60)) => {}
+        result = timeout(Duration::from_secs(1), probes_rx.wait_for(|&n| n >= 2)) => {
+            result.expect("both waiters should probe the schedule").unwrap();
+        }
     }
     consensus
         .db()
