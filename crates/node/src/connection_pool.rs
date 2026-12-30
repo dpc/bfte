@@ -24,7 +24,7 @@ use snafu::{ResultExt as _, Snafu};
 use tokio::sync::Notify;
 use tracing::{debug, info, instrument, trace, warn};
 
-use self::tables::{peer_addresses, peer_addresses_we_need, peer_addresses_we_track};
+use self::tables::{peer_addresses, peer_addresses_we_need};
 use crate::handle::NodeRefError;
 use crate::peer_address::AddressUpdate;
 use crate::rpc::{ClientRpcExt as _, RPC_ID_PUSH_PEER_ADDR_UPDATE};
@@ -145,7 +145,6 @@ impl ConnectionPool {
         db.write_with_expect(|ctx| {
             ctx.open_table(&peer_addresses::TABLE)?;
             ctx.open_table(&peer_addresses_we_need::TABLE)?;
-            ctx.open_table(&peer_addresses_we_track::TABLE)?;
             Ok(())
         })
         .await;
@@ -424,36 +423,6 @@ impl ConnectionPool {
             .await;
     }
 
-    // TODO: what was this for?
-    // async fn pick_pull_gossip_pair(&self) -> Option<(PeerPubkey, PeerPubkey)> {
-    //     self.db
-    //         .read_with_expect(|ctx| {
-    //             let tbl_tracking =
-    // ctx.open_table(&peer_addresses_we_track::TABLE)?;
-
-    //             let Some(peer_pubkey_to_check) = get_random(
-    //                 &tbl_tracking,
-    //                 rand::thread_rng().r#gen(),
-    //                 rand::thread_rng().r#gen(),
-    //             )?
-    //             .map(|(k, _v)| k) else {
-    //                 return Ok(None);
-    //             };
-
-    //             let tbl_updates = ctx.open_table(&peer_addresses::TABLE)?;
-    //             let Some(peer_pubkey_to_ask) = get_random(
-    //                 &tbl_updates,
-    //                 rand::thread_rng().r#gen(),
-    //                 rand::thread_rng().r#gen(),
-    //             )?
-    //             .map(|(k, _v)| k) else {
-    //                 return Ok(None);
-    //             };
-
-    //             Ok(Some((peer_pubkey_to_check, peer_pubkey_to_ask)))
-    //         })
-    //         .await
-    // }
     pub(crate) async fn connect(&self, peer_pubkey: PeerPubkey) -> ConnectResult<Connection> {
         trace!(target: LOG_TARGET, %peer_pubkey, "Getting connection");
         let Some(node_id) = self
@@ -572,21 +541,14 @@ impl ConnectionPool {
         Self::get_peer_addr_static(&self.db, peer_pubkey).await
     }
 
+    /// Look up the latest signed address without scheduling discovery.
     pub async fn get_peer_addr_static(
         db: &Database,
         peer_pubkey: PeerPubkey,
     ) -> Option<Signed<AddressUpdate>> {
-        db.write_with_expect(|ctx| {
+        db.read_with_expect(|ctx| {
             let tbl_updates = ctx.open_table(&peer_addresses::TABLE)?;
-
-            if let Some(existing) = tbl_updates.get(&peer_pubkey)?.map(|g| g.value()) {
-                return Ok(Some(existing));
-            } else {
-                let mut tbl_tracking = ctx.open_table(&peer_addresses_we_track::TABLE)?;
-                tbl_tracking.insert(&peer_pubkey, &())?;
-            }
-
-            Ok(None)
+            Ok(tbl_updates.get(&peer_pubkey)?.map(|g| g.value()))
         })
         .await
     }

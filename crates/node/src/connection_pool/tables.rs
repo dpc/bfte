@@ -10,9 +10,5 @@ def_table! {
 }
 
 def_table! {
-    peer_addresses_we_track: PeerPubkey => ()
-}
-
-def_table! {
     peer_addresses_we_need: PeerPubkey => ()
 }

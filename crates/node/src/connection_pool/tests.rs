@@ -171,6 +171,43 @@ async fn rpc_facing_address_misses_do_not_enqueue_discovery() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn address_lookup_completes_while_a_writer_is_active() {
+    let pool = pool().await;
+    let known = install_query_peer(&pool).await;
+    let unknown = PeerSeckey::from([7; 32]).pubkey();
+
+    let (writer_started, started) = tokio::sync::oneshot::channel();
+    let (release, writer_release) = std::sync::mpsc::channel::<()>();
+    let db = pool.db.clone();
+    let writer = tokio::spawn(async move {
+        db.write_with_expect(move |_| {
+            writer_started.send(()).unwrap();
+            let _ = writer_release.recv();
+            Ok(())
+        })
+        .await;
+    });
+    started.await.unwrap();
+
+    let db = pool.db.clone();
+    let reader = tokio::spawn(async move {
+        let hit = ConnectionPool::get_peer_addr_static(&db, known).await;
+        let miss = ConnectionPool::get_peer_addr_static(&db, unknown).await;
+        (hit, miss)
+    });
+    let lookup = tokio::time::timeout(Duration::from_secs(5), reader).await;
+    drop(release);
+    writer.await.unwrap();
+
+    let (hit, miss) = lookup
+        .expect("address lookup waited for the writer")
+        .unwrap();
+    assert!(hit.is_some());
+    assert!(miss.is_none());
+    pool.endpoint.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn selected_demand_can_install_signed_update_and_resolve_later() {
     let pool = pool().await;
     let target = PeerSeckey::from([7; 32]);
