@@ -523,3 +523,87 @@ async fn ready_self_proposal_precedes_ready_late_pull() {
         Some(proposal)
     );
 }
+
+/// A half-closed request still expects evidence. Abandoning just its response
+/// must release the waiting handler without waiting for the next vote.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_finality_poll_releases_node_and_preserves_sibling_poll() {
+    use bfte_consensus_core::msg::{
+        FinalityVoteUpdate, WaitFinalityVoteRequest, WaitFinalityVoteResponse,
+    };
+    use iroh::Endpoint;
+    use iroh::endpoint::presets::Minimal;
+    use iroh_dpc_rpc::RpcExt as _;
+
+    use crate::Node;
+    use crate::connection_pool::{ALPN_BFTE_V2, ConnectionPool};
+    use crate::rpc::{ClientRpcExt as _, RPC_ID_WAIT_FINALITY_VOTE};
+    use crate::rpc_bincode::{ReadMessageBounded as _, WriteMessageBounded as _};
+
+    let fixture = Fixture::new().await;
+    let block = fixture.proposal().await;
+    fixture.deliver(block).await;
+    let consensus = Arc::into_inner(fixture.consensus).unwrap();
+    let id = consensus.federation_id();
+    Node::init_static(consensus.db()).await;
+    let server = Endpoint::bind(Minimal).await.unwrap();
+    let addr = server.addr();
+    let pool = ConnectionPool::new(consensus.db().clone(), server, id).await;
+    let node = Node::with_connection_pool(consensus, None, true, pool, true.into());
+    let client = Endpoint::bind(Minimal).await.unwrap();
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut conn = client.connect(addr, ALPN_BFTE_V2).await.unwrap();
+        conn.rpc_hello(id).await.unwrap();
+        // Only this test and the active RPCs hold strong node references.
+        let wait_for_polls = async |count: usize| {
+            while Arc::strong_count(&node) != 1 + count {
+                tokio::task::yield_now().await;
+            }
+        };
+        wait_for_polls(0).await;
+        let poll = |mut writer: iroh_dpc_rpc::RpcWrite, reader| async move {
+            writer
+                .write_message_bounded(&WaitFinalityVoteRequest {
+                    after: None,
+                    certificates_after: None,
+                    before: BlockRound::new(1),
+                })
+                .await?;
+            drop(writer);
+            Ok(reader)
+        };
+        let cancelled = conn
+            .make_rpc_raw(RPC_ID_WAIT_FINALITY_VOTE, poll)
+            .await
+            .unwrap();
+        let mut live = conn
+            .make_rpc_raw(RPC_ID_WAIT_FINALITY_VOTE, poll)
+            .await
+            .unwrap();
+
+        wait_for_polls(2).await;
+        drop(cancelled);
+        wait_for_polls(1).await;
+
+        node.consensus()
+            .process_finality_vote_update_response(
+                fixture.key.pubkey(),
+                WaitFinalityVoteResponse {
+                    updates: vec![Signed::new_sign(
+                        id,
+                        FinalityVoteUpdate(block.round),
+                        fixture.key,
+                    )],
+                    certificates: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        let response: WaitFinalityVoteResponse = live.read_message_bounded().await.unwrap();
+        assert_eq!(response.certificates[0].inner.0, block.round);
+    })
+    .await
+    .unwrap();
+    client.close().await;
+}

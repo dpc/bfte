@@ -191,6 +191,7 @@ impl RpcServer {
         let node_ref = &self.handle.node_ref().into_boxed()?;
         let consensus = node_ref.consensus();
         let mut changed = consensus.new_votes_rx();
+        let mut stopped = std::pin::pin!(send.stopped());
         loop {
             let (response, missing_bridge) = consensus.finality_evidence(req).await;
             if !response.updates.is_empty() || !response.certificates.is_empty() {
@@ -205,11 +206,15 @@ impl RpcServer {
                 .boxed()
                 .map_err(Into::into);
             }
-            changed
-                .changed()
-                .await
-                .whatever_context::<_, Whatever>("Shutting down")
-                .boxed()?;
+            // Request EOF is normal. Only the response stream tells us when
+            // the caller has abandoned this poll or the connection is lost.
+            tokio::select! {
+                biased;
+                _ = &mut stopped => return Ok(()),
+                result = changed.changed() => result
+                    .whatever_context::<_, Whatever>("Shutting down")
+                    .boxed()?,
+            }
         }
         Ok(())
     }
