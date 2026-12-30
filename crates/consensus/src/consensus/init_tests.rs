@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use bfte_consensus_core::block::{BlockHash, BlockHeader, BlockPayloadRaw, BlockRound};
+use bfte_consensus_core::block::{
+    BlockHash, BlockHeader, BlockPayloadHash, BlockPayloadRaw, BlockRound,
+};
 use bfte_consensus_core::consensus_params::ConsensusParams;
 use bfte_consensus_core::msg::WaitVoteResponse;
 use bfte_consensus_core::peer::PeerSeckey;
@@ -10,6 +12,18 @@ use bfte_db::Database;
 
 use super::ctx::ConsensusReadDbOps as _;
 use super::{Consensus, InitError};
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fresh_consensus_has_no_block_payloads() {
+    let db = Arc::new(Database::new_in_memory().await.unwrap());
+    let params = ConsensusParams::new_test_dummy();
+    let consensus = Consensus::init(&params, db, None).await.unwrap();
+
+    assert_eq!(
+        consensus.get_block_payload(BlockPayloadHash::ZERO).await,
+        None
+    );
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn past_initialization_pins_must_match_notarized_history() {

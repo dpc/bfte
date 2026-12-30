@@ -254,6 +254,7 @@ impl Consensus {
 
     fn init_tables_tx(tx: &WriteTransactionCtx) -> DbResult<()> {
         tx.open_table(&cons_blocks_proposals::TABLE)?;
+        tx.open_table(&tables::cons_blocks_payloads::TABLE)?;
         tx.open_table(&cons_blocks_notarized::TABLE)?;
         tx.open_table(&cons_votes_dummy::TABLE)?;
         tx.open_table(&cons_votes_block::TABLE)?;
