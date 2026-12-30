@@ -159,3 +159,31 @@ input[type="submit"] {
     overflow-y: auto;
   }
 }
+
+.m-explorerHistory td {
+  vertical-align: top;
+}
+
+.m-explorerHistory details,
+.m-explorerHistory details dl {
+  margin-bottom: 0;
+}
+
+.m-explorerHistory summary {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.m-explorerHistory summary::after {
+  float: none;
+  display: inline-block;
+  margin-inline-start: .375em;
+  vertical-align: middle;
+}
+
+.m-explorerHistory dd {
+  margin-inline-start: 0;
+  max-inline-size: 14em;
+  overflow-wrap: anywhere;
+  user-select: text;
+}

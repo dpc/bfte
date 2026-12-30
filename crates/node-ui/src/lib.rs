@@ -34,8 +34,9 @@ pub type NodeUiApi = Arc<dyn INodeUiApi + Send + Sync + 'static>;
 #[derive(Debug, Clone)]
 pub struct ConsensusHistoryEntry {
     pub round: BlockRound,
-    pub is_dummy: bool,
     pub block_header: Option<BlockHeader>,
+    /// Proposal signers when a block header is present; otherwise locally
+    /// retained dummy voters.
     pub signatory_peers: Vec<PeerPubkey>,
     pub timestamps: Option<BlockTimestamps>,
 }

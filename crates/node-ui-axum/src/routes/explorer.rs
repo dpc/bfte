@@ -1,24 +1,17 @@
 use axum::extract::State;
 use axum::response::IntoResponse;
-use bfte_consensus_core::block::BlockHeader;
 use bfte_node_ui::ConsensusHistoryEntry;
-use maud::html;
+use maud::{Markup, html};
 use snafu::ResultExt as _;
+use time::format_description::well_known::Rfc3339;
 
 use crate::ArcUiState;
 use crate::error::{OtherSnafu, RequestResult};
 use crate::misc::Maud;
 use crate::page::NavbarSelector;
 
-fn format_timestamp_tooltip(header: &BlockHeader) -> String {
-    if let Some(datetime) = header.timestamp.to_datetime() {
-        datetime
-            .format(&time::format_description::well_known::Rfc3339)
-            .unwrap_or_else(|_| "Invalid".to_string())
-    } else {
-        "Invalid timestamp".to_string()
-    }
-}
+#[cfg(test)]
+mod tests;
 
 pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
     let history = state
@@ -40,114 +33,113 @@ pub async fn get(state: State<ArcUiState>) -> RequestResult<impl IntoResponse> {
     ))
 }
 
-fn render_explorer_page(history: &[ConsensusHistoryEntry]) -> maud::PreEscaped<String> {
+fn render_explorer_page(history: &[ConsensusHistoryEntry]) -> Markup {
     html! {
         div {
             h2 { "Consensus Explorer" }
             p { "Showing last " (history.len()) " consensus rounds" }
 
             section {
-                h3 { "Consensus History" }
+                h3 id="explorer-history-heading" { "Consensus History" }
                 @if history.is_empty() {
                     p { "No consensus history available." }
                 } @else {
-                    table {
-                        thead {
-                            tr {
-                                th { "Round" }
-                                th { "Time" }
-                                th { "Notarization" }
-                                th { "Finalization" }
-                                th { "Payload Size" }
-                                th { "Signatures" }
+                    p { "Expand a round to inspect available block and signer details." }
+                    p { "Dummy votes are local observations, not a round outcome; older votes may be pruned." }
+                    div class="overflow-auto" tabindex="0" role="region" aria-labelledby="explorer-history-heading" {
+                        table class="m-explorerHistory" {
+                            thead {
+                                tr {
+                                    th scope="col" { "Round" }
+                                    th scope="col" { "Time" }
+                                    th scope="col" { "Notarization" }
+                                    th scope="col" { "Finalization" }
+                                    th scope="col" { "Payload Size" }
+                                    th scope="col" { "Signatures" }
+                                }
+                            }
+                            tbody {
+                                @for entry in history {
+                                    (render_history_row(entry))
+                                }
                             }
                         }
-                        tbody {
-                            @for entry in history {
-                                tr {
-                                    td {
-                                        @if let Some(ref header) = entry.block_header {
-                                            em
-                                                data-tooltip=(header.hash())
-                                                data-placement="right"
-                                                {
-                                                (format!("{}", entry.round.to_number()))
-                                            }
-                                        } @else {
-                                            (format!("{}", entry.round.to_number()))
-                                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn render_history_row(entry: &ConsensusHistoryEntry) -> Markup {
+    let header = entry.block_header.as_ref();
+    let datetime = header.and_then(|header| header.timestamp.to_datetime());
+    let peers = &entry.signatory_peers;
+    let round = entry.round.to_number();
+
+    html! {
+        tr {
+            td {
+                @if header.is_some() || !peers.is_empty() {
+                    details {
+                        summary { (round) }
+                        dl {
+                            @if let Some(header) = header {
+                                dt { "Block hash" }
+                                dd { (header.hash()) }
+                                dt { "Timestamp" }
+                                dd {
+                                    @if let Some(timestamp) = datetime.and_then(|dt| dt.format(&Rfc3339).ok()) {
+                                        (timestamp)
+                                    } @else {
+                                        "Invalid timestamp"
                                     }
-                                    td {
-                                        @if let Some(ref header) = entry.block_header {
-                                            @if let Some(datetime) = header.timestamp.to_datetime() {
-                                                @let time_only = format!("{}:{:02}:{:02}", datetime.hour(), datetime.minute(), datetime.second());
-                                                @let tooltip_content = format_timestamp_tooltip(header);
-                                                em
-                                                    data-tooltip=(tooltip_content)
-                                                    data-placement="bottom"
-                                                    {
-                                                    (time_only)
-                                                }
-                                            } @else {
-                                                "Invalid"
-                                            }
-                                        } @else {
-                                            ""
-                                        }
-                                    }
-                                    td class="text-right" {
-                                        @if let Some(ref timestamps) = entry.timestamps {
-                                            @if let Some(micros) = timestamps.notarization_time_micros() {
-                                                (format!("{}μs", micros))
-                                            } @else {
-                                                ""
-                                            }
-                                        } @else {
-                                            ""
-                                        }
-                                    }
-                                    td class="text-right" {
-                                        @if let Some(ref timestamps) = entry.timestamps {
-                                            @if let Some(micros) = timestamps.finalization_time_micros() {
-                                                (format!("{}μs", micros))
-                                            } @else {
-                                                ""
-                                            }
-                                        } @else {
-                                            ""
-                                        }
-                                    }
-                                    td class="text-right" {
-                                        @if let Some(ref header) = entry.block_header {
-                                            @if !header.is_dummy() {
-                                                (format!("{}B", header.payload_len.to_number()))
-                                            } @else {
-                                                ""
-                                            }
-                                        } @else {
-                                            ""
-                                        }
-                                    }
-                                    td class="text-right" {
-                                        @if !entry.signatory_peers.is_empty() {
-                                            @let signatories_str = entry.signatory_peers.iter()
-                                                .map(|peer| format!("{}", peer.to_short()))
-                                                .collect::<Vec<_>>()
-                                                .join(", ");
-                                            em
-                                                data-tooltip=(signatories_str)
-                                                data-placement="left"
-                                            {
-                                                (entry.signatory_peers.len())
-                                            }
-                                        } @else {
-                                            ""
-                                        }
+                                }
+                            }
+                            @if !peers.is_empty() {
+                                dt { (if header.is_some() { "Block signers" } else { "Dummy voters" }) }
+                                dd {
+                                    @for (index, peer) in peers.iter().enumerate() {
+                                        @if index != 0 { ", " }
+                                        (peer.to_short())
                                     }
                                 }
                             }
                         }
                     }
+                } @else {
+                    (round)
+                }
+            }
+            td {
+                @if let Some(datetime) = datetime {
+                    (format!("{}:{:02}:{:02}", datetime.hour(), datetime.minute(), datetime.second()))
+                } @else if header.is_some() {
+                    "Invalid"
+                }
+            }
+            td class="text-right" {
+                @if let Some(micros) = entry.timestamps.as_ref().and_then(|ts| ts.notarization_time_micros()) {
+                    (format!("{micros}μs"))
+                }
+            }
+            td class="text-right" {
+                @if let Some(micros) = entry.timestamps.as_ref().and_then(|ts| ts.finalization_time_micros()) {
+                    (format!("{micros}μs"))
+                }
+            }
+            td class="text-right" {
+                @if let Some(header) = header.filter(|header| !header.is_dummy()) {
+                    (format!("{}B", header.payload_len.to_number()))
+                }
+            }
+            td class="text-right" {
+                @if header.is_some() {
+                    "Block: " (peers.len())
+                } @else if !peers.is_empty() {
+                    "Dummy votes: " (peers.len())
+                } @else {
+                    "—"
                 }
             }
         }

@@ -91,7 +91,6 @@ impl bfte_node_ui::INodeUiApi for NodeUiApi {
             .map(
                 |(round, block_header, signatory_peers)| ConsensusHistoryEntry {
                     round,
-                    is_dummy: block_header.is_none(),
                     block_header,
                     signatory_peers,
                     timestamps: consensus.get_round_timestamps(round),
