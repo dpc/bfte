@@ -71,6 +71,37 @@ source compliance is not yet a CI gate. See
 [the rule import notes](.config/ast-grep/README.md) for policy details and
 initial findings.
 
+## Try the development UI
+
+From the checkout, enter the development shell with `nix develop`, then run
+`just dev`. The first instance listens on IPv6 loopback at
+`http://[::1]:6911/` and on the Unix socket `tmp/1/ui.sock`. `systemfd` keeps
+both listeners bound while Cargo Watch restarts BFTE. For a second instance,
+run `just dev 2`. It listens on IPv6 loopback port 6912 and `tmp/2/ui.sock`
+and keeps its state in `tmp/2/`.
+
+To open the UI from another machine, run this command on the machine where
+you'll use the browser. It forwards `127.0.0.1:6911` to the Unix socket on
+the development host. Use the absolute socket path as seen by the SSH
+server. Both the sandbox and the SSH server need access to the checkout.
+Replace the example path and SSH hostname with your own:
+
+```sh
+ssh -N -L 127.0.0.1:6911:/absolute/path/to/bfte/tmp/1/ui.sock dev-host
+```
+
+Then open `http://localhost:6911/`. To check the socket directly from the
+checkout, run:
+
+```sh
+curl --unix-socket tmp/1/ui.sock http://localhost:6911/
+```
+
+Log in with the development password `bfte`. On a fresh instance, generate
+and save a peer mnemonic in the UI, unlock the node, then initialize it.
+To unlock the first instance on subsequent starts without using the UI, save
+the mnemonic in `tmp/1/secret`.
+
 ## Running
 
 BFTE is a standard Rust application. You can clone it and use `cargo` to build
@@ -115,8 +146,9 @@ listener or a Unix socket, rather than exposing it directly to remote browsers.
 
 The UI retains Secure session cookies. Direct remote plain-HTTP browser access
 is unsupported: successful password verification alone does not make a session
-usable over HTTP. Use the proxy's HTTPS URL for remote login; local development
-continues to use the localhost listener.
+usable over HTTP. Use the proxy's HTTPS URL for remote login. HTTP still
+works on the browser machine's loopback interface, including with the
+development SSH forward above.
 
 ## Links
 

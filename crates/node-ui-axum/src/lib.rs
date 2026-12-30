@@ -94,11 +94,12 @@ pub async fn run(
         .await?,
     );
 
-    let router = router(state);
+    let router = router(state).layer(compression_layer());
+    let mut inherited = ListenFd::from_env();
 
     match bind_ui {
         BindAddr::Tcp(addr) => {
-            let listener = get_tcp_listener(addr).await?;
+            let listener = tcp_listener(addr, &mut inherited)?;
             let listen_addr = listener
                 .local_addr()
                 .whatever_context("Failed to get local addr")?;
@@ -109,17 +110,33 @@ pub async fn run(
                 "Starting plain-HTTP web UI backend on TCP; remote browser access requires operator-managed HTTPS termination"
             );
 
-            axum::serve(
+            let tcp = axum::serve(
                 listener,
                 router
-                    .layer(compression_layer())
+                    .clone()
                     .into_make_service_with_connect_info::<SocketAddr>(),
-            )
-            .await
-            .whatever_context("Failed to run axum server")?;
+            );
+
+            let dev_socket = if std::env::var_os("BFTE_DEV_MODE").is_some() {
+                take_unix_listener(&mut inherited, 1)?
+            } else {
+                None
+            };
+
+            if let Some(listener) = dev_socket {
+                let local_addr = listener
+                    .local_addr()
+                    .whatever_context("Failed to get local Unix socket address")?;
+                info!(target: LOG_TARGET, addr = ?local_addr, "Starting development web UI on Unix socket");
+                let unix = axum::serve(listener, router);
+                tokio::try_join!(async { tcp.await }, async { unix.await })
+                    .whatever_context("Failed to run axum server")?;
+            } else {
+                tcp.await.whatever_context("Failed to run axum server")?;
+            }
         }
         BindAddr::Unix(path) => {
-            let listener = get_unix_listener(&path).await?;
+            let listener = unix_listener(&path, &mut inherited)?;
 
             info!(
                 target: LOG_TARGET,
@@ -127,7 +144,7 @@ pub async fn run(
                 "Starting plain-HTTP web UI backend on Unix socket; remote browser access requires operator-managed HTTPS termination"
             );
 
-            axum::serve(listener, router.layer(compression_layer()))
+            axum::serve(listener, router)
                 .await
                 .whatever_context("Failed to run axum server")?;
         }
@@ -158,7 +175,11 @@ fn router(state: ArcUiState) -> Router {
 
 /// Take the inherited TCP listener, or bind a new one at the requested address.
 pub async fn get_tcp_listener(bind_ui: SocketAddr) -> WhateverResult<TcpListener> {
-    if let Some(listener) = ListenFd::from_env()
+    tcp_listener(bind_ui, &mut ListenFd::from_env())
+}
+
+fn tcp_listener(bind_ui: SocketAddr, inherited: &mut ListenFd) -> WhateverResult<TcpListener> {
+    if let Some(listener) = inherited
         .take_tcp_listener(0)
         .whatever_context("Failed to take listenfd tcp listener")?
     {
@@ -196,18 +217,33 @@ pub async fn get_tcp_listener(bind_ui: SocketAddr) -> WhateverResult<TcpListener
 
 /// Take the inherited Unix listener, or bind without replacing the socket path.
 pub async fn get_unix_listener(path: &std::path::Path) -> WhateverResult<UnixListener> {
-    if let Some(listener) = ListenFd::from_env()
-        .take_unix_listener(0)
-        .whatever_context("Failed to take listenfd Unix listener")?
-    {
-        listener
-            .set_nonblocking(true)
-            .whatever_context("Failed to set socket to non-blocking")?;
-        return UnixListener::from_std(listener)
-            .whatever_context("Failed to convert listenfd listener");
-    }
+    unix_listener(path, &mut ListenFd::from_env())
+}
 
+fn unix_listener(path: &std::path::Path, inherited: &mut ListenFd) -> WhateverResult<UnixListener> {
+    if let Some(listener) = take_unix_listener(inherited, 0)? {
+        return Ok(listener);
+    }
     UnixListener::bind(path).whatever_context("Failed to bind Unix socket")
+}
+
+fn take_unix_listener(
+    inherited: &mut ListenFd,
+    index: usize,
+) -> WhateverResult<Option<UnixListener>> {
+    let Some(listener) = inherited
+        .take_unix_listener(index)
+        .whatever_context("Failed to take listenfd Unix listener")?
+    else {
+        return Ok(None);
+    };
+
+    listener
+        .set_nonblocking(true)
+        .whatever_context("Failed to set socket to non-blocking")?;
+    UnixListener::from_std(listener)
+        .map(Some)
+        .whatever_context("Failed to convert listenfd listener")
 }
 
 fn compression_layer() -> CompressionLayer<impl tower_http::compression::Predicate> {

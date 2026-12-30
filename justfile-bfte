@@ -4,26 +4,37 @@ dev IDX="1" ARGS="run":
 	#!/usr/bin/env bash
 	set -euo pipefail
 
-	set -x
-
 	idx=$1
 	shift
-
-	port=$((6910 + $idx))
-
+	port=$((6910 + idx))
+	dev_dir="tmp/$idx"
 
 	if [ ! -f Cargo.toml ]; then
 		cd {{invocation_directory()}}
 	fi
 
+	umask 077
+	mkdir -p "$dev_dir"
+	chmod 700 "$dev_dir"
+	exec {dev_lock}<"$dev_dir"
+	if ! flock -n "$dev_lock"; then
+		echo "Development server already running for instance $idx" >&2
+		exit 1
+	fi
+	socket="$dev_dir/ui.sock"
+	if [[ -L "$socket" || ( -e "$socket" && ! -S "$socket" ) ]]; then
+		echo "Refusing to replace non-socket path: $socket" >&2
+		exit 1
+	fi
+
 	if [ -z "${BFTE_DEV_EPHEMERAL:-}" ] && [ -z "${BFTE_EPHEMERAL:-}" ] ; then
-		export BFTE_DATA_DIR="tmp/$idx/"
+		export BFTE_DATA_DIR="$dev_dir"
 	else
 		export BFTE_EPHEMERAL=true
 	fi
 
-	if [ -z "${BFTE_DEV_NO_SECRET:-}" ]; then
-		export BFTE_SECRET_PATH="tmp/$idx/secret"
+	if [[ -z "${BFTE_DEV_NO_SECRET:-}" && -f "$dev_dir/secret" ]]; then
+		export BFTE_SECRET_PATH="$dev_dir/secret"
 	fi
 
 	if [ -z "${BFTE_DEV_NO_FORCE_PASSWORD:-}" ]; then
@@ -31,20 +42,20 @@ dev IDX="1" ARGS="run":
 	fi
 
 	if [ -n "${BFTE_DEV_UNIX_SOCKET:-}" ]; then
-		mkdir -p "tmp/$idx"
-		export systemfd_sock="unix::tmp/$idx/ui.sock"
-		export BFTE_BIND_UI="tmp/$idx/ui.sock"
+		export BFTE_BIND_UI="$socket"
+		sockets=(-s "unix::$socket")
 	else
-		export systemfd_sock="http::[::1]:$port"
+		export BFTE_BIND_UI="[::1]:$port"
+		sockets=(-s "http::$BFTE_BIND_UI" -s "unix::$socket")
 	fi
 
-	
 	env \
 		BFTE_DEV_MODE=1 \
-		RUST_LOG=${RUST_LOG:-bfte=info,info,iroh=error,mainline=error} \
+		RUST_LOG="${RUST_LOG:-bfte=info,info,iroh=error,mainline=error}" \
 		systemfd \
 			--no-pid \
-			-s "$systemfd_sock" \
+			--backlog 128 \
+			"${sockets[@]}" \
 			-- \
 			cargo watch \
 				-d ".1" \
