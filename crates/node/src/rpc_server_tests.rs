@@ -36,15 +36,7 @@ struct Fixture {
 impl Fixture {
     async fn new() -> Self {
         let key = PeerSeckey::generate();
-        let params = ConsensusParams {
-            prev_mid_block: None,
-            peers: PeerSet::new(vec![key.pubkey()]).unwrap(),
-            consensus_params_format_version: ConsensusParams::FORMAT_VERSION,
-            init_core_module_cons_version: ConsensusVersion::new(1, 0),
-            timestamp: Timestamp::ZERO,
-            schedule_round: BlockRound::ZERO,
-            apply_round: BlockRound::ZERO,
-        };
+        let params = Self::params(PeerSet::new(vec![key.pubkey()]).unwrap());
         let consensus = Consensus::init(
             &params,
             Database::new_in_memory().await.unwrap().into(),
@@ -56,6 +48,18 @@ impl Fixture {
             consensus: Arc::new(consensus),
             params,
             key,
+        }
+    }
+
+    fn params(peers: PeerSet) -> ConsensusParams {
+        ConsensusParams {
+            prev_mid_block: None,
+            peers,
+            consensus_params_format_version: ConsensusParams::FORMAT_VERSION,
+            init_core_module_cons_version: ConsensusVersion::new(1, 0),
+            timestamp: Timestamp::ZERO,
+            schedule_round: BlockRound::ZERO,
+            apply_round: BlockRound::ZERO,
         }
     }
 
@@ -304,6 +308,7 @@ async fn replay_after_pull(fixture: Fixture, rounds: [u64; 3], fork: Option<Bloc
         &fixture.consensus,
         chain[2].round,
         tasks,
+        |_| panic!("Unexpected local proposal"),
         |request, submissions| {
             assert_eq!(request.cur_round, chain[2].round);
             let min = request.min_notarized_round;
@@ -427,6 +432,7 @@ async fn driver_observes_external_advance_with_empty_or_pending_tasks() {
             &fixture.consensus,
             BlockRound::ZERO,
             tasks,
+            |_| panic!("Unexpected local proposal"),
             |_, _| JoinSet::new(),
             |_, _| -> std::future::Pending<_> { panic!("Unexpected dummy retry") },
         ));
@@ -452,13 +458,16 @@ async fn driver_observes_external_advance_with_empty_or_pending_tasks() {
 /// one-shot self-proposal before the driver processes it.
 #[tokio::test(flavor = "multi_thread")]
 async fn ready_self_proposal_precedes_ready_late_pull() {
-    use bfte_consensus_core::msg::WaitVoteResponse;
-    use bfte_consensus_core::signed::Signed;
     use tokio::task::{JoinSet, LocalSet};
 
     use crate::run_consensus::{PulledBlocks, RoundEvent};
 
     let fixture = Fixture::new().await;
+    fixture
+        .consensus
+        .set_peer_pubkey(fixture.key.pubkey())
+        .await
+        .unwrap();
     let late = fixture.proposal().await;
     fixture
         .deliver(BlockHeader::new_dummy(late.round, &fixture.params))
@@ -473,12 +482,9 @@ async fn ready_self_proposal_precedes_ready_late_pull() {
         .run_until(async move {
             let mut tasks = JoinSet::new();
             let ready = tasks.spawn_local(async move {
-                RoundEvent::VoteSelfProposal {
-                    peer_idx,
-                    resp: WaitVoteResponse::Proposal {
-                        block: Signed::new_sign(id, proposal, key),
-                        payload: BlockPayloadRaw::empty(),
-                    },
+                RoundEvent::ProposalReady {
+                    timestamp: Timestamp::ZERO,
+                    payload: BlockPayloadRaw::empty(),
                 }
             });
             while !ready.is_finished() {
@@ -491,6 +497,7 @@ async fn ready_self_proposal_precedes_ready_late_pull() {
         &fixture.consensus,
         proposal.round,
         tasks,
+        |block| Signed::new_sign(id, block, key),
         |request, submissions| {
             assert_eq!(request.min_notarized_round, BlockRound::ZERO);
             let response = WaitNotarizedBlockResponse {
@@ -522,6 +529,133 @@ async fn ready_self_proposal_precedes_ready_late_pull() {
             .await,
         Some(proposal)
     );
+}
+
+/// If the pull commits first, the only signature must extend its new tip.
+#[tokio::test(flavor = "multi_thread")]
+async fn late_pull_precedes_pending_self_proposal() {
+    use crate::run_consensus::PulledBlocks;
+
+    let fixture = Fixture::new().await;
+    let key = fixture.key;
+    fixture
+        .consensus
+        .set_peer_pubkey(key.pubkey())
+        .await
+        .unwrap();
+    let late = fixture.proposal().await;
+    fixture
+        .deliver(BlockHeader::new_dummy(late.round, &fixture.params))
+        .await;
+    let round = late.round.next_expect();
+    let id = fixture.consensus.federation_id();
+    let (ready, wait) = oneshot::channel();
+    let mut ready = Some(ready);
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        wait.await.unwrap();
+        RoundEvent::ProposalReady {
+            timestamp: Timestamp::ZERO,
+            payload: BlockPayloadRaw::empty(),
+        }
+    });
+    let signed = AtomicBool::new(false);
+    let driver = crate::Node::run_consensus_round_loop(
+        &fixture.consensus,
+        round,
+        tasks,
+        |block| {
+            assert!(!signed.swap(true, Ordering::SeqCst));
+            assert!(block.does_directly_extend(Some(late)));
+            Signed::new_sign(id, block, key)
+        },
+        |request, submissions| {
+            let mut pulls = JoinSet::new();
+            if request.min_notarized_round == round {
+                ready.take().unwrap().send(()).unwrap();
+            } else {
+                assert_eq!(request.min_notarized_round, BlockRound::ZERO);
+                let response = WaitNotarizedBlockResponse {
+                    block: Notarized::new(late, [(PeerIdx::MIN, late.sign_with(id, key))]),
+                    payload: BlockPayloadRaw::empty(),
+                };
+                let (tx, rx) = oneshot::channel();
+                assert!(
+                    submissions
+                        .try_send((PulledBlocks::Live(PeerIdx::MIN, response), tx))
+                        .is_ok()
+                );
+                pulls.spawn(async move {
+                    rx.await.unwrap().unwrap();
+                });
+            }
+            pulls
+        },
+        |_, _| std::future::pending(),
+    );
+    tokio::time::timeout(Duration::from_secs(3), driver)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(signed.load(Ordering::SeqCst));
+    let tip = fixture
+        .consensus
+        .get_prev_notarized_block(BlockRound::MAX)
+        .await
+        .unwrap();
+    assert_eq!(tip.round, round);
+    assert!(tip.does_directly_extend(Some(late)));
+}
+
+/// One vote cannot advance this committee, so the round check alone would
+/// still let a delayed payload through after the local vote.
+#[tokio::test(flavor = "multi_thread")]
+async fn pending_self_proposal_never_signs_after_local_vote() {
+    for dummy in [false, true] {
+        let keys: [_; 4] = std::array::from_fn(|_| PeerSeckey::generate());
+        let params = Fixture::params(PeerSet::new(keys.iter().map(|key| key.pubkey())).unwrap());
+        let consensus = Consensus::init(
+            &params,
+            Database::new_in_memory().await.unwrap().into(),
+            None,
+        )
+        .await
+        .unwrap();
+        let round = BlockRound::ZERO;
+        let leader = params.leader_idx(round);
+        let key = keys
+            .into_iter()
+            .find(|key| params.find_peer_idx(key.pubkey()) == Some(leader))
+            .unwrap();
+        consensus.set_peer_pubkey(key.pubkey()).await.unwrap();
+        let block = if dummy {
+            BlockHeader::new_dummy(round, &params)
+        } else {
+            BlockHeader::builder()
+                .round(round)
+                .consensus_params(&params)
+                .payload(&BlockPayloadRaw::empty())
+                .timestamp(Timestamp::ZERO)
+                .build()
+        };
+        consensus
+            .process_vote_response(
+                leader,
+                WaitVoteResponse::Vote {
+                    block: Signed::new_sign(consensus.federation_id(), block, key),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(consensus.get_current_round_and_params().await.0, round);
+        consensus
+            .sign_proposal(round, Timestamp::ZERO, BlockPayloadRaw::empty(), |_| {
+                panic!("already voted")
+            })
+            .await
+            .unwrap();
+        assert!(consensus.get_proposal(round).await.is_none());
+    }
 }
 
 /// A half-closed request still expects evidence. Abandoning just its response

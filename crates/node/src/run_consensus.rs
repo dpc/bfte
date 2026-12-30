@@ -164,6 +164,13 @@ impl Node {
             consensus,
             round,
             round_tasks,
+            |block| {
+                Signed::new_sign(
+                    consensus.federation_id(),
+                    block,
+                    self.get_peer_secret_expect(),
+                )
+            },
             |request, submissions| {
                 self.notarized_block_requests(submissions, &pool, our_peer_idx, &params, request)
             },
@@ -206,10 +213,7 @@ impl Node {
                 if existing_votes.contains(our_peer_idx) {
                     info!(target: LOG_TARGET, "Already voted in this round. Will not generate proposal.");
                 } else {
-                    round_tasks.spawn(
-                        self.clone_strong()
-                            .generate_proposal_round_task(round, our_peer_idx),
-                    );
+                    round_tasks.spawn(self.clone_strong().generate_proposal_round_task(round));
                 }
             }
         }
@@ -390,6 +394,7 @@ impl Node {
         consensus: &Consensus,
         cur_round: BlockRound,
         mut round_tasks: JoinSet<RoundEvent>,
+        sign: impl Fn(BlockHeader) -> Signed<BlockHeader>,
         mut request_blocks: impl FnMut(
             WaitNotarizedBlockRequest,
             mpsc::Sender<BlockSubmission>,
@@ -399,9 +404,8 @@ impl Node {
         let mut current_round_rx = consensus.current_round_with_timeout_rx();
         let mut votes = consensus.new_votes_rx();
         let mut tip = consensus.get_prev_notarized_block(cur_round).await;
-        // Keep pull commits behind ready round events, in particular a local
-        // proposal already signed on the current tip. Replace both the queue
-        // and workers on a tip change so stale submissions cannot leak across.
+        // Prioritize ready round events over pull commits. Replace both
+        // queue and workers on tip changes to discard stale submissions.
         let mut start_pulls = |tip: Option<BlockHeader>| {
             let request = WaitNotarizedBlockRequest {
                 cur_round,
@@ -485,11 +489,14 @@ impl Node {
                 RoundEvent::SkippedProposal(err) => {
                     warn!(target: LOG_TARGET, %cur_round, %err, "Skipping local proposal");
                 }
-                RoundEvent::VoteSelfProposal { peer_idx, resp } => {
-                    if let Err(err) = consensus.process_vote_response(peer_idx, resp).await {
+                RoundEvent::ProposalReady { timestamp, payload } => {
+                    if let Err(err) = consensus
+                        .sign_proposal(cur_round, timestamp, payload, &sign)
+                        .await
+                    {
                         warn!(
                             target: LOG_TARGET,
-                            %peer_idx,
+                            %cur_round,
                             err = %err.fmt_compact(),
                             "Failed to process self-proposal")
                     }
@@ -521,43 +528,27 @@ impl Node {
         }
     }
 
-    async fn generate_proposal_round_task(
-        self: Arc<Self>,
-        cur_round: BlockRound,
-        our_peer_idx: PeerIdx,
-    ) -> RoundEvent {
+    async fn generate_proposal_round_task(self: Arc<Self>, cur_round: BlockRound) -> RoundEvent {
         let pending_citems = RoundDemand::new(&self)
             .wait_for_proposal_items(cur_round)
             .await;
 
         debug!(target: LOG_TARGET, %cur_round, items = %pending_citems.len(), "Building new block proposal");
-        let (block, payload) = match self.generate_proposal(cur_round, &pending_citems).await {
-            Ok(proposal) => proposal,
+        let params = self.consensus().get_consensus_params(cur_round).await;
+        let payload = Self::pack_proposal(cur_round, &params, &pending_citems);
+        let timestamp = match Timestamp::now() {
+            Ok(timestamp) => timestamp,
             Err(err) => return RoundEvent::SkippedProposal(err),
         };
-
-        let seckey = self.get_peer_secret_expect();
-        let resp = WaitVoteResponse::Proposal {
-            block: Signed::new_sign(self.consensus().federation_id(), block, seckey),
-            payload,
-        };
-
         RoundDemand::record_proposal(&self.proposal_cursor, &pending_citems);
-        RoundEvent::VoteSelfProposal {
-            resp,
-            peer_idx: our_peer_idx,
-        }
+        RoundEvent::ProposalReady { timestamp, payload }
     }
 
-    /// Build an unsigned proposal with a local wall-clock timestamp.
-    pub async fn generate_proposal(
-        &self,
+    fn pack_proposal(
         round: BlockRound,
+        params: &ConsensusParams,
         citems: &[CItem],
-    ) -> Result<(BlockHeader, BlockPayloadRaw), TimestampError> {
-        let consensus = self.consensus();
-        let consensus_params = consensus.get_consensus_params(round).await;
-        let prev_block = consensus.get_prev_notarized_block(round).await;
+    ) -> BlockPayloadRaw {
         let selected = select_citems(citems);
         let payload = BlockPayloadRaw::from(
             bincode::encode_to_vec(
@@ -566,13 +557,9 @@ impl Node {
             )
             .expect("Encoding selected items"),
         );
-        let block = BlockHeader::builder()
-            .maybe_prev(prev_block)
-            .round(round)
-            .consensus_params(&consensus_params)
-            .payload(&payload)
-            .timestamp(Timestamp::now()?)
-            .build();
+        // All headers encode to the same size. Check the frames without
+        // choosing a parent until the driver is ready to publish.
+        let block = BlockHeader::new_dummy(round, params);
         let certified = WaitNotarizedBlockResponse {
             block: bfte_consensus_core::signed::Notarized::new(
                 block,
@@ -601,7 +588,7 @@ impl Node {
         .expect("Local packing must fit finalized headers");
         crate::rpc_bincode::check_message_size(&Some(certified))
             .expect("Local packing must fit complete certified history");
-        Ok((block, payload))
+        payload
     }
 
     async fn request_peer_vote(
@@ -719,11 +706,10 @@ pub(crate) enum RoundEvent {
     },
     /// No usable proposal timestamp this round.
     SkippedProposal(TimestampError),
-    /// Our own proposal
-    VoteSelfProposal {
-        resp: WaitVoteResponse,
-
-        peer_idx: PeerIdx,
+    /// Unsigned payload awaiting a parent in the driver.
+    ProposalReady {
+        timestamp: Timestamp,
+        payload: BlockPayloadRaw,
     },
     /// Our own vote for someone's proposal
     VoteSelf {

@@ -5,6 +5,8 @@ use bfte_consensus_core::block::{
 use bfte_consensus_core::msg::WaitVoteResponse;
 use bfte_consensus_core::peer::PeerIdx;
 use bfte_consensus_core::proposal::PROPOSAL_PAYLOAD_BYTES_LIMIT;
+use bfte_consensus_core::signed::Signed;
+use bfte_consensus_core::timestamp::Timestamp;
 use bfte_db::ctx::WriteTransactionCtx;
 use bfte_db::error::{DbTxError, TxSnafu};
 use snafu::{OptionExt as _, ResultExt as _, Snafu};
@@ -59,6 +61,66 @@ pub enum ProcessVoteError {
 type ProcessVoteResult<T> = Result<T, ProcessVoteError>;
 
 impl Consensus {
+    /// Bind a prepared payload to the current parent and publish one local
+    /// vote.
+    ///
+    /// A late notarization can change the parent without advancing the round.
+    /// Keep the final eligibility check, node signature and proposal insertion
+    /// in one write transaction so a history update cannot split them.
+    #[allow(clippy::result_large_err, reason = "Preserve vote diagnostics")]
+    pub async fn sign_proposal(
+        &self,
+        round: BlockRound,
+        timestamp: Timestamp,
+        payload: BlockPayloadRaw,
+        sign: impl FnOnce(BlockHeader) -> Signed<BlockHeader>,
+    ) -> ProcessVoteResult<()> {
+        let bytes = payload.as_inner_slice().len();
+        if PROPOSAL_PAYLOAD_BYTES_LIMIT < bytes {
+            return ProposalTooLargeSnafu { bytes }.fail();
+        }
+        let Some(peer) = self.our_peer_pubkey.get() else {
+            return NotALeaderSnafu.fail();
+        };
+        self.db
+            .write_with_expect_falliable(|ctx| {
+                if ctx.get_current_round()? != round {
+                    return Ok(());
+                }
+                if !ctx.is_round_authenticated(round)? {
+                    return UnauthenticatedRoundSnafu.fail().context(TxSnafu);
+                }
+                let params = ctx.get_consensus_params(round)?;
+                let leader = params.leader_idx(round);
+                if params.peers.get(leader.as_usize()) != Some(peer) {
+                    return NotALeaderSnafu.fail().context(TxSnafu);
+                }
+                if ctx.get_vote_dummy(round, leader)?.is_some()
+                    || ctx.get_vote_block(round, leader)?.is_some()
+                    || ctx.get_proposal(round)?.is_some()
+                {
+                    return Ok(());
+                }
+
+                let block = BlockHeader::builder()
+                    .maybe_prev(ctx.get_prev_notarized_block(round)?)
+                    .round(round)
+                    .consensus_params(&params)
+                    .payload(&payload)
+                    .timestamp(timestamp)
+                    .build();
+                self.process_vote_response_tx(
+                    ctx,
+                    leader,
+                    WaitVoteResponse::Proposal {
+                        block: sign(block),
+                        payload,
+                    },
+                )
+            })
+            .await
+    }
+
     #[allow(
         clippy::result_large_err,
         reason = "Preserve the public error type and its full vote diagnostics"
